@@ -61,7 +61,7 @@ repository variable) names that repository if it isn't `<you>/signal-generator`.
   chart's time axis, an `E 3d` badge in lists when a report is a week or less away, and the date in the details.
 - **Past earnings**: the last 8 reports as `E` markers on the time axis (green beat, red miss, gray no estimate);
   hovering one shows the date (sun: before the open, moon: after the close), the period, EPS reported (GAAP, from
-  the SEC filings), adjusted, estimate and surprise, and revenue reported, estimate and surprise. Dates, reported EPS
+  the SEC filings), adjusted, estimate and surprise, and revenue reported, estimate and surprise. Surprises are reported (GAAP) EPS against the estimate, as on TradingView. Dates, reported EPS
   and revenue come from SEC EDGAR (8-K item 2.02 and the 10-Q/10-K figures; a fourth fiscal quarter is the year less
   its first three). Estimates come from Finnhub's free plan: EPS for the last 4 quarters, revenue for the latest.
 

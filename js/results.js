@@ -90,12 +90,16 @@ export function pastReports(sec, { eps4 = [], calendar = [], count = 8 } = {}) {
     const cal = calendar.find((x) => x.date && near(x.date, rep.date, 3));
     const revEst = cal?.revenueEstimate ?? null;
     const rev = v?.val ?? cal?.revenueActual ?? null;
+    // The surprise is reported (GAAP) EPS against the estimate, as TradingView shows it.
+    const gaap = e?.val ?? null;
+    const epsEst = fh?.estimate ?? cal?.epsEstimate ?? null;
+    const hasBoth = gaap != null && epsEst != null;
     out.push({
       date: rep.date, timing: rep.timing || cal?.hour || '', periodEnd: end,
       eps: {
-        gaap: e?.val ?? null, gaapDerived: !!e?.derived, std: fh?.actual ?? cal?.epsActual ?? null,
-        estimate: fh?.estimate ?? cal?.epsEstimate ?? null,
-        surprise: fh?.surprise ?? null, surprisePct: fh?.surprisePercent ?? null,
+        gaap, gaapDerived: !!e?.derived, std: fh?.actual ?? cal?.epsActual ?? null, estimate: epsEst,
+        surprise: hasBoth ? gaap - epsEst : null,
+        surprisePct: hasBoth && epsEst !== 0 ? ((gaap - epsEst) / Math.abs(epsEst)) * 100 : null,
       },
       revenue: {
         reported: rev, derived: !!v?.derived, estimate: revEst,

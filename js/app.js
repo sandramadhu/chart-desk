@@ -1242,9 +1242,9 @@ function earnCardHtml(it) {
     ${row('Period ending', fmtMonth(r.periodEnd))}
     <div class="et-sec">Earnings per share</div>
     ${row('Reported (GAAP)', num(r.eps.gaap) + (r.eps.gaapDerived ? '*' : ''), '', 'Diluted EPS from the company\'s SEC filings')}
-    ${row('Adjusted', num(r.eps.std), '', 'Finnhub\'s actual: the basis analysts estimate on (it usually leaves out one-off items)')}
+    ${row('Adjusted', num(r.eps.std), '', 'Finnhub\'s actual, which usually leaves out one-off items')}
     ${row('Estimate', num(r.eps.estimate, 3))}
-    ${row('Surprise', sTxt(r.eps.surprise, r.eps.surprisePct, (v) => num(v, 3)), sCls(r.eps.surprise), 'Adjusted EPS against the estimate')}
+    ${row('Surprise', sTxt(r.eps.surprise, r.eps.surprisePct, (v) => num(v, 3)), sCls(r.eps.surprise), 'Reported (GAAP) EPS against the estimate, as TradingView shows it')}
     <div class="et-sec">Revenue</div>
     ${row('Reported', fmtBig(r.revenue.reported) + (r.revenue.derived ? '*' : ''))}
     ${row('Estimate', fmtBig(r.revenue.estimate))}
