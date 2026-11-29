@@ -43,6 +43,11 @@ export function parseBooks(data) {
         const L = (run[e.ticker] ||= { shares: 0, cost: 0, since: null });
         const t = Date.parse(e.utc) / 1000;
         if (e.kind === 'fill' && Number.isFinite(e.shares) && Number.isFinite(e.price)) {
+          // buy opens a position, add adds to one, trim sells part of one, sell closes it
+          const before = L.shares;
+          const act = e.side === 'buy'
+            ? (before > 1e-9 ? 'add' : 'buy')
+            : (before - e.shares > 1e-6 ? 'trim' : 'sell');
           if (e.side === 'buy') {
             if (L.shares <= 1e-9) { L.shares = 0; L.cost = 0; L.since = t; }
             L.shares += e.shares;
@@ -52,7 +57,7 @@ export function parseBooks(data) {
             L.cost -= L.cost * part;
             L.shares -= e.shares;
           }
-          (fills[e.ticker] ||= []).push({ t, side: e.side, shares: e.shares, price: e.price });
+          (fills[e.ticker] ||= []).push({ t, side: e.side, act, shares: e.shares, before, price: e.price });
         } else if (e.kind === 'set' && Number.isFinite(e.shares)) {
           // a correction of the share count: the average cost carries over
           const avg = L.shares > 1e-9 ? L.cost / L.shares : null;

@@ -809,9 +809,11 @@ function renderBookOverlay() {
     }
     if (i < 0) continue;
     const buy = f.side === 'buy';
+    const word = { buy: 'Buy', add: 'Add', trim: 'Trim', sell: 'Sell' }[f.act] || (buy ? 'Buy' : 'Sell');
+    const part = f.act === 'trim' || f.act === 'add' ? ` ${Math.round((f.shares / f.before) * 100)}%` : '';
     list.push({
       time: shift(bars[i].time), position: buy ? 'belowBar' : 'aboveBar', shape: buy ? 'arrowUp' : 'arrowDown',
-      color: buy ? TH.up : TH.down, text: `${buy ? 'Buy' : 'Sell'} ${fmtNum(f.price, 2)}`,
+      color: buy ? TH.up : TH.down, text: `${word}${part} ${fmtNum(f.price, 2)}${state.book.books.length > 1 ? ` \u00b7 ${f.book}` : ''}`,
     });
   }
   list.sort((a, b) => a.time - b.time);
