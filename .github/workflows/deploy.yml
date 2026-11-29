@@ -95,7 +95,7 @@ jobs:
       - name: Build the site
         run: |
           mkdir _site
-          cp -r index.html styles.css js icons _site/
+          cp -r index.html styles.css css js icons manifest.webmanifest sw.js _site/
           printf '{"relayUrl": "%s"}\n' '${{ needs.relay.outputs.url }}' > _site/config.json
           cat _site/config.json
       - uses: actions/configure-pages@v5

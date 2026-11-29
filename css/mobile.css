@@ -1,0 +1,323 @@
+/* Chart Desk on a phone (640 px and narrower): one screen at a time, chosen from a tab bar at the bottom.
+   Loaded after styles.css; nothing here applies on wider screens. */
+
+.m-tabbar, .m-fab, .m-hint { display: none; }
+
+@media (max-width: 640px) {
+  :root { --tabbar-h: 56px; --m-gutter: 16px; }
+  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  body {
+    padding: 0;
+    background: var(--surface);
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  /* ---------- shell: header, one screen, tab bar ---------- */
+  .app, .app.panel-hidden {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    height: 100dvh;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px));
+  }
+  .toolrail, .scrim, #panelBtn, #undoBtn, .topbar .vsep, .top-actions { display: none !important; }
+  .topbar, .chart-col, .card { border: 0; border-radius: 0; }
+
+  .chart-col, .panel { display: none; }
+  .app.m-chart .chart-col { display: grid; flex: 1 1 auto; min-height: 0; }
+  .app.m-list .panel, .app.m-details .panel { display: flex; flex: 1 1 auto; min-height: 0; }
+  .app.m-chart .topbar { display: flex; }
+  .app.m-list .topbar, .app.m-details .topbar { display: none; }
+
+  /* the panel is a screen, not a drawer */
+  .panel, .app.panel-open .panel {
+    position: static;
+    width: auto;
+    padding: 0;
+    gap: 0;
+    box-shadow: none;
+    transform: none;
+    transition: none;
+    background: var(--surface);
+  }
+  .panel-grip { display: none; }
+  .app.m-list .details { display: none; }
+  .app.m-details .wl { display: none; }
+
+  /* ---------- the chart screen ---------- */
+  .topbar {
+    flex: none;
+    height: 52px;
+    gap: 8px;
+    padding: 0 var(--m-gutter);
+    border-bottom: 1px solid var(--line);
+  }
+  .sym-btn { height: 36px; padding: 0 12px; border-radius: 10px; font-size: 16px; font-weight: 650; flex: none; }
+  #tfGroup { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; justify-content: flex-start; }
+  #tfGroup::-webkit-scrollbar { display: none; }
+  #tfGroup button { min-width: 38px; height: 32px; font-size: 14px; flex: none; }
+  .cmp-btn { display: none !important; } /* in More */
+  /* daily, weekly and monthly first: the ones used most */
+  #tfGroup [data-tf="D"] { order: -3; }
+  #tfGroup [data-tf="W"] { order: -2; }
+  #tfGroup [data-tf="M"] { order: -1; }
+
+  .chart-col { grid-template-rows: minmax(0, 1fr) 44px; }
+  .legend { top: 8px; left: var(--m-gutter); right: 64px; gap: 2px; font-size: 12px; }
+  .lg-title { gap: 6px; flex-wrap: nowrap; }
+  .lg-sym { font-size: 16px; }
+  .lg-name, #lgSrc, .lg-mas, .lg-cmp { display: none !important; }
+  .lg-ohlc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; }
+  /* the close and the change; open, high and low show while touching a bar... no: keep the line short */
+  .lg-ohlc > span:nth-child(-n+7) { display: none; }
+  #volLegend { display: none !important; } /* the volume shows on its axis */
+  .rs-legend { flex-wrap: nowrap; overflow: hidden; left: var(--m-gutter); right: 64px; white-space: nowrap; font-size: 11px; }
+  .rs-legend .k:not(.rs-name), .rs-legend .rs-sep { display: none; }
+
+  .rangebar { padding: 0 var(--m-gutter); gap: 6px; }
+  .rangebar .seg-flat button { height: 32px; min-width: 40px; font-size: 13px; }
+  .btn.adj { height: 32px; }
+
+  /* the drawing tools button, at the end of the top bar */
+  .m-fab {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 38px;
+    height: 38px;
+    margin-right: -6px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    color: var(--text);
+  }
+  .m-fab.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .m-fab:active { transform: scale(.94); }
+
+  .level-box {
+    top: 8px; left: 12px; right: 12px; max-width: none;
+    padding: 10px 10px 10px 14px; border-radius: 14px; font-size: 14px;
+  }
+  .level-box input { font-size: 16px; height: 36px; min-width: 0; flex: 1 1 120px; }
+  .level-box .btn { height: 36px; padding: 0 16px; }
+  .level-box .level-hint:last-child { display: none; } /* "or click the chart": the sheet says tap */
+  .sel-bar { left: 12px !important; right: 12px; flex-wrap: wrap; }
+
+  /* ---------- the watchlist screen ---------- */
+  .wl { flex: 1 1 auto; max-height: none; min-height: 0; }
+  .wl-head { padding: 10px var(--m-gutter) 6px; min-height: 56px; }
+  .list-btn { font-size: 26px; font-weight: 750; letter-spacing: -.02em; height: 44px; padding: 0 6px 0 0; max-width: 78vw; }
+  .list-btn:hover, .list-btn[aria-expanded="true"] { background: none; }
+  #addBtn { width: 40px; height: 40px; }
+  .wl-sync { padding: 0 var(--m-gutter) 8px; font-size: 13px; }
+  /* a row: ticker over company | 20-day line | price over the change | RS */
+  .wl-cols, .wl-row {
+    grid-template-columns: minmax(0, 1fr) 56px 84px 30px;
+    column-gap: 12px;
+  }
+  .wl-row > .wl-sym { grid-column: 1; grid-row: 1; }
+  .wl-row > .wl-spark { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+  .wl-row > .num.last { grid-column: 3; grid-row: 1; align-self: end; }
+  .wl-row > .num.chgp { grid-column: 3; grid-row: 2; align-self: start; }
+  .wl-row > .wl-rs { grid-column: 4; grid-row: 1 / span 2; align-self: center; }
+  .wl-cols > [data-sort="sym"] { grid-column: 1; }
+  .wl-cols > .wl-h-spark { grid-column: 2; }
+  .wl-cols > [data-sort="last"] { grid-column: 3; grid-row: 1; justify-self: start; }
+  .wl-cols > [data-sort="chgp"] { grid-column: 3; grid-row: 1; justify-self: end; }
+  .wl-cols > [data-sort="rs"] { grid-column: 4; }
+  .wl-cols { padding: 6px var(--m-gutter) 8px; }
+  .wl-cols button, .wl-cols span { font-size: 11px; }
+  .wl-rows { padding: 0 0 12px; -webkit-overflow-scrolling: touch; }
+  .wl-row {
+    position: relative;
+    height: 64px;
+    margin: 0;
+    padding: 8px var(--m-gutter);
+    border-radius: 0;
+    border-bottom: 1px solid var(--line);
+    grid-template-rows: 1fr 1fr;
+    row-gap: 3px;
+  }
+  .wl-row .dr { display: none; }
+  .wl-row.sel { box-shadow: none; background: var(--accent-soft); }
+  .wl-row:hover { background: none; }
+  .wl-row.sel:hover { background: var(--accent-soft); }
+  .wl-row:active { background: var(--surface-3); }
+  /* the company under the ticker (the row's title holds its name) */
+  .wl-sym { align-self: end; min-width: 0; }
+  .wl-row::after {
+    content: attr(title);
+    position: absolute;
+    left: calc(var(--m-gutter) + 32px);
+    top: 36px;
+    width: calc(100% - 2 * var(--m-gutter) - 56px - 84px - 30px - 36px - 32px);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--muted);
+    font-size: 12px;
+    pointer-events: none;
+  }
+  .wl-row .av { width: 24px; height: 24px; }
+  .wl-tk { font-size: 16px !important; font-weight: 650; }
+  .wl-row .num { font-size: 15px; }
+  .wl-row .num.last { justify-self: end; font-size: 16px; font-weight: 600; }
+  .wl-row .num.chgp {
+    justify-self: end;
+    min-width: 66px;
+    text-align: center;
+    padding: 2px 6px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 650;
+    background: var(--surface-3);
+    color: var(--muted);
+  }
+  .wl-row .num.chgp.up { background: var(--up); color: #fff; }
+  .wl-row .num.chgp.down { background: var(--down); color: #fff; }
+  .wl-row .num.chgp:empty { background: none; }
+  .wl-rs { min-width: 28px; font-size: 12px; padding: 3px 0; }
+  .wl-x { display: none !important; }
+  .wl-spark svg { width: 52px; }
+
+  /* ---------- the details screen ---------- */
+  .details { padding: 16px var(--m-gutter) 24px; gap: 14px; -webkit-overflow-scrolling: touch; }
+
+  /* ---------- tab bar ---------- */
+  .m-tabbar {
+    display: flex;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    height: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px));
+    padding: 0 max(8px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(8px, env(safe-area-inset-left, 0px));
+    background: color-mix(in srgb, var(--surface) 82%, transparent);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    backdrop-filter: saturate(180%) blur(20px);
+    border-top: 1px solid var(--line);
+  }
+  .m-tabbar button {
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 44px;
+    border: 0;
+    background: none;
+    color: var(--faint);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: .01em;
+  }
+  .m-tabbar button[aria-selected="true"] { color: var(--accent); }
+  .m-tabbar button:active { opacity: .6; }
+
+  /* ---------- sheets ---------- */
+  .m-scrim { position: fixed; inset: 0; z-index: 70; background: rgba(0, 0, 0, .32); opacity: 0; transition: opacity .2s; }
+  .m-scrim.in { opacity: 1; }
+  .m-sheet {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    z-index: 71;
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 24px);
+    overflow-y: auto;
+    padding: 6px 8px 8px;
+    border-radius: 22px;
+    background: var(--surface);
+    box-shadow: 0 -10px 40px rgba(0, 0, 0, .25);
+    transform: translateY(110%);
+    transition: transform .24s cubic-bezier(.2, .8, .2, 1);
+  }
+  .m-sheet.in { transform: none; }
+  .m-grab { width: 36px; height: 5px; margin: 4px auto 8px; border-radius: 3px; background: var(--line-strong); }
+  .m-sheet-h { padding: 2px 12px 8px; font-size: 17px; font-weight: 700; }
+  .m-sheet-sec { padding: 12px 12px 4px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--faint); }
+  .m-item {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    min-height: 50px;
+    padding: 6px 12px;
+    border: 0;
+    border-radius: 14px;
+    background: none;
+    text-align: left;
+    color: var(--text);
+  }
+  .m-item:active { background: var(--surface-3); }
+  .m-item .ic { color: var(--accent); }
+  .m-item.danger, .m-item.danger .ic { color: var(--down); }
+  .m-item-t { display: flex; flex-direction: column; gap: 2px; flex: 1; font-size: 16px; font-weight: 550; }
+  .m-item-t small { font-size: 12.5px; font-weight: 400; color: var(--muted); }
+  .m-item.on { background: var(--accent-soft); }
+  .m-check { font-size: 12px; font-weight: 700; color: var(--accent); }
+  .m-cancel {
+    width: 100%;
+    height: 52px;
+    margin-top: 6px;
+    border: 0;
+    border-radius: 14px;
+    background: var(--surface-3);
+    font-size: 16px;
+    font-weight: 650;
+    color: var(--text);
+  }
+
+  /* ---------- the install hint ---------- */
+  .m-hint {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 10px);
+    z-index: 29;
+    padding: 10px 8px 10px 14px;
+    border-radius: 14px;
+    background: var(--text);
+    color: var(--surface);
+    font-size: 13.5px;
+    box-shadow: var(--shadow);
+  }
+  .m-hint span { flex: 1; }
+  .m-hint button { width: 32px; height: 32px; border: 0; background: none; color: inherit; font-size: 22px; line-height: 1; opacity: .7; }
+
+  /* ---------- dialogs: full screen ---------- */
+  .dlg, .dlg-search {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .dlg-search[open] { display: flex; }
+  .dlg-search .s-list { max-height: none; flex: 1 1 auto; }
+  .s-input input { font-size: 17px; }
+  .s-row { min-height: 58px; grid-template-columns: 30px minmax(0, 1fr) auto 30px; }
+  .s-foot { display: none; }
+  #settingsDlg form { height: 100%; display: flex; flex-direction: column; }
+  #settingsDlg input, #settingsDlg select { font-size: 16px; }
+
+  .menu { max-width: calc(100vw - 16px); }
+  .menu .menu-item { min-height: 44px; font-size: 15px; }
+  .toasts { bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 12px); }
+}
+
+/* opened from the Home Screen: the status bar sits over the page */
+@media (max-width: 640px) and (display-mode: standalone) {
+  .topbar { height: 48px; }
+}

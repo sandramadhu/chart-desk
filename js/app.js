@@ -8,6 +8,7 @@ import { LiveFeed } from './live.js';
 import { parseBooks, holdingsOf, fillsOf, codeOf, tickerOf, weeklyExit, STOP_DESIGNS } from './book.js';
 import { nextInLine, rankMove, parseScreener, return63to21 } from './next.js';
 import { pastReports } from './results.js';
+import { initMobile } from './mobile.js';
 
 const LC = window.LightweightCharts;
 const $ = (s, r = document) => r.querySelector(s);
@@ -2788,6 +2789,7 @@ async function boot() {
     showMsg("The chart library didn't load. Check your connection and reload the page.", 'error');
     return;
   }
+  initMobile({ resizePanes: () => sizePanes() });
   createChart();
   bindUI();
   renderTools('cursor');
