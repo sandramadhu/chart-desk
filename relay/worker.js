@@ -456,16 +456,22 @@ async function results(env, ctx, cors, url) {
   }
   if (!env.FINNHUB_API_KEY) return json({ error: 'The relay needs the Finnhub key to find the company at the SEC.' }, 404, cors);
   let cik = null;
-  try {
-    const f = await fetch(`https://finnhub.io/api/v1/stock/filings?symbol=${encodeURIComponent(symbol)}&token=${encodeURIComponent(env.FINNHUB_API_KEY)}`);
-    if (f.ok) {
-      const text = await f.text();
-      const m = text.match(/"cik"\s*:\s*"?(\d+)/);
-      if (m) cik = m[1].padStart(10, '0');
-    } else if (f.status === 401 || f.status === 403) {
-      return json({ error: "Finnhub's plan doesn't include company filings." }, 502, cors);
-    }
-  } catch { /* below */ }
+  const cikKey = new Request(`https://relay.cache/cik/${symbol}`);
+  const known = cache ? await cache.match(cikKey) : null;
+  if (known) cik = (await known.text()) || null;
+  if (!cik) {
+    try {
+      const f = await fetch(`https://finnhub.io/api/v1/stock/filings?symbol=${encodeURIComponent(symbol)}&token=${encodeURIComponent(env.FINNHUB_API_KEY)}`);
+      if (f.ok) {
+        const text = await f.text();
+        const m = text.match(/"cik"\s*:\s*"?(\d+)/);
+        if (m) cik = m[1].padStart(10, '0');
+      } else if (f.status === 401 || f.status === 403) {
+        return json({ error: "Finnhub's plan doesn't include company filings." }, 502, cors);
+      }
+    } catch { /* below */ }
+    if (cik && cache) ctx?.waitUntil?.(cache.put(cikKey, new Response(cik, { headers: { 'Cache-Control': 'public, max-age=2592000' } })));
+  }
   if (!cik) return json({ error: `No SEC filer found for ${symbol} (funds and foreign listings have no quarterly results here).` }, 404, cors);
   const sec = (path) => fetch(`https://data.sec.gov/${path}`, { headers: { 'User-Agent': SEC_UA, Accept: 'application/json' } })
     .then((r) => (r.ok ? r.text() : null)).catch(() => null);

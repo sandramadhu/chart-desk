@@ -45,7 +45,7 @@ const state = {
   meta: store.get('meta', {}), quotes: new Map(), lastVol: new Map(), lists: null, sort: { key: null, dir: -1 },
   range: null, loadSeq: 0, detailSeq: 0, srcError: null, quoteAt: null,
   live: null, liveAt: new Map(), curRows: null, curDaily: null, hovering: false, hasVol: false,
-  book: null, bookLists: [], bookError: null, next: null, nextLists: [], earnings: new Map(), results: new Map(), benchRows: null, benchDailyRaw: null, benchDaily: null, cmpBars: null,
+  book: null, bookLists: [], bookError: null, next: null, nextLists: [], earnings: new Map(), earningsPast: new Map(), results: new Map(), benchRows: null, benchDailyRaw: null, benchDaily: null, cmpBars: null,
 };
 
 // ---------------------------------------------------------------- formatting
@@ -1165,24 +1165,45 @@ async function loadEarnings() {
   if (earningsAt && Date.now() - earningsAt < 6 * 3600e3) return;
   earningsLoading = true;
   const day = (k) => new Date(Date.now() + k * 86400e3).toISOString().slice(0, 10);
-  const next = new Map();
+  const today = day(0);
+  let all = null;
+  const kept = store.get('earningsCal', null); // kept in this browser for 6 hours
+  if (kept && Date.now() - kept.at < 6 * 3600e3) all = kept.rows;
   let ok = true;
-  for (let k = 0; k < 120; k += 10) {
-    try {
-      const r = await prov.get('/earnings', { from: day(k), to: day(Math.min(k + 9, 119)) });
-      for (const e of r.earningsCalendar || []) {
-        const code = codeOf(e.symbol);
-        const cur = next.get(code);
-        if (!cur || e.date < cur.date) next.set(code, { date: e.date, hour: e.hour || '', epsEstimate: e.epsEstimate, revenueEstimate: e.revenueEstimate, quarter: e.quarter, year: e.year });
+  if (!all) {
+    all = [];
+    // the last 45 days (for past reports' revenue estimates) and the next 120, 10 days at a time:
+    // Finnhub caps one answer at 1,500 dates
+    for (let k = -45; k < 120; k += 10) {
+      try {
+        const r = await prov.finnhub('/earnings', { from: day(k), to: day(Math.min(k + 9, 119)) });
+        for (const e of r.earningsCalendar || []) {
+          all.push({ symbol: e.symbol, date: e.date, hour: e.hour || '', epsEstimate: e.epsEstimate, epsActual: e.epsActual,
+            revenueEstimate: e.revenueEstimate, revenueActual: e.revenueActual, quarter: e.quarter, year: e.year });
+        }
+      } catch {
+        ok = false; // no Finnhub key, or its limit: keep what came, try again later
+        break;
       }
-    } catch {
-      ok = false; // no Finnhub key, or its limit: keep what came, try again later
-      break;
     }
+    if (ok) store.set('earningsCal', { at: Date.now(), rows: all });
   }
   earningsLoading = false;
   if (prov !== state.provider) return;
+  const next = new Map();
+  const past = new Map();
+  for (const e of all) {
+    const code = codeOf(e.symbol);
+    if (e.date < today) {
+      if (!past.has(code)) past.set(code, []);
+      past.get(code).push(e);
+      continue;
+    }
+    const cur = next.get(code);
+    if (!cur || e.date < cur.date) next.set(code, e);
+  }
   state.earnings = next;
+  state.earningsPast = past;
   state.earningsReady = true;
   if (ok) earningsAt = Date.now();
   renderWatchlist();
@@ -1265,20 +1286,32 @@ const earningsMarks = {
 
 // ---------------------------------------------------------------- past earnings
 /** The last 8 reports from SEC EDGAR, with Finnhub's EPS estimates (last 4 quarters) and revenue estimate (latest). */
-async function loadResults(code) {
+let resultsTimer = null;
+/** Past reports for the open stock, once it has been open half a second (stepping through a list costs nothing). */
+function loadResults(code) {
+  clearTimeout(resultsTimer);
+  resultsTimer = setTimeout(() => fetchResults(code), 500);
+}
+async function fetchResults(code) {
   const prov = state.provider;
-  if (prov?.kind !== 'eodhd' || !code.endsWith('.US') || state.results.has(code)) return;
+  if (prov?.kind !== 'eodhd' || !code.endsWith('.US') || state.results.has(code) || code !== state.code) return;
+  const kept = store.get('results.' + code, null); // kept in this browser for 12 hours
+  if (kept && Date.now() - kept.at < 12 * 3600e3) {
+    state.results.set(code, kept.reports);
+    earningsMarks.requestUpdate?.();
+    return;
+  }
   state.results.set(code, []);
   const symbol = ticker(code);
-  const from = new Date(Date.now() - 45 * 86400e3).toISOString().slice(0, 10);
-  const to = new Date(Date.now() + 120 * 86400e3).toISOString().slice(0, 10);
-  const [sec, eps4, cal] = await Promise.all([
-    prov.get('/results', { symbol }).catch(() => null),
-    prov.get('/eps', { symbol }).catch(() => []),
-    prov.get('/earnings', { symbol, from, to }).catch(() => ({})),
+  const [sec, eps4] = await Promise.all([
+    prov.finnhub('/results', { symbol }).catch(() => null),
+    prov.finnhub('/eps', { symbol }).catch(() => null),
   ]);
-  const calendar = cal?.earningsCalendar || [];
-  state.results.set(code, sec ? pastReports(sec, { eps4: Array.isArray(eps4) ? eps4 : [], calendar }) : []);
+  // the bulk calendar already holds the last 45 days' dates, with their revenue estimates
+  const calendar = state.earningsPast.get(code) || [];
+  const reports = sec ? pastReports(sec, { eps4: Array.isArray(eps4) ? eps4 : [], calendar }) : [];
+  state.results.set(code, reports);
+  if (sec && eps4) store.set('results.' + code, { at: Date.now(), reports });
   earningsMarks.requestUpdate?.();
 }
 const fmtBig = (v) => {
@@ -2218,6 +2251,7 @@ async function startProvider() {
   await selectSymbol(remembered || codes[0] || (prov.kind === 'sample' ? 'AAPL.US' : 'SPY.US'));
   pollQuotes();
   loadBook();
+  loadEarnings();
 }
 
 /** The deployed site's config.json names its relay, so you only enter the access key. */

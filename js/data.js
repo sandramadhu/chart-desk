@@ -113,6 +113,17 @@ export class EodhdProvider {
       { id: 'macro', name: 'Macro', codes: ['SPY.US', 'TLT.US', 'GLD.US', 'USO.US', 'EURUSD.FOREX', 'USDJPY.FOREX', 'BTC-USD.CC'] },
     ];
   }
+  /**
+   * Calls that reach Finnhub through the relay (Finnhub's free plan allows about 60 a minute) wait their turn: at most
+   * one every 1.5 seconds, 40 a minute, from this page.
+   */
+  finnhub(path, params = {}) {
+    const run = () => this.get(path, params);
+    const gap = 1500;
+    const at = Math.max(Date.now(), (this.fhNext || 0));
+    this.fhNext = at + gap;
+    return new Promise((resolve) => setTimeout(resolve, at - Date.now())).then(run);
+  }
   async get(path, params = {}) {
     let url;
     try {
