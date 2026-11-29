@@ -10,6 +10,8 @@
 //   ACCESS_KEY       secret  a password of your choosing; the page sends it with each request
 //   ALLOWED_ORIGINS  text    the page's origin, e.g. https://your-name.github.io (comma-separated for several)
 //   FINNHUB_API_KEY  secret, optional: Finnhub key for live prices
+//   BOOK_GITHUB_TOKEN  secret, optional: read-only GitHub token for the books (ledger and weekly design)
+//   BOOK_REPO        text, optional: owner/name of the repository whose `book` branch holds them
 
 const ROUTES = [/^\/api\/eod\/[^/]+$/, /^\/api\/intraday\/[^/]+$/, /^\/api\/real-time\/[^/]+$/, /^\/api\/search\/[^/]+$/];
 const PARAMS = new Set(['from', 'to', 'period', 'interval', 's', 'limit', 'type', 'order', 'exchange']);
@@ -64,6 +66,7 @@ export default {
     if (!sameKey(request.headers.get('X-Access-Key') || '', env.ACCESS_KEY)) {
       return json({ error: 'Wrong access key.' }, 401, cors);
     }
+    if (url.pathname === '/book') return book(env, ctx, cors, url.searchParams.has('fresh'));
 
     if (!ROUTES.some((r) => r.test(url.pathname))) return json({ error: 'Unknown route.' }, 404, cors);
     const kind = url.pathname.split('/')[2];
@@ -203,4 +206,51 @@ async function finnhub(request, env) {
   server.addEventListener('error', () => closeBoth(1011, 'page error'));
   upstream.addEventListener('error', () => closeBoth(1011, 'Finnhub feed error'));
   return new Response(null, { status: 101, webSocket: client });
+}
+
+/**
+ * Your books: each ledger file and the weekly design's entries, read from the
+ * `book` branch with a read-only token and cached for five minutes (?fresh skips the cache).
+ */
+async function book(env, ctx, cors, fresh = false) {
+  if (!env.BOOK_GITHUB_TOKEN || !env.BOOK_REPO) return json({ error: 'book-not-configured' }, 404, cors);
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  const cacheKey = new Request('https://relay.cache/book');
+  if (cache && !fresh) {
+    const hit = await cache.match(cacheKey);
+    if (hit) {
+      const res = new Response(hit.body, hit);
+      for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
+      return res;
+    }
+  }
+  const branch = env.BOOK_BRANCH || 'book';
+  const gh = (path) => fetch(`https://api.github.com/repos/${env.BOOK_REPO}/contents/${path}?ref=${encodeURIComponent(branch)}`, {
+    headers: {
+      Authorization: `Bearer ${env.BOOK_GITHUB_TOKEN}`, Accept: 'application/vnd.github.raw+json',
+      'User-Agent': 'chart-desk-relay', 'X-GitHub-Api-Version': '2022-11-28',
+    },
+  });
+  let dir;
+  try { dir = await gh('ledger'); } catch { return json({ error: "The relay couldn't reach GitHub." }, 502, cors); }
+  if (!dir.ok) {
+    const why = [401, 403, 404].includes(dir.status)
+      ? "GitHub refused the book token, or the token can't see the repository's book branch."
+      : `GitHub answered ${dir.status}.`;
+    return json({ error: why }, 502, cors);
+  }
+  const files = (await dir.json()).filter((f) => f.type === 'file' && f.name.endsWith('.json')).slice(0, 5);
+  const ledgers = {};
+  for (const f of files) {
+    const r = await gh(`ledger/${f.name}`);
+    if (r.ok) ledgers[f.name.replace(/\.json$/, '')] = await r.json();
+  }
+  const d = await gh('weekly/design.json');
+  const design = d.ok ? await d.json() : null;
+  const out = new Response(JSON.stringify({ ledgers, design, at: new Date().toISOString() }), {
+    status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, max-age=300' },
+  });
+  if (cache) ctx?.waitUntil?.(cache.put(cacheKey, new Response(out.clone().body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' } })));
+  for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
+  return out;
 }

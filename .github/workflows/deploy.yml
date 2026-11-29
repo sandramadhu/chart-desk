@@ -8,6 +8,8 @@
 #   CLOUDFLARE_API_TOKEN   a Cloudflare token from the "Edit Cloudflare Workers" template
 #   CLOUDFLARE_ACCOUNT_ID  your Cloudflare account ID
 #   FINNHUB_API_KEY        optional: Finnhub API key, for live prices
+#   BOOK_GITHUB_TOKEN      optional: read-only token for the repository whose `book` branch holds your books
+# Repository variable (optional): BOOK_REPO, that repository as owner/name (default: <you>/signal-generator).
 # And once: Settings > Pages > Build and deployment > Source: GitHub Actions.
 name: deploy
 
@@ -35,6 +37,8 @@ jobs:
       EODHD_API_KEY: ${{ secrets.EODHD_API_KEY }}
       CHARTS_ACCESS_KEY: ${{ secrets.CHARTS_ACCESS_KEY }}
       FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+      BOOK_GITHUB_TOKEN: ${{ secrets.BOOK_GITHUB_TOKEN }}
+      BOOK_REPO: ${{ vars.BOOK_REPO || format('{0}/signal-generator', github.repository_owner) }}
     steps:
       - name: Check the secrets are set
         run: |
@@ -54,13 +58,18 @@ jobs:
         working-directory: relay
         run: |
           origin="https://$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]').github.io"
-          npx --yes wrangler@4.158.0 deploy --var "ALLOWED_ORIGINS:$origin"
+          npx --yes wrangler@4.158.0 deploy --var "ALLOWED_ORIGINS:$origin" --var "BOOK_REPO:$BOOK_REPO"
           printf '%s' "$EODHD_API_KEY" | npx --yes wrangler@4.158.0 secret put EODHD_API_TOKEN
           printf '%s' "$CHARTS_ACCESS_KEY" | npx --yes wrangler@4.158.0 secret put ACCESS_KEY
           if [ -n "$FINNHUB_API_KEY" ]; then
             printf '%s' "$FINNHUB_API_KEY" | npx --yes wrangler@4.158.0 secret put FINNHUB_API_KEY
           else
             echo "::notice::No FINNHUB_API_KEY secret: the page shows EODHD's delayed prices only."
+          fi
+          if [ -n "$BOOK_GITHUB_TOKEN" ]; then
+            printf '%s' "$BOOK_GITHUB_TOKEN" | npx --yes wrangler@4.158.0 secret put BOOK_GITHUB_TOKEN
+          else
+            echo "::notice::No BOOK_GITHUB_TOKEN secret: the page has no book lists."
           fi
       - name: Find the relay's address
         id: url

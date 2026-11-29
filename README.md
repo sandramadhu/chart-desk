@@ -22,6 +22,26 @@ the chart), loaded from jsDelivr. Text uses TradingView's font stack: SF Pro on 
 - **Details.** Day and 52-week ranges, volume against its 30-day average, returns, ATR(14) and ATR(40), distance from
   the 50- and 200-day averages, and the 63–21 return (63 trading days ago to 21 days ago).
 
+## Your books and SPY
+
+- **Book lists.** With `BOOK_GITHUB_TOKEN` set, the relay reads signal-generator's ledger and weekly design from its
+  `book` branch, and the list menu gains a **Your books** section: one read-only list per book (every arm the ledger
+  has, so a new arm or design appears on its own) and **All books**. They sync every 10 minutes; **Sync now** under
+  the list name fetches straight away. They show recorded holdings: after a new signal, a list changes once its
+  fills are in the ledger.
+- **On the chart** of a symbol you hold: each book's average cost (dotted line), buy and sell markers, and for the
+  weekly book the stop sigrunner checks: the highest close since the fill less 12.5 × ATR40 (6 × after a close 30%
+  above its 50-day average). ATR40 and momentum are computed from EODHD's daily prices the way sigrunner's engine
+  computes them. Hide them with the **In your books** chip in the legend.
+- **In your books** in the details panel: shares, average cost, value, gain, SPY over the same days, and for the
+  weekly book the stop, its width, the highest close since the fill and momentum against SPY's.
+- **vs SPY** in the top bar draws SPY from the symbol's price at the left edge of the screen, and the legend gives
+  both returns over the bars on screen. The details panel shows SPY's return under each of the symbol's.
+
+To turn the book lists on: create a fine-grained GitHub token with read-only **Contents** access to the repository
+that has the `book` branch, add it here as the `BOOK_GITHUB_TOKEN` secret, and run the deploy. `BOOK_REPO` (a
+repository variable) names that repository if it isn't `<you>/signal-generator`.
+
 ## Data
 
 - **History and delayed quotes: EODHD**, through the relay: US stocks and ETFs (`SPY`), currencies (`EURUSD.FOREX`),

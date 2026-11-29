@@ -5,6 +5,7 @@ import { marketKind, marketStatus } from './market.js';
 import { Drawings, COLOR_KEYS, withAlpha } from './drawings.js';
 import { icon, hydrateIcons } from './icons.js';
 import { LiveFeed } from './live.js';
+import { parseBooks, holdingsOf, fillsOf, codeOf, tickerOf, weeklyExit, STOP_DESIGNS } from './book.js';
 
 const LC = window.LightweightCharts;
 const $ = (s, r = document) => r.querySelector(s);
@@ -16,6 +17,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const DEFAULTS = {
   source: 'sample', relayUrl: '', accessKey: '', tz: 'local', adj: true, theme: 'auto', tf: 'D',
   ma1: { on: true, type: 'EMA', len: 20 }, ma2: { on: true, type: 'SMA', len: 50 }, volMa: 20, panel: true, live: true,
+  compare: false, bookLines: true,
 };
 const saved = store.get('settings', {});
 const settings = { ...DEFAULTS, ...saved, ma1: { ...DEFAULTS.ma1, ...saved.ma1 }, ma2: { ...DEFAULTS.ma2, ...saved.ma2 } };
@@ -37,6 +39,7 @@ const state = {
   meta: store.get('meta', {}), quotes: new Map(), lastVol: new Map(), lists: null, sort: { key: null, dir: -1 },
   range: null, loadSeq: 0, detailSeq: 0, srcError: null, quoteAt: null,
   live: null, liveAt: new Map(), curRows: null, curDaily: null, hovering: false, hasVol: false,
+  book: null, bookLists: [], bookError: null, benchRows: null, benchDailyRaw: null, benchDaily: null, cmpBars: null,
 };
 
 // ---------------------------------------------------------------- formatting
@@ -92,7 +95,7 @@ function readTheme() {
     surface: v('--surface'), text: v('--text'), muted: v('--muted'), faint: v('--faint'), line: v('--line'),
     lineStrong: v('--line-strong'), grid: v('--grid'), crosshair: v('--crosshair'), accent: v('--accent'),
     up: v('--up'), down: v('--down'), amber: v('--amber'), onAccent: v('--on-accent'), ma1: v('--ma1'),
-    ma2: v('--ma2'), volma: v('--volma'), fontNum: v('--font-num') || 'monospace',
+    ma2: v('--ma2'), volma: v('--volma'), bench: v('--bench'), fontNum: v('--font-num') || 'monospace',
   };
   TH.muted2 = TH.muted;
   return TH;
@@ -106,7 +109,7 @@ function applyThemeSetting() {
 }
 
 // ---------------------------------------------------------------- chart
-let chart, candles, vol, ma1, ma2, volMa, drawings;
+let chart, candles, vol, ma1, ma2, volMa, cmp, markers, drawings;
 function createChart() {
   readTheme();
   const host = $('#chart');
@@ -136,6 +139,12 @@ function createChart() {
   ma2 = chart.addSeries(LC.LineSeries, { ...lineOpts, color: TH.ma2 }, 0);
   vol = chart.addSeries(LC.HistogramSeries, { priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: true }, 1);
   volMa = chart.addSeries(LC.LineSeries, { ...lineOpts, lineWidth: 1.5, color: TH.volma, priceFormat: { type: 'volume' } }, 1);
+  cmp = chart.addSeries(LC.LineSeries, { ...lineOpts, lineWidth: 2, color: TH.bench }, 0);
+  markers = LC.createSeriesMarkers ? LC.createSeriesMarkers(candles, []) : null;
+  let cmpFrame = 0;
+  chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+    if (!cmpFrame) cmpFrame = requestAnimationFrame(() => { cmpFrame = 0; updateCompareLegend(); });
+  });
   vol.priceScale().applyOptions({ scaleMargins: { top: 0.22, bottom: 0 } });
   sizePanes();
 
@@ -176,6 +185,8 @@ function themeChart() {
   ma1.applyOptions({ color: TH.ma1 });
   ma2.applyOptions({ color: TH.ma2 });
   volMa.applyOptions({ color: TH.volma });
+  cmp.applyOptions({ color: TH.bench });
+  renderBookOverlay();
   setBars(state.bars, { keepRange: true });
 }
 
@@ -208,6 +219,8 @@ function setBars(bars, { keepRange = false } = {}) {
   ma2.applyOptions({ priceFormat: { type: 'price', precision: p, minMove: 1 / 10 ** p } });
   chart.applyOptions({ timeScale: { timeVisible: !!tf.intraday, secondsVisible: false } });
   if (!keepRange && bars.length) applyVisibleRange();
+  state.cmpBase = null;
+  if (state.cmpBars) updateCompareLegend();
   drawings.refresh();
   updateLegend(null);
   $('#volLegend').hidden = !hasVol;
@@ -256,7 +269,11 @@ function updateLegend(param) {
   $('#lgMas').innerHTML = [settings.ma1, settings.ma2].map((cfg, j) =>
     `<button class="ma-chip${cfg.on ? '' : ' off'}" data-ma="${j}" title="${cfg.on ? 'Hide' : 'Show'} ${cfg.type} ${cfg.len}">` +
     `<i style="background:${j ? TH.ma2 : TH.ma1}"></i>${cfg.type} ${cfg.len}` +
-    (cfg.on ? `<span class="v">${fmtNum(state.maVals?.[j]?.[i], p)}</span>` : '') + '</button>').join('');
+    (cfg.on ? `<span class="v">${fmtNum(state.maVals?.[j]?.[i], p)}</span>` : '') + '</button>').join('') +
+    (holdingsOf(state.book, code).length
+      ? `<button class="ma-chip${settings.bookLines ? '' : ' off'}" data-booklines title="${settings.bookLines ? 'Hide' : 'Show'} your cost, stop and fills">` +
+        `<i style="background:${TH.down}"></i>In your books</button>`
+      : '');
   $('#volLegend').innerHTML = `<span class="k">Vol</span><span class="v ${cls}">${fmtVol(b.volume)}</span>` +
     `<span class="k">SMA ${settings.volMa}</span><span class="v vma">${fmtVol(state.volMaVals?.[i])}</span>`;
 }
@@ -299,6 +316,8 @@ async function loadChart() {
     state.curRows = rows;
     setBars(buildBars(rows, tf, { kind: marketKind(metaOf(code)), adjusted: settings.adj }));
     hideMsg();
+    renderBookOverlay();
+    applyCompare();
   } catch (err) {
     if (seq !== state.loadSeq) return;
     setBars([]);
@@ -311,14 +330,20 @@ async function loadDetails() {
   state.daily = null;
   renderDetails();
   try {
-    const rows = await state.provider.raw(code, 'd');
+    const [rows, bench] = await Promise.all([
+      state.provider.raw(code, 'd'),
+      state.provider.raw(benchCode(), 'd').catch(() => null),
+    ]);
     if (seq !== state.detailSeq) return;
     state.curDaily = rows;
+    state.benchDailyRaw = bench;
+    state.benchDaily = bench ? buildBars(bench, TIMEFRAMES.D, { kind: 'us', adjusted: settings.adj }) : null;
     state.daily = buildBars(rows, TIMEFRAMES.D, { kind: marketKind(metaOf(code)), adjusted: settings.adj });
   } catch {
     state.daily = [];
   }
   renderDetails();
+  renderBookOverlay();
 }
 function showMsg(text, kind) {
   const el = $('#chartMsg');
@@ -482,9 +507,36 @@ function onTrade(code, price, volume, t) {
     q.changeP = (q.change / q.prevClose) * 100;
   }
   if (code === state.code) foldTrade(code, price, t);
+  if (code === benchCode() && state.cmpBars) {
+    foldRows(state.benchRows, TIMEFRAMES[state.tf].src === 'd', 'us', price, t);
+  }
   liveDirty.add(code);
   if (!flushTimer) flushTimer = setTimeout(flushLive, 250);
 }
+/** Put a trade into cached rows: a daily row (by market day) or an intraday one (by bar). */
+function foldRows(rows, daily, kind, price, t) {
+  if (!rows?.length) return;
+  const last = rows[rows.length - 1];
+  if (daily) {
+    const dayT = kind === 'us' ? etDay(t) : Math.floor(t / 86400) * 86400;
+    if (last.time === dayT) {
+      last.high = Math.max(last.high, price); last.low = Math.min(last.low, price); last.close = price; last.adj = price;
+    } else if (dayT > last.time) {
+      rows.push({ time: dayT, open: price, high: price, low: price, close: price, volume: 0, adj: price });
+    }
+    return;
+  }
+  const sec = rows.length > 1 && rows[rows.length - 1].time - rows[rows.length - 2].time <= 300 ? 300 : 3600;
+  const off = last.time % sec;
+  const bucket = Math.floor((t - off) / sec) * sec + off;
+  if (bucket === last.time) {
+    last.high = Math.max(last.high, price); last.low = Math.min(last.low, price); last.close = price;
+  } else if (bucket > last.time) {
+    rows.push({ time: bucket, open: price, high: price, low: price, close: price, volume: 0 });
+  }
+}
+const etDay = (t) => Math.floor((t + tzOffset(t, 'America/New_York')) / 86400) * 86400;
+
 /** Put a trade into the open chart's cached rows: today's daily bar and the current intraday bar. */
 function foldTrade(code, price, t) {
   const kind = marketKind(metaOf(code));
@@ -522,6 +574,7 @@ function foldTrade(code, price, t) {
 function flushLive() {
   flushTimer = null;
   if (liveDirty.has(state.code)) redrawLastBar();
+  if (liveDirty.has(benchCode()) && state.cmpBars) drawCompare();
   liveDirty.clear();
   renderWatchlist();
   if (Date.now() - lastPanels > 1000) {
@@ -557,6 +610,7 @@ function redrawLastBar() {
   });
   drawings.refresh();
   if (!state.hovering) updateLegend(null);
+  if (state.cmpBars) updateCompareLegend();
 }
 /** Every minute while streaming, pick up EODHD's newer history (fuller volume); live bars past it are kept. */
 async function refreshHistory() {
@@ -574,6 +628,244 @@ async function refreshHistory() {
   } catch { /* next minute */ }
 }
 
+// ---------------------------------------------------------------- compare with SPY
+const benchCode = () => (state.provider?.kind === 'sample' ? 'VTI.US' : 'SPY.US');
+async function applyCompare() {
+  const bench = benchCode();
+  const btn = $('#cmpBtn');
+  btn.textContent = `vs ${ticker(bench)}`;
+  btn.setAttribute('aria-pressed', String(!!settings.compare));
+  btn.disabled = state.code === bench;
+  btn.title = state.code === bench ? `This is ${ticker(bench)}` : `Compare with ${ticker(bench)} in percent from the first bar on screen`;
+  if (!settings.compare || state.code === bench || !state.bars.length) {
+    state.cmpBars = null;
+    state.cmpBase = null;
+    cmp.setData([]);
+    updateCompareLegend();
+    return;
+  }
+  const seq = state.loadSeq;
+  try {
+    const rows = await state.provider.raw(bench, TIMEFRAMES[state.tf].src);
+    if (seq !== state.loadSeq) return;
+    state.benchRows = rows;
+    drawCompare();
+  } catch (err) {
+    toast(`Couldn't load ${ticker(bench)} to compare: ${err.message}`);
+  }
+}
+function drawCompare() {
+  state.cmpBars = buildBars(state.benchRows, TIMEFRAMES[state.tf], { kind: 'us', adjusted: settings.adj });
+  state.cmpBase = null;
+  updateCompareLegend();
+}
+/** SPY drawn from the symbol's price at the left edge of the screen, so the two lines start together. */
+function rebaseCompare(i0, j0) {
+  const key = `${i0}|${j0}|${state.cmpBars.length}|${state.bars[i0]?.close}`;
+  if (state.cmpBase === key) return;
+  state.cmpBase = key;
+  const tf = TIMEFRAMES[state.tf];
+  const tz = tzName();
+  const shift = tf.intraday ? (t) => t + tzOffset(t, tz) : (t) => t;
+  const b = state.cmpBars;
+  const k = state.bars[i0].close / b[j0].close;
+  const first = state.bars[0].time;
+  cmp.setData(b.filter((x) => x.time >= first).map((x) => ({ time: shift(x.time), value: x.close * k })));
+}
+/** "Over the bars on screen: AAPL +12.3%, SPY +4.1%, 8.2 points ahead." */
+function updateCompareLegend() {
+  const el = $('#lgCmp');
+  const bars = state.bars;
+  const b = state.cmpBars;
+  if (!b?.length || !bars.length) { el.hidden = true; return; }
+  const range = chart.timeScale().getVisibleLogicalRange();
+  const i0 = Math.max(0, Math.min(bars.length - 1, Math.ceil(range?.from ?? 0)));
+  const start = bars[i0];
+  const last = bars[bars.length - 1];
+  const j0 = b.findIndex((x) => x.time >= start.time);
+  if (j0 < 0) { el.hidden = true; return; }
+  rebaseCompare(i0, j0);
+  const sym = (last.close / start.close - 1) * 100;
+  const ben = (b[b.length - 1].close / b[j0].close - 1) * 100;
+  const diff = sym - ben;
+  el.innerHTML = `<i style="background:${TH.bench}"></i><span>On screen: ${esc(ticker(state.code))} <b class="${dirClass(sym)}">${fmtPct(sym)}</b>,
+    ${esc(ticker(benchCode()))} <b class="${dirClass(ben)}">${fmtPct(ben)}</b>,
+    <b class="${dirClass(diff)}">${Math.abs(diff).toFixed(2)} pts ${diff >= 0 ? 'ahead' : 'behind'}</b></span>`;
+  el.hidden = false;
+}
+
+// ---------------------------------------------------------------- your books
+let bookTimer = null;
+let bookLines = [];
+async function loadBook({ fresh = false } = {}) {
+  clearTimeout(bookTimer);
+  const prov = state.provider;
+  if (prov?.kind !== 'eodhd') { state.book = null; state.bookLists = []; renderSync(); return; }
+  state.bookSyncing = true;
+  renderSync();
+  try {
+    const data = await prov.get('/book', fresh ? { fresh: 1 } : {});
+    if (prov !== state.provider) return;
+    state.book = parseBooks(data);
+    state.bookError = null;
+    state.bookAt = Date.now() / 1000;
+    if (fresh) toast('Books synced');
+  } catch (err) {
+    if (prov !== state.provider) return;
+    const msg = err.message || String(err);
+    if (/book-not-configured/.test(msg)) state.bookError = 'not-configured';
+    else {
+      if (state.bookError !== msg || fresh) toast(`Your books didn't load: ${msg}`);
+      state.bookError = msg;
+    }
+  } finally {
+    state.bookSyncing = false;
+  }
+  // One list per book (every arm the ledger has, so new arms and design changes appear on their own), and one for all.
+  const books = state.book?.books || [];
+  state.bookLists = books.map((b) => ({
+    id: b.id, name: `${b.label} book`, codes: Object.keys(b.holdings).map(codeOf), readonly: true,
+  }));
+  if (books.length > 1) {
+    const all = [...new Set(books.flatMap((b) => Object.keys(b.holdings)))].sort().map(codeOf);
+    state.bookLists.push({ id: 'book:all', name: 'All books', codes: all, readonly: true });
+  }
+  // The first time the books arrive, open on the first one.
+  if (state.bookLists.length && !store.get('books.seen', false)) {
+    store.set('books.seen', true);
+    state.lists.active = state.bookLists[0].id;
+    saveLists();
+  }
+  renderSync();
+  renderWatchlist();
+  renderDetails();
+  renderBookOverlay();
+  updateLegend(null);
+  if (activeList().readonly) pollQuotes(); else updateLiveCodes();
+  bookTimer = setTimeout(loadBook, 10 * 60e3);
+}
+/** "Synced 2:41 pm · Sync now" under the list name, when the relay serves your books. */
+function renderSync() {
+  const el = $('#wlSync');
+  if (!el) return;
+  if (state.provider?.kind !== 'eodhd' || state.bookError === 'not-configured' || (!state.bookLists.length && !state.bookError && !state.bookSyncing)) {
+    el.hidden = true;
+    return;
+  }
+  el.hidden = false;
+  const when = state.bookAt ? `Books synced ${fmtWhen(state.bookAt).split(', ')[1]}` : 'Books not synced yet';
+  $('#wlSyncText').textContent = state.bookSyncing ? 'Syncing your books\u2026' : state.bookError ? "Books didn't sync" : when;
+  $('#wlSyncText').title = state.bookError && state.bookError !== 'not-configured' ? state.bookError : 'From sigrunner\'s ledger on the book branch; synced every 10 minutes';
+  $('#syncBtn').disabled = !!state.bookSyncing;
+}
+function weeklyFor(code) {
+  const t = tickerOf(code);
+  if (!t || !state.curDaily?.length || state.code !== code) return null;
+  const held = holdingsOf(state.book, code).find((h) => h.book.kind === 'weekly');
+  if (!held) return null;
+  const signal = state.book.entries[t]?.signal
+    || (held.lot.since ? new Date((held.lot.since - 86400) * 1000).toISOString().slice(0, 10) : null);
+  return weeklyExit(state.curDaily, signal, state.benchDailyRaw);
+}
+/** Cost lines, the weekly stop and buy/sell markers for the open symbol. */
+function renderBookOverlay() {
+  if (!candles) return;
+  for (const l of bookLines) candles.removePriceLine(l);
+  bookLines = [];
+  const LS = LC.LineStyle;
+  const show = settings.bookLines && state.book;
+  if (show) {
+    for (const { book, lot } of holdingsOf(state.book, state.code)) {
+      if (lot.avg) {
+        bookLines.push(candles.createPriceLine({
+          price: lot.avg, color: TH.muted, lineWidth: 1, lineStyle: LS.Dotted, axisLabelVisible: true,
+          axisLabelColor: TH.muted, axisLabelTextColor: TH.surface, title: `${book.label} cost`,
+        }));
+      }
+    }
+    const x = weeklyFor(state.code);
+    if (x) {
+      bookLines.push(candles.createPriceLine({
+        price: x.stop, color: TH.down, lineWidth: 1, lineStyle: LS.Dashed, axisLabelVisible: true,
+        axisLabelColor: TH.down, axisLabelTextColor: TH.onAccent, title: `Stop ${x.k}\u00d7ATR40`,
+      }));
+    }
+  }
+  if (!markers) return;
+  const bars = state.bars;
+  const tf = TIMEFRAMES[state.tf];
+  if (!show || !bars.length) { markers.setMarkers([]); return; }
+  const tz = tzName();
+  const shift = tf.intraday ? (t) => t + tzOffset(t, tz) : (t) => t;
+  const list = [];
+  for (const f of fillsOf(state.book, state.code)) {
+    const day = etDay(f.t);
+    let i;
+    if (tf.intraday) {
+      i = bars.findIndex((b) => etDay(b.time) === day);
+    } else {
+      i = -1;
+      for (let k = bars.length - 1; k >= 0; k--) if (bars[k].time <= day) { i = k; break; }
+    }
+    if (i < 0) continue;
+    const buy = f.side === 'buy';
+    list.push({
+      time: shift(bars[i].time), position: buy ? 'belowBar' : 'aboveBar', shape: buy ? 'arrowUp' : 'arrowDown',
+      color: buy ? TH.up : TH.down, text: `${buy ? 'Buy' : 'Sell'} ${fmtNum(f.price, 2)}`,
+    });
+  }
+  list.sort((a, b) => a.time - b.time);
+  markers.setMarkers(list);
+}
+/** The "In your books" block of the details panel. */
+function bookHtml(price, p) {
+  const holds = holdingsOf(state.book, state.code);
+  if (!holds.length || !Number.isFinite(price)) return '';
+  const spyRows = state.benchDailyRaw;
+  const spyNow = state.quotes.get(benchCode())?.price ?? spyRows?.[spyRows.length - 1]?.close;
+  const stat = (k, v, cls = '', title = '') => `<div class="st"${title ? ` title="${esc(title)}"` : ''}><dt>${k}</dt><dd class="${cls}">${v}</dd></div>`;
+  let h = '<div class="dt-block"><div class="dt-lbl">In your books</div>';
+  for (const { book, lot } of holds) {
+    const value = lot.shares * price;
+    const gain = lot.avg ? (price - lot.avg) * lot.shares : NaN;
+    const gainP = lot.avg ? (price / lot.avg - 1) * 100 : NaN;
+    let spyP = NaN;
+    if (lot.since && spyRows?.length && Number.isFinite(spyNow)) {
+      const r = spyRows.find((x) => x.time >= etDay(lot.since));
+      if (r) spyP = (spyNow / r.open - 1) * 100;
+    }
+    const vs = gainP - spyP;
+    h += `<div class="bk"><div class="bk-h"><b>${esc(book.label)}</b>${lot.since ? `<span>since ${esc(fmtWhen(etDay(lot.since), { withTime: false }))}</span>` : ''}</div><dl class="stats">
+      ${stat('Shares', lot.shares.toLocaleString('en-US', { maximumFractionDigits: 3 }))}
+      ${stat('Average cost', lot.avg ? fmtNum(lot.avg, p) : '\u2014')}
+      ${stat('Value', '$' + fmtNum(value, 2))}
+      ${stat('Gain', Number.isFinite(gain) ? `${fmtSigned(gain, 2)} <small>${fmtPct(gainP)}</small>` : '\u2014', dirClass(gain))}
+      ${stat('SPY, same days', fmtPct(spyP), dirClass(spyP), 'SPY from its open on the day of the first fill to now')}
+      ${stat('vs SPY', Number.isFinite(vs) ? `${vs >= 0 ? '+' : '\u2212'}${Math.abs(vs).toFixed(2)} pts` : '\u2014', dirClass(vs))}`;
+    if (book.kind === 'weekly') {
+      const x = weeklyFor(state.code);
+      if (x) {
+        const away = (x.stop / price - 1) * 100;
+        const ok = x.mad != null && x.spyMad != null ? x.mad >= x.spyMad : null;
+        h += `
+      ${stat('Stop', `${fmtNum(x.stop, p)} <small>${fmtPct(away)}</small>`, 'down', 'Highest close since the fill, less the stop width')}
+      ${stat('Stop width', `${x.k} \u00d7 ATR40 <small>${fmtNum(x.atr, p)}</small>`, '', x.blownAt ? `Tightened from 12.5 after a close 30% above its 50-day average on ${fmtWhen(x.blownAt, { withTime: false })}` : '12.5, tightening to 6 after a close 30% above the 50-day average')}
+      ${stat('Highest close since fill', fmtNum(x.peak, p))}
+      ${stat('Momentum vs SPY', x.mad != null && x.spyMad != null ? `${x.mad.toFixed(3)} <small>SPY ${x.spyMad.toFixed(3)}</small>` : '\u2014', ok == null ? '' : ok ? 'up' : 'down', '10-week over 40-week average; the design sells a holding whose momentum is below SPY\'s')}`;
+      }
+      const design = state.book.design;
+      h += '</dl><p class="bk-note">Checked at each Friday close: sold if it closes below the stop or its momentum falls under SPY\'s.</p>';
+      if (design && !STOP_DESIGNS.has(design)) {
+        h += `<p class="bk-note warn">The weekly design is now ${esc(design)}. The stop shown follows W13-GB's rules and may not be the one sigrunner uses.</p>`;
+      }
+      h += '</div>';
+    } else {
+      h += '</dl></div>';
+    }
+  }
+  return h + '</div>';
+}
+
 // ---------------------------------------------------------------- watchlists
 function loadLists() {
   const key = 'lists.' + state.provider.kind;
@@ -581,11 +873,12 @@ function loadLists() {
   if (!data?.lists?.length) {
     data = { active: state.provider.defaultLists()[0].id, lists: state.provider.defaultLists() };
   }
-  if (!data.lists.some((l) => l.id === data.active)) data.active = data.lists[0].id;
+  if (!String(data.active).startsWith('book:') && !data.lists.some((l) => l.id === data.active)) data.active = data.lists[0].id;
   state.lists = data;
 }
 const saveLists = () => store.set('lists.' + state.provider.kind, state.lists);
-const activeList = () => state.lists.lists.find((l) => l.id === state.lists.active) || state.lists.lists[0];
+const activeList = () => state.bookLists?.find((l) => l.id === state.lists.active)
+  || state.lists.lists.find((l) => l.id === state.lists.active) || state.lists.lists[0];
 
 function sortedCodes() {
   const codes = [...activeList().codes];
@@ -607,15 +900,18 @@ const prevPrice = new Map();
 function renderWatchlist() {
   const list = activeList();
   $('#listName').textContent = list.name;
-  $('#addBtn').title = `Add a symbol to ${list.name}`;
+  $('#addBtn').disabled = !!list.readonly;
+  $('#addBtn').title = list.readonly ? `${list.name} follows your book` : `Add a symbol to ${list.name}`;
   for (const h of $$('.wl-cols [data-sort]')) {
     h.dataset.dir = state.sort.key === h.dataset.sort ? (state.sort.dir > 0 ? 'asc' : 'desc') : '';
   }
   const rows = $('#wlRows');
   const codes = sortedCodes();
   if (!codes.length) {
-    rows.innerHTML = `<div class="wl-empty">This list is empty.<br><button class="link" id="emptyAdd">Add a symbol</button></div>`;
-    $('#emptyAdd').onclick = () => openSearch('add');
+    rows.innerHTML = list.readonly
+      ? '<div class="wl-empty">This book holds no stocks right now.</div>'
+      : '<div class="wl-empty">This list is empty.<br><button class="link" id="emptyAdd">Add a symbol</button></div>';
+    $('#emptyAdd')?.addEventListener('click', () => openSearch('add'));
     return;
   }
   rows.innerHTML = codes.map((code) => {
@@ -630,7 +926,7 @@ function renderWatchlist() {
       <span class="num">${q ? fmtNum(q.price, p) : '—'}</span>
       <span class="num ${dirClass(q?.change)}">${q ? fmtSigned(q.change, p) : ''}</span>
       <span class="num ${dirClass(q?.change)}">${q ? fmtPct(q.changeP) : ''}</span>
-      <button class="wl-x" data-remove="${esc(code)}" title="Remove ${esc(ticker(code))} from ${esc(list.name)}" aria-label="Remove ${esc(ticker(code))}">${icon('x', 14)}</button>
+      ${list.readonly ? '' : `<button class="wl-x" data-remove="${esc(code)}" title="Remove ${esc(ticker(code))} from ${esc(list.name)}" aria-label="Remove ${esc(ticker(code))}">${icon('x', 14)}</button>`}
     </div>`;
   }).join('');
 }
@@ -647,6 +943,10 @@ function moveSelection(step) {
 }
 function addToList(code) {
   const list = activeList();
+  if (list.readonly) {
+    toast(`${list.name} follows your book. Switch to one of your own lists to add ${ticker(code)}.`);
+    return;
+  }
   if (!list.codes.includes(code)) {
     list.codes.push(code);
     saveLists();
@@ -731,9 +1031,23 @@ function renderDetails() {
         <div class="ta-r"><div class="dt-lbl">Avg. volume (30D)</div><div class="dt-num">${fmtVol(avgVol)}</div></div></div>
         <div class="vbar"><span style="width:${(share * 100).toFixed(1)}%"></span></div></div>`;
     }
-    html += `<div class="dt-block"><div class="dt-lbl">Performance</div><div class="perf">${RET.map(([lbl, k]) => {
+    const bd = code !== benchCode() ? state.benchDaily : null;
+    const benchRet = (k) => {
+      if (!bd?.length) return NaN;
+      const bn = bd.length;
+      const now = state.quotes.get(benchCode())?.price ?? bd[bn - 1].close;
+      if (k === 'ytd') {
+        const y = new Date(bd[bn - 1].time * 1000).getUTCFullYear();
+        const j = bd.findIndex((b) => new Date(b.time * 1000).getUTCFullYear() === y);
+        return j > 0 ? (now / bd[j - 1].close - 1) * 100 : NaN;
+      }
+      return bn > k ? (now / bd[bn - 1 - k].close - 1) * 100 : NaN;
+    };
+    html += bookHtml(price, p);
+    html += `<div class="dt-block"><div class="dt-lbl">Performance${bd ? ` <span class="lbl-note">vs ${esc(ticker(benchCode()))}</span>` : ''}</div><div class="perf">${RET.map(([lbl, k]) => {
       const v = ret(k);
-      return `<div class="perf-cell ${dirClass(v)}"><span>${fmtPct(v)}</span><small>${lbl}</small></div>`;
+      const b = benchRet(k);
+      return `<div class="perf-cell ${dirClass(v)}"><span>${fmtPct(v)}</span><small>${lbl}</small>${bd ? `<small class="perf-b ${dirClass(v - b)}">${esc(ticker(benchCode()))} ${fmtPct(b)}</small>` : ''}</div>`;
     }).join('')}</div></div>`;
     const stat = (k, v, cls = '', title = '') => `<div class="st"${title ? ` title="${esc(title)}"` : ''}><dt>${k}</dt><dd class="${cls}">${v}</dd></div>`;
     html += `<div class="dt-block"><div class="dt-lbl">Key stats</div><dl class="stats">
@@ -883,12 +1197,14 @@ function renderListMenu(mode = 'menu') {
     };
     return;
   }
+  const item = (l) => `<button class="menu-item" data-list="${l.id}">${l.id === cur.id ? icon('check', 16) : '<span class="ic-gap"></span>'}<span>${esc(l.name)}</span><small>${l.codes.length}</small></button>`;
   el.innerHTML = `<div class="menu-h">Watchlists</div>
-    ${state.lists.lists.map((l) => `<button class="menu-item" data-list="${l.id}">${l.id === cur.id ? icon('check', 16) : '<span class="ic-gap"></span>'}<span>${esc(l.name)}</span><small>${l.codes.length}</small></button>`).join('')}
+    ${state.lists.lists.map(item).join('')}
+    ${state.bookLists.length ? `<div class="menu-sep"></div><div class="menu-h">Your books</div>${state.bookLists.map(item).join('')}` : ''}
     <div class="menu-sep"></div>
     <button class="menu-item" data-act="new">${icon('plus', 16)}<span>New list</span></button>
-    <button class="menu-item" data-act="rename"><span class="ic-gap"></span><span>Rename “${esc(cur.name)}”</span></button>
-    ${state.lists.lists.length > 1 ? `<button class="menu-item danger" data-act="delete"><span class="ic-gap"></span><span>Delete “${esc(cur.name)}”</span></button>` : ''}`;
+    ${cur.readonly ? '' : `<button class="menu-item" data-act="rename"><span class="ic-gap"></span><span>Rename “${esc(cur.name)}”</span></button>`}
+    ${!cur.readonly && state.lists.lists.length > 1 ? `<button class="menu-item danger" data-act="delete"><span class="ic-gap"></span><span>Delete “${esc(cur.name)}”</span></button>` : ''}`;
 }
 $('#listMenu').addEventListener('click', (e) => {
   const b = e.target.closest('button');
@@ -1111,6 +1427,13 @@ function bindUI() {
     else if ('delete' in b.dataset) drawings.deleteSelected();
   });
   $('#lgMas').addEventListener('click', (e) => {
+    if (e.target.closest('[data-booklines]')) {
+      settings.bookLines = !settings.bookLines;
+      saveSettings();
+      renderBookOverlay();
+      updateLegend(null);
+      return;
+    }
     const b = e.target.closest('[data-ma]');
     if (!b) return;
     const cfg = settings[b.dataset.ma === '0' ? 'ma1' : 'ma2'];
@@ -1119,6 +1442,12 @@ function bindUI() {
     setBars(state.bars, { keepRange: true });
   });
   $('#undoBtn').addEventListener('click', () => drawings.undo());
+  $('#syncBtn').addEventListener('click', () => loadBook({ fresh: true }));
+  $('#cmpBtn').addEventListener('click', () => {
+    settings.compare = !settings.compare;
+    saveSettings();
+    applyCompare();
+  });
   $('#themeBtn').addEventListener('click', () => {
     settings.theme = { auto: 'light', light: 'dark', dark: 'auto' }[settings.theme] || 'auto';
     saveSettings();
@@ -1181,6 +1510,9 @@ function onKey(e) {
 // ---------------------------------------------------------------- start
 async function startProvider() {
   clearTimeout(pollTimer);
+  clearTimeout(bookTimer);
+  state.book = null;
+  state.bookLists = [];
   state.live?.stop();
   state.live = null;
   if (settings.source === 'eodhd' && !settings.accessKey) {
@@ -1211,6 +1543,7 @@ async function startProvider() {
   renderWatchlist();
   await selectSymbol(remembered || codes[0] || (prov.kind === 'sample' ? 'AAPL.US' : 'SPY.US'));
   pollQuotes();
+  loadBook();
 }
 
 /** The deployed site's config.json names its relay, so you only enter the access key. */

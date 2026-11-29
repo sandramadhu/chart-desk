@@ -22,6 +22,7 @@
       <button data-tf="M" title="Monthly">M</button>
     </div>
     <span class="vsep"></span>
+    <button class="btn cmp-btn" id="cmpBtn" aria-pressed="false">vs SPY</button>
     <button class="btn icon" id="undoBtn" title="Undo drawing change (Ctrl+Z)" data-icon="undo"></button>
     <div class="grow"></div>
     <div class="top-actions">
@@ -55,6 +56,7 @@
         </div>
         <div class="lg-ohlc" id="lgOhlc"></div>
         <div class="lg-mas" id="lgMas"></div>
+        <div class="lg-cmp" id="lgCmp" hidden></div>
       </div>
       <div class="vol-legend" id="volLegend"></div>
       <div class="sel-bar" id="selBar" hidden></div>
@@ -78,6 +80,10 @@
         <button class="list-btn" id="listBtn" aria-haspopup="menu" aria-expanded="false"><span id="listName">Watchlist</span><span data-icon="chevron" data-size="16"></span></button>
         <div class="grow"></div>
         <button class="btn icon" id="addBtn" data-icon="plus"></button>
+      </div>
+      <div class="wl-sync" id="wlSync" hidden>
+        <span id="wlSyncText"></span>
+        <button class="link" id="syncBtn">Sync now</button>
       </div>
       <div class="wl-cols">
         <button data-sort="sym">Symbol</button><button data-sort="last">Last</button><button data-sort="chg">Chg</button><button data-sort="chgp">Chg%</button>
