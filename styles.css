@@ -820,3 +820,10 @@ input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 
 .resizing, .resizing * { cursor: col-resize !important; user-select: none; }
 .lg-name { max-width: 40ch; }
 @media (max-width: 900px) { .panel-grip { display: none; } }
+
+/* book lines named in the legend: a short sample of the line, its name and price */
+.bk-item { display: inline-flex; align-items: center; gap: 5px; margin-right: 10px; font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
+.bk-item .v { color: var(--text); font-family: var(--font-num); font-weight: var(--fw-value); }
+.bk-swatch { width: 14px; height: 0; border-top: 2px solid; }
+.bk-swatch.dotted { border-top-style: dotted; }
+.bk-swatch.dashed { border-top-style: dashed; }

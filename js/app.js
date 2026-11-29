@@ -358,7 +358,10 @@ function updateLegend(param) {
     (cfg.on ? `<span class="v">${fmtNum(state.maVals?.[j]?.[i], p)}</span>` : '') + '</button>').join('') +
     (holdingsOf(state.book, code).length
       ? `<button class="ma-chip${settings.bookLines ? '' : ' off'}" data-booklines title="${settings.bookLines ? 'Hide' : 'Show'} your cost, stop and fills">` +
-        `<i style="background:${TH.down}"></i>In your books</button>`
+        `<i style="background:${TH.down}"></i>In your books</button>` +
+        // the book lines' names live here, not on the lines (where they covered the candles)
+        (settings.bookLines ? (state.bookLineInfo || []).map((l) =>
+          `<span class="bk-item" title="${esc(l.title)}"><i class="bk-swatch ${l.style}" style="border-color:${l.color}"></i>${esc(l.label)}<span class="v">${fmtNum(l.price, p)}</span></span>`).join('') : '')
       : '');
   renderRsLegend(i);
   $('#volLegend').innerHTML = `<span class="k">Vol</span><span class="v ${cls}">${fmtVol(b.volume)}</span>` +
@@ -1206,6 +1209,7 @@ function renderBookOverlay() {
   if (!candles) return;
   for (const l of bookLines) candles.removePriceLine(l);
   bookLines = [];
+  state.bookLineInfo = [];
   const LS = LC.LineStyle;
   const show = settings.bookLines && state.book;
   if (show) {
@@ -1213,18 +1217,21 @@ function renderBookOverlay() {
       if (lot.avg) {
         bookLines.push(candles.createPriceLine({
           price: lot.avg, color: TH.muted, lineWidth: 1, lineStyle: LS.Dotted, axisLabelVisible: true,
-          axisLabelColor: TH.muted, axisLabelTextColor: TH.surface, title: `${book.label} cost`,
+          axisLabelColor: TH.muted, axisLabelTextColor: TH.surface,
         }));
+        state.bookLineInfo.push({ label: `${book.label} cost`, price: lot.avg, color: TH.muted, style: 'dotted', title: `${book.label}: average cost of the shares held` });
       }
     }
     const x = weeklyFor(state.code);
     if (x) {
       bookLines.push(candles.createPriceLine({
         price: x.stop, color: TH.down, lineWidth: 1, lineStyle: LS.Dashed, axisLabelVisible: true,
-        axisLabelColor: TH.down, axisLabelTextColor: TH.onAccent, title: `Stop ${x.k}\u00d7ATR40`,
+        axisLabelColor: TH.down, axisLabelTextColor: TH.onAccent,
       }));
+      state.bookLineInfo.push({ label: `Stop ${x.k}\u00d7ATR40`, price: x.stop, color: TH.down, style: 'dashed', title: `The weekly design's stop: the peak close less ${x.k} x ATR40` });
     }
   }
+  if (!state.hovering && state.bars.length) updateLegend(null);
   if (!markers) return;
   const bars = state.bars;
   const tf = TIMEFRAMES[state.tf];
