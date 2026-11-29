@@ -70,6 +70,17 @@ repository variable) names that repository if it isn't `<you>/signal-generator`.
   and revenue come from SEC EDGAR (8-K item 2.02 and the 10-Q/10-K figures; a fourth fiscal quarter is the year less
   its first three). Estimates come from Finnhub's free plan: EPS for the last 4 quarters, revenue for the latest.
 
+## Indexes
+
+- **S&P 500 and S&P 400** (in the list menu under *Indexes*): every member, read from Wikipedia's member tables
+  (the source sigrunner uses for sectors) by the relay at most every 12 hours; the page checks twice a day. A member
+  change shows a notice, and a new member is marked `new` for 30 days. Hover a row for the company and its sector.
+- **Big lists stay light.** Only the rows on screen are drawn. Live trades go to the open chart, SPY (when compared)
+  and the rows on screen, and follow you as you scroll. Those rows also get EODHD quotes every minute. Every other
+  member gets a delayed quote every 30 minutes while the market is open (every 12 hours when it's closed), kept in
+  the browser, so sorting by change covers the whole index. About 900 tickers a sweep: roughly 12,000 EODHD calls on a
+  trading day, plus about 10 a minute for the rows on screen.
+
 ## Data
 
 - **History and delayed quotes: EODHD**, through the relay: US stocks and ETFs (`SPY`), currencies (`EURUSD.FOREX`),
@@ -80,6 +91,8 @@ repository variable) names that repository if it isn't `<you>/signal-generator`.
   the watchlist and the details panel as it arrives, for up to 50 symbols: US stocks, currencies (OANDA) and coins
   (Coinbase). US trades count only during the regular session (9:30 to 16:00 ET). Volume for the newest bars fills in
   when EODHD's history catches up. Symbols Finnhub doesn't carry stay on EODHD's delayed quotes.
+  Finnhub allows one live connection per key, so the relay holds that one connection (a Durable Object, on
+  Cloudflare's free plan) and shares it between every tab and device; it closes a minute after the last page does.
 
 Without a relay the page uses sample data in `sample/` (git-ignored), made by `node tools/fetch-sample.mjs` with
 EODHD's public demo key.

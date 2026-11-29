@@ -13,6 +13,7 @@
 //   BOOK_GITHUB_TOKEN  secret, optional: read-only GitHub token for the books (ledger and weekly design)
 //   BOOK_REPO        text, optional: owner/name of the repository whose `book` branch holds them
 //   BOOK_CONFIG      text, optional: its sigrunner config file (default config.github.toml), for strategy names
+//   LIVE_HUB         Durable Object binding (wrangler.toml): the one shared Finnhub connection
 
 const ROUTES = [/^\/api\/eod\/[^/]+$/, /^\/api\/intraday\/[^/]+$/, /^\/api\/real-time\/[^/]+$/, /^\/api\/search\/[^/]+$/,
   /^\/api\/calendar\/earnings$/, /^\/api\/fundamentals\/[^/]+$/];
@@ -58,6 +59,9 @@ export default {
     const live = url.pathname === '/live' ? [url.pathname] : null;
     if (live) {
       if (!sameKey(url.searchParams.get('key') || '', env.ACCESS_KEY)) return json({ error: 'Wrong access key.' }, 401, cors);
+      // one shared Finnhub connection for every tab and device (Finnhub allows one per key); the plain proxy where
+      // the Durable Object isn't bound (the local dev server)
+      if (env.LIVE_HUB) return env.LIVE_HUB.get(env.LIVE_HUB.idFromName('finnhub')).fetch(request);
       return finnhub(request, env);
     }
     const feed = url.pathname.match(/^\/ws\/([a-z-]+)$/);
@@ -73,6 +77,7 @@ export default {
     if (url.pathname === '/earnings') return earnings(env, ctx, cors, url);
     if (url.pathname === '/eps') return epsHistory(env, ctx, cors, url);
     if (url.pathname === '/results') return results(env, ctx, cors, url);
+    if (url.pathname === '/index') return indexMembers(env, ctx, cors, url);
 
     if (!ROUTES.some((r) => r.test(url.pathname))) return json({ error: 'Unknown route.' }, 404, cors);
     const kind = url.pathname.split('/')[2];
@@ -488,4 +493,217 @@ async function results(env, ctx, cors, url) {
   if (cache) ctx?.waitUntil?.(cache.put(cacheKey, out.clone()));
   for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
   return out;
+}
+
+// ---------------------------------------------------------------- one shared Finnhub connection
+/**
+ * Finnhub's free plan allows one live connection per key: a second one (another tab, your phone) knocks the first
+ * off. This Durable Object holds the one connection and shares it: each page sends its symbols, Finnhub is asked for
+ * all of them (at most 50, the plan's limit; each page's first symbols first), and each page gets only its own
+ * trades. When the last page closes, the connection to Finnhub closes a minute later.
+ */
+const HUB_MAX = 50;
+export class LiveHub {
+  constructor(state, env) {
+    this.env = env;
+    this.clients = new Map(); // server socket -> { symbols: string[] }
+    this.up = null;
+    this.upSymbols = new Set();
+    this.retry = 0;
+    this.retryTimer = null;
+    this.idleTimer = null;
+    this.connecting = null;
+    this.fatal = null;
+  }
+  async fetch(request) {
+    if ((request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') {
+      return json({ error: 'This address only accepts WebSocket connections.' }, 426, {});
+    }
+    const [client, server] = Object.values(new WebSocketPair());
+    server.accept();
+    if (!this.env.FINNHUB_API_KEY) {
+      try { server.send(JSON.stringify({ type: 'error', msg: 'relay-no-key' })); server.close(1000, 'relay-no-key'); } catch { /* closed */ }
+      return new Response(null, { status: 101, webSocket: client });
+    }
+    this.clients.set(server, { symbols: [] });
+    clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+    server.addEventListener('message', (e) => {
+      let m;
+      try { m = JSON.parse(e.data); } catch { return; }
+      const c = this.clients.get(server);
+      if (!c) return;
+      const ok = (s) => typeof s === 'string' && /^[A-Za-z0-9:._\-^/]{1,40}$/.test(s);
+      if (m.type === 'set' && Array.isArray(m.symbols)) c.symbols = m.symbols.filter(ok).slice(0, HUB_MAX);
+      else if (m.type === 'subscribe' && ok(m.symbol) && !c.symbols.includes(m.symbol)) c.symbols.push(m.symbol);
+      else if (m.type === 'unsubscribe') c.symbols = c.symbols.filter((s) => s !== m.symbol);
+      else return;
+      this.sync();
+    });
+    const gone = () => {
+      if (!this.clients.delete(server)) return;
+      this.sync();
+      if (!this.clients.size && !this.idleTimer) {
+        this.idleTimer = setTimeout(() => { this.idleTimer = null; if (!this.clients.size) this.closeUp(); }, 60e3);
+      }
+    };
+    server.addEventListener('close', gone);
+    server.addEventListener('error', gone);
+    if (this.fatal) this.tell({ type: 'error', msg: this.fatal }, server);
+    else this.open();
+    return new Response(null, { status: 101, webSocket: client });
+  }
+  tell(m, only = null) {
+    const text = JSON.stringify(m);
+    for (const ws of only ? [only] : this.clients.keys()) { try { ws.send(text); } catch { /* closed */ } }
+  }
+  wanted() {
+    // each page's symbols in its own order, taken in turn, so every page gets its first ones
+    const lists = [...this.clients.values()].map((c) => c.symbols);
+    const out = new Set();
+    for (let k = 0; out.size < HUB_MAX && lists.some((l) => k < l.length); k++) {
+      for (const l of lists) if (k < l.length && out.size < HUB_MAX) out.add(l[k]);
+    }
+    return out;
+  }
+  sync() {
+    const up = this.up;
+    if (!up) return;
+    const want = this.wanted();
+    try {
+      for (const s of this.upSymbols) if (!want.has(s)) up.send(JSON.stringify({ type: 'unsubscribe', symbol: s }));
+      for (const s of want) if (!this.upSymbols.has(s)) up.send(JSON.stringify({ type: 'subscribe', symbol: s }));
+      this.upSymbols = want;
+    } catch { /* reconnect follows the close */ }
+  }
+  async open() {
+    if (this.up || this.connecting || this.retryTimer || !this.clients.size) return;
+    this.connecting = (async () => {
+      let res;
+      try {
+        res = await fetch(`https://ws.finnhub.io/?token=${encodeURIComponent(this.env.FINNHUB_API_KEY)}`, { headers: { Upgrade: 'websocket' } });
+      } catch { res = null; }
+      const ws = res?.webSocket;
+      if (!ws) {
+        if (res && (res.status === 401 || res.status === 403)) {
+          this.fatal = 'finnhub-refused';
+          this.tell({ type: 'error', msg: this.fatal });
+          return;
+        }
+        this.tell({ type: 'status', status: 'reconnecting', msg: res ? `Finnhub answered ${res.status}` : "couldn't reach Finnhub" });
+        this.later();
+        return;
+      }
+      ws.accept();
+      this.up = ws;
+      this.upSymbols = new Set();
+      const since = Date.now();
+      this.tell({ type: 'status', status: 'live' });
+      ws.addEventListener('message', (e) => this.relay(e.data));
+      const closed = () => {
+        if (this.up !== ws) return;
+        this.up = null;
+        this.upSymbols = new Set();
+        if (Date.now() - since > 30e3) this.retry = 0; // only a connection that held counts as healthy
+        if (this.clients.size) {
+          this.tell({ type: 'status', status: 'reconnecting', msg: 'Finnhub closed the feed' });
+          this.later();
+        }
+      };
+      ws.addEventListener('close', closed);
+      ws.addEventListener('error', closed);
+      this.sync();
+    })().finally(() => { this.connecting = null; });
+  }
+  later() {
+    const delay = Math.min(60e3, 2000 * 2 ** this.retry);
+    this.retry = Math.min(this.retry + 1, 5);
+    this.retryTimer = setTimeout(() => { this.retryTimer = null; this.open(); }, delay);
+  }
+  closeUp() {
+    clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    const ws = this.up;
+    this.up = null;
+    this.upSymbols = new Set();
+    try { ws?.close(1000, 'no pages open'); } catch { /* closed */ }
+  }
+  relay(data) {
+    let m;
+    try { m = JSON.parse(data); } catch { return; }
+    if (m.type === 'ping') return;
+    if (m.type === 'trade' && Array.isArray(m.data)) {
+      for (const [ws, c] of this.clients) {
+        if (!c.symbols.length) continue;
+        const mine = m.data.filter((t) => c.symbols.includes(t.s));
+        if (mine.length) { try { ws.send(JSON.stringify({ type: 'trade', data: mine })); } catch { /* closed */ } }
+      }
+      return;
+    }
+    if (m.type === 'error') this.tell({ type: 'status', status: 'note', msg: String(m.msg || '') });
+  }
+}
+
+// ---------------------------------------------------------------- index members (S&P 500, S&P 400)
+const INDEXES = {
+  sp500: { title: 'List_of_S%26P_500_companies', min: 480 },
+  sp400: { title: 'List_of_S%26P_400_companies', min: 380 },
+};
+/** {ticker: [name, GICS sector]} from a Wikipedia list's "constituents" table (as sigrunner's sectors.py reads it). */
+export function parseMembers(text) {
+  const i = text.indexOf('id="constituents"');
+  if (i < 0) return {};
+  let tab = text.slice(i, text.indexOf('\n|}', i));
+  tab = tab.replace(/<ref[^>]*\/>|<ref[^>]*>[\s\S]*?<\/ref>/gi, '');
+  const out = {};
+  const plain = (s) => s.replace(/^\s*(?:style|class|align)=[^|]*\|(?!\|)/, '')
+    .replace(/\[\[(?:[^|\]]*\|)?([^\]]*)\]\]/g, '$1').replace(/'{2,3}/g, '').trim();
+  for (let row of tab.split('\n|-').slice(1)) {
+    row = row.includes('\n') ? row.slice(row.indexOf('\n') + 1) : '';
+    const cells = ('\n' + row.trim()).split(/\n\|\|?|\|\|/).map((c) => c.trim()).filter(Boolean);
+    if (cells.length < 3 || cells[0].startsWith('!')) continue;
+    const sym = cells[0];
+    const m = sym.match(/\{\{[^{}|]*\|\s*([A-Za-z0-9.\-]+)\s*(?:\|[^{}]*)?\}\}/) || sym.match(/\[\[(?:[^|\]]*\|)?([A-Z0-9.\-]+)\]\]/)
+      || sym.match(/^([A-Z0-9.\-]+)$/);
+    if (!m) continue;
+    out[m[1].toUpperCase().replace(/\./g, '-')] = [plain(cells[1]), plain(cells[2])];
+  }
+  return out;
+}
+/** /index?which=sp500|sp400: the members, read from Wikipedia at most every 12 hours; the last good copy kept 60 days. */
+async function indexMembers(env, ctx, cors, url) {
+  const which = url.searchParams.get('which');
+  const ix = INDEXES[which];
+  if (!ix) return json({ error: 'Unknown index.' }, 404, cors);
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  const freshKey = new Request(`https://relay.cache/index/${which}`);
+  const keptKey = new Request(`https://relay.cache/index-kept/${which}`);
+  const withCors = (res) => { const r = new Response(res.body, res); for (const [k, v] of Object.entries(cors)) r.headers.set(k, v); return r; };
+  if (cache && !url.searchParams.has('fresh')) {
+    const hit = await cache.match(freshKey);
+    if (hit) return withCors(hit);
+  }
+  let members = null;
+  let problem = '';
+  try {
+    const r = await fetch(`https://en.wikipedia.org/w/index.php?title=${ix.title}&action=raw`, {
+      headers: { 'User-Agent': 'Chart Desk personal charting tool (index members, twice a day)' },
+    });
+    if (r.ok) {
+      members = parseMembers(await r.text());
+      if (Object.keys(members).length < ix.min) { problem = `the table gave only ${Object.keys(members).length} members`; members = null; }
+    } else problem = `Wikipedia answered ${r.status}`;
+  } catch (e) { problem = "couldn't reach Wikipedia"; }
+  if (!members) {
+    const kept = cache ? await cache.match(keptKey) : null;
+    if (kept) return withCors(kept);
+    return json({ error: `The ${which} members can't be read: ${problem}.` }, 502, cors);
+  }
+  const body = JSON.stringify({ which, readAt: new Date().toISOString(), members });
+  const out = new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=43200' } });
+  if (cache) {
+    ctx?.waitUntil?.(cache.put(freshKey, out.clone()));
+    ctx?.waitUntil?.(cache.put(keptKey, new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=5184000' } })));
+  }
+  return withCors(out);
 }

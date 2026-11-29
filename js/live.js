@@ -73,8 +73,10 @@ export class LiveFeed {
     this.ws = ws;
     this.subscribed = new Set();
     let opened = false;
+    let openedAt = 0;
     ws.onopen = () => {
       opened = true;
+      openedAt = Date.now();
       this.failedOpens = 0;
       this.setStatus('live');
       this.sync();
@@ -87,8 +89,9 @@ export class LiveFeed {
     ws.onclose = () => {
       if (this.ws === ws) this.ws = null;
       if (this.fatal || !this.want.size) return;
-      if (opened) this.retry = 0;
-      else if (++this.failedOpens >= 3) {
+      // only a connection that held 30 seconds resets the wait: one dropped at once backs off (2 s, 4 s ... 60 s)
+      if (opened && Date.now() - openedAt > 30e3) this.retry = 0;
+      if (!opened && ++this.failedOpens >= 3) {
         this.setStatus('error', "Couldn't open the live feed. Check the access key and that the relay is deployed.");
       }
       this.schedule();
@@ -97,7 +100,7 @@ export class LiveFeed {
   }
   schedule() {
     clearTimeout(this.timer);
-    const delay = Math.min(60e3, 1000 * 2 ** this.retry);
+    const delay = Math.min(60e3, 2000 * 2 ** this.retry);
     this.retry = Math.min(this.retry + 1, 6);
     if (this.state.status !== 'error') this.setStatus('connecting');
     this.timer = setTimeout(() => { this.timer = null; if (this.want.size) this.connect(); }, delay);
@@ -109,6 +112,11 @@ export class LiveFeed {
         const price = Number(t.p);
         if (code && Number.isFinite(price)) this.onTrade?.(code, price, Number(t.v) || 0, Number(t.t) / 1000);
       }
+      return;
+    }
+    if (m.type === 'status') { // from the relay's shared connection to Finnhub
+      if (m.status === 'live') this.setStatus('live');
+      else if (m.status === 'reconnecting') this.setStatus('connecting', m.msg || '');
       return;
     }
     if (m.type === 'error') {

@@ -45,13 +45,13 @@ const state = {
   meta: store.get('meta', {}), quotes: new Map(), lastVol: new Map(), lists: null, sort: { key: null, dir: -1 },
   range: null, loadSeq: 0, detailSeq: 0, srcError: null, quoteAt: null,
   live: null, liveAt: new Map(), curRows: null, curDaily: null, hovering: false, hasVol: false,
-  book: null, bookLists: [], bookError: null, next: null, nextLists: [], earnings: new Map(), earningsPast: new Map(), results: new Map(), benchRows: null, benchDailyRaw: null, benchDaily: null, cmpBars: null,
+  book: null, bookLists: [], bookError: null, next: null, nextLists: [], earnings: new Map(), earningsPast: new Map(), indexLists: [], indexMeta: {}, visibleCodes: [], results: new Map(), benchRows: null, benchDailyRaw: null, benchDaily: null, cmpBars: null,
 };
 
 // ---------------------------------------------------------------- formatting
 const tzName = () => (settings.tz === 'local' ? localTz() : settings.tz);
 function metaOf(code) {
-  const m = state.meta[code] || state.providerMeta?.[code];
+  const m = state.meta[code] || state.indexMeta[code] || state.providerMeta?.[code];
   if (m) return m;
   const k = KNOWN[code];
   return { code, name: k ? k[0] : ticker(code), exchange: code.split('.').pop(), type: k ? k[1] : '', currency: code.startsWith('USDJPY') ? 'JPY' : 'USD' };
@@ -495,7 +495,7 @@ async function selectSymbol(code, { fromList = false } = {}) {
   await Promise.all([loadChart(), loadDetails(), ensureMeta(code)]);
 }
 async function ensureMeta(code) {
-  if (state.meta[code] || state.providerMeta?.[code] || state.provider.kind !== 'eodhd') return;
+  if (state.meta[code] || state.indexMeta[code] || state.providerMeta?.[code] || state.provider.kind !== 'eodhd') return;
   try {
     const hits = await state.provider.search(ticker(code));
     const m = hits.find((h) => h.code === code);
@@ -514,8 +514,13 @@ async function pollQuotes() {
   clearTimeout(pollTimer);
   const prov = state.provider;
   if (!prov) return;
-  const codes = [...new Set([...activeList().codes, state.code].filter(Boolean))];
+  const list = activeList();
+  const big = isBig();
+  // a big list: the chart and the rows on screen every minute; every stock in it on a slow sweep
+  const codes = [...new Set([...(big ? state.visibleCodes : list.codes), state.code].filter(Boolean))];
+  lastPoll = Date.now();
   updateLiveCodes();
+  if (big) sweepQuotes(list);
   try {
     const qs = await prov.quotes(codes);
     if (prov !== state.provider) return;
@@ -604,8 +609,14 @@ async function applyLive(q) {
 
 // ---------------------------------------------------------------- live trades (Finnhub)
 const isLive = (code) => Date.now() - (state.liveAt.get(code) || 0) < 120e3;
+/**
+ * What streams (Finnhub, 50 at most): the open chart, SPY when compared, then the list; for a big list only the rows
+ * on screen, which change as you scroll. The rest of a big list has delayed quotes.
+ */
 function updateLiveCodes() {
-  if (state.live && state.lists) state.live.setCodes([state.code, ...activeList().codes].filter(Boolean));
+  if (!state.live || !state.lists) return;
+  const rows = isBig() ? state.visibleCodes : activeList().codes;
+  state.live.setCodes([state.code, settings.compare ? benchCode() : null, ...rows].filter(Boolean));
 }
 const liveDirty = new Set();
 let flushTimer = null;
@@ -1434,6 +1445,104 @@ function dayRange(q) {
   return `<i class="dr" title="Day's range ${esc(fmtNum(q.low, precisionOf(q.code || state.code, q.low)))} to ${esc(fmtNum(q.high, precisionOf(q.code || state.code, q.high)))}"><b style="left:${pos.toFixed(1)}%"></b></i>`;
 }
 
+// ---------------------------------------------------------------- index lists (S&P 500, S&P 400)
+const INDEX_LISTS = [['sp500', 'S&P 500'], ['sp400', 'S&P 400']];
+const INDEX_CHECK = 12 * 3600e3; // members are read again (from Wikipedia, through the relay) after 12 hours
+let indexTimer = null;
+/** The S&P 500 and S&P 400 as read-only lists; a member that joined in the last 30 days is marked "new". */
+async function loadIndexes() {
+  clearTimeout(indexTimer);
+  const prov = state.provider;
+  if (prov?.kind !== 'eodhd') return;
+  const lists = [];
+  for (const [which, name] of INDEX_LISTS) {
+    let kept = store.get('index.' + which, null);
+    if (!kept || Date.now() - kept.at > INDEX_CHECK) {
+      try {
+        const r = await prov.get('/index', { which });
+        if (prov !== state.provider) return;
+        const before = kept?.members ? new Set(Object.keys(kept.members)) : null;
+        const now = Object.keys(r.members || {});
+        const added = { ...(kept?.added || {}) };
+        if (before) {
+          const joined = now.filter((t) => !before.has(t));
+          const left = [...before].filter((t) => !r.members[t]);
+          for (const t of joined) added[t] = Date.now();
+          if (joined.length || left.length) {
+            toast(`${name} changed: ${joined.length ? `added ${joined.join(', ')}` : ''}${joined.length && left.length ? '; ' : ''}${left.length ? `removed ${left.join(', ')}` : ''}`, 15000);
+          }
+        }
+        for (const t of Object.keys(added)) if (Date.now() - added[t] > 30 * 86400e3 || !r.members[t]) delete added[t];
+        kept = { at: Date.now(), readAt: r.readAt, members: r.members, added };
+        store.set('index.' + which, kept);
+      } catch {
+        if (!kept) continue; // no list yet; try again at the next check
+      }
+    }
+    const notes = {};
+    const codes = Object.keys(kept.members).sort().map((t) => {
+      const code = codeOf(t);
+      const [co, sector] = kept.members[t];
+      state.indexMeta[code] = { code, name: co, exchange: 'US', type: 'Common Stock', currency: 'USD' };
+      notes[code] = { title: `${co} · ${sector}`, ...(kept.added?.[t] ? { badge: 'new', badgeClass: 'up', title: `${co} · ${sector} · joined the ${name} ${fmtWhen(kept.added[t] / 1000, { withTime: false })}` } : {}) };
+      return code;
+    });
+    lists.push({ id: 'index:' + which, name, codes, readonly: true, notes, follows: `the ${name} (members checked twice a day)` });
+  }
+  if (prov !== state.provider) return;
+  state.indexLists = lists;
+  renderWatchlist();
+  if (activeList().id?.startsWith('index:')) pollQuotes();
+  indexTimer = setTimeout(loadIndexes, 3 * 3600e3);
+}
+
+// ---------------------------------------------------------------- big lists: what's on screen goes first
+const BIG = 80; // a list longer than this draws only the rows on screen, and streams and polls only those
+const isBig = () => activeList().codes.length > BIG;
+let rowH = 40;
+let scrollRaf = 0;
+let scrollSettle = null;
+let lastPoll = 0;
+function onListScroll() {
+  if (!isBig()) return;
+  if (!scrollRaf) scrollRaf = requestAnimationFrame(() => { scrollRaf = 0; renderWatchlist(); });
+  clearTimeout(scrollSettle);
+  scrollSettle = setTimeout(() => {
+    // the rows now on screen: stream them, fetch their sparklines, and their quotes if the last poll is 15 s old
+    updateLiveCodes();
+    if (Date.now() - lastPoll > 15e3) pollQuotes();
+  }, 600);
+}
+/** Every stock in a big list, a delayed quote at most every 30 minutes while the market is open (12 hours when closed). */
+let sweeping = false;
+async function sweepQuotes(list) {
+  const prov = state.provider;
+  if (sweeping || prov?.kind !== 'eodhd') return;
+  const key = 'sweep.' + list.id;
+  const kept = store.get(key, null);
+  const open = marketStatus('us').open;
+  if (kept?.quotes) for (const q of kept.quotes) if (!state.quotes.has(q.code)) state.quotes.set(q.code, q);
+  if (kept && Date.now() - kept.at < (open ? 30 * 60e3 : 12 * 3600e3)) return;
+  sweeping = true;
+  const got = [];
+  try {
+    const todo = list.codes.filter((c) => !isLive(c));
+    for (let i = 0; i < todo.length; i += 15) {
+      const qs = await prov.quotes(todo.slice(i, i + 15)).catch(() => []);
+      if (prov !== state.provider) return;
+      for (const q of qs) {
+        got.push(q);
+        if (!isLive(q.code)) state.quotes.set(q.code, q);
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    if (got.length) store.set(key, { at: Date.now(), quotes: got.map(({ code, price, prevClose, change, changeP, open: o, high, low, volume, time }) => ({ code, price, prevClose, change, changeP, open: o, high, low, volume, time })) });
+  } finally {
+    sweeping = false;
+  }
+  renderWatchlist();
+}
+
 // ---------------------------------------------------------------- watchlists
 function loadLists() {
   const key = 'lists.' + state.provider.kind;
@@ -1441,11 +1550,12 @@ function loadLists() {
   if (!data?.lists?.length) {
     data = { active: state.provider.defaultLists()[0].id, lists: state.provider.defaultLists() };
   }
-  if (!/^(book|next):/.test(String(data.active)) && !data.lists.some((l) => l.id === data.active)) data.active = data.lists[0].id;
+  if (!/^(book|next|index):/.test(String(data.active)) && !data.lists.some((l) => l.id === data.active)) data.active = data.lists[0].id;
   state.lists = data;
 }
 const saveLists = () => store.set('lists.' + state.provider.kind, state.lists);
 const activeList = () => state.bookLists?.find((l) => l.id === state.lists.active)
+  || state.indexLists?.find((l) => l.id === state.lists.active)
   || state.nextLists?.find((l) => l.id === state.lists.active)
   || state.lists.lists.find((l) => l.id === state.lists.active) || state.lists.lists[0];
 
@@ -1470,7 +1580,7 @@ function renderWatchlist() {
   const list = activeList();
   $('#listName').textContent = list.name;
   $('#addBtn').disabled = !!list.readonly;
-  $('#addBtn').title = list.readonly ? `${list.name} follows your book` : `Add a symbol to ${list.name}`;
+  $('#addBtn').title = list.readonly ? `${list.name} follows ${list.follows || 'your book'}` : `Add a symbol to ${list.name}`;
   for (const h of $$('.wl-cols [data-sort]')) {
     h.dataset.dir = state.sort.key === h.dataset.sort ? (state.sort.dir > 0 ? 'asc' : 'desc') : '';
   }
@@ -1483,8 +1593,20 @@ function renderWatchlist() {
     $('#emptyAdd')?.addEventListener('click', () => openSearch('add'));
     return;
   }
-  loadSparks(codes);
-  rows.innerHTML = codes.map((code) => {
+  let from = 0;
+  let to = codes.length;
+  const big = codes.length > BIG;
+  if (big) {
+    const h = rows.clientHeight || 600;
+    from = Math.max(0, Math.floor(rows.scrollTop / rowH) - 10);
+    to = Math.min(codes.length, Math.ceil((rows.scrollTop + h) / rowH) + 10);
+    state.visibleCodes = codes.slice(Math.floor(rows.scrollTop / rowH), Math.ceil((rows.scrollTop + h) / rowH));
+  } else {
+    state.visibleCodes = codes;
+  }
+  loadSparks(state.visibleCodes);
+  const keepTop = rows.scrollTop;
+  rows.innerHTML = (big ? `<div style="height:${from * rowH}px" aria-hidden="true"></div>` : '') + codes.slice(from, to).map((code) => {
     const q = state.quotes.get(code);
     const p = q ? precisionOf(code, q.price) : 2;
     const was = prevPrice.get(code);
@@ -1499,9 +1621,24 @@ function renderWatchlist() {
       <span class="num chgp ${dirClass(q?.change)}" title="${q && Number.isFinite(q.change) ? esc(fmtSigned(q.change, p)) : ''}">${q ? fmtPct(q.changeP) : ''}</span>
       ${list.readonly ? '' : `<button class="wl-x" data-remove="${esc(code)}" title="Remove ${esc(ticker(code))} from ${esc(list.name)}" aria-label="Remove ${esc(ticker(code))}">${icon('x', 14)}</button>`}
     </div>`;
-  }).join('');
+  }).join('') + (big ? `<div style="height:${(codes.length - to) * rowH}px" aria-hidden="true"></div>` : '');
+  if (big) {
+    rows.scrollTop = keepTop;
+    const first = rows.querySelector('.wl-row');
+    if (first?.offsetHeight) rowH = first.offsetHeight;
+  }
 }
 function scrollRowIntoView() {
+  if (isBig()) {
+    const rows = $('#wlRows');
+    const i = sortedCodes().indexOf(state.code);
+    if (i < 0) return;
+    const top = i * rowH;
+    if (top < rows.scrollTop) rows.scrollTop = top;
+    else if (top + rowH > rows.scrollTop + rows.clientHeight) rows.scrollTop = top + rowH - rows.clientHeight;
+    renderWatchlist();
+    return;
+  }
   const el = $(`.wl-row[data-code="${CSS.escape(state.code)}"]`);
   el?.scrollIntoView({ block: 'nearest' });
 }
@@ -1515,7 +1652,7 @@ function moveSelection(step) {
 function addToList(code) {
   const list = activeList();
   if (list.readonly) {
-    toast(`${list.name} follows your book. Switch to one of your own lists to add ${ticker(code)}.`);
+    toast(`${list.name} follows ${list.follows || 'your book'}. Switch to one of your own lists to add ${ticker(code)}.`);
     return;
   }
   if (!list.codes.includes(code)) {
@@ -1834,6 +1971,7 @@ function renderListMenu(mode = 'menu') {
     ${state.lists.lists.map(item).join('')}
     ${state.bookLists.length ? `<div class="menu-sep"></div><div class="menu-h">Your books</div>${state.bookLists.map(item).join('')}` : ''}
     ${state.nextLists.length ? `<div class="menu-sep"></div><div class="menu-h">Coming up</div>${state.nextLists.map(item).join('')}` : ''}
+    ${state.indexLists.length ? `<div class="menu-sep"></div><div class="menu-h">Indexes</div>${state.indexLists.map(item).join('')}` : ''}
     <div class="menu-sep"></div>
     <button class="menu-item" data-act="new">${icon('plus', 16)}<span>New list</span></button>
     ${cur.readonly ? '' : `<button class="menu-item" data-act="rename"><span class="ic-gap"></span><span>Rename “${esc(cur.name)}”</span></button>`}
@@ -1843,6 +1981,7 @@ $('#listMenu').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   if (b.dataset.list) {
+    if (state.lists.active !== b.dataset.list) $('#wlRows').scrollTop = 0;
     state.lists.active = b.dataset.list;
     saveLists();
     closeMenu();
@@ -2000,14 +2139,14 @@ $('#settingsCancel').addEventListener('click', () => $('#settingsDlg').close());
 const clampInt = (v, lo, hi, fb) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : fb; };
 
 // Toasts
-function toast(text) {
+function toast(text, ms = 3800) {
   const host = $('#toasts');
   const el = document.createElement('div');
   el.className = 'toast';
   el.textContent = text;
   host.append(el);
-  setTimeout(() => el.classList.add('out'), 3800);
-  setTimeout(() => el.remove(), 4300);
+  setTimeout(() => el.classList.add('out'), ms);
+  setTimeout(() => el.remove(), ms + 500);
 }
 
 // ---------------------------------------------------------------- wiring
@@ -2024,6 +2163,7 @@ function bindUI() {
     renderListMenu();
     showMenu($('#listMenu'), e.currentTarget);
   });
+  $('#wlRows').addEventListener('scroll', onListScroll, { passive: true });
   $('#wlRows').addEventListener('click', (e) => {
     const rm = e.target.closest('[data-remove]');
     if (rm) { e.stopPropagation(); removeFromList(rm.dataset.remove); return; }
@@ -2231,6 +2371,7 @@ async function startProvider() {
   state.bookLists = [];
   state.next = null;
   state.nextLists = [];
+  state.indexLists = [];
   state.live?.stop();
   state.live = null;
   if (settings.source === 'eodhd' && !settings.accessKey) {
@@ -2263,6 +2404,7 @@ async function startProvider() {
   pollQuotes();
   loadBook();
   loadEarnings();
+  loadIndexes();
 }
 
 /** The deployed site's config.json names its relay, so you only enter the access key. */

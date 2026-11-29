@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       soak:
-        description: Hold BTC open on the live feed for 2 minutes (direct, then through the relay) and report how long it lasted and why it closed
+        description: Hold the live feed open from two pages at once through the relay for 2 minutes and report how long each lasted and why it closed
         type: boolean
         default: false
 
@@ -34,7 +34,7 @@ jobs:
             "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain' || true)
           name=$(sed -n 's/^name = "\(.*\)"/\1/p' relay/wrangler.toml)
           if [ -n "$sub" ] && [ "$sub" != "null" ]; then echo "RELAY_URL=https://$name.$sub.workers.dev" >> "$GITHUB_ENV"; fi
-      - name: Soak the live feed (BTC for 2 minutes each) with the relay's Cloudflare log
+      - name: Soak the live feed (two pages at once on the relay, 2 minutes) with the relay's Cloudflare log
         if: inputs.soak
         working-directory: relay
         run: |

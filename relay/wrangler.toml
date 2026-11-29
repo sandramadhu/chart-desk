@@ -7,3 +7,12 @@ workers_dev = true
 # `npx wrangler secret put EODHD_API_TOKEN` and `npx wrangler secret put ACCESS_KEY`.
 [vars]
 ALLOWED_ORIGINS = ""
+
+# One shared Finnhub connection for every tab and device (relay/worker.js LiveHub).
+[[durable_objects.bindings]]
+name = "LIVE_HUB"
+class_name = "LiveHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LiveHub"]
