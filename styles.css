@@ -271,7 +271,9 @@ button { cursor: pointer; }
 .vol-legend .v { margin-right: 8px; }
 .vol-legend .vma { color: var(--volma); }
 .rs-legend { pointer-events: auto; display: flex; align-items: center; gap: 2px; }
-.rs-legend .rsv { color: var(--accent); }
+.rs-legend .rs-name { color: var(--accent); font-weight: 600; margin-right: 6px; }
+.rs-legend .v { margin-right: 10px; }
+.rs-hi { color: #2962ff; font-weight: 600; margin-right: 10px; }
 .rs-chip { display: inline-flex; gap: 4px; align-items: baseline; padding: 1px 7px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); color: var(--muted); cursor: help; }
 .rs-chip b { font-family: var(--font-num); font-weight: 700; color: var(--text); }
 .rs-chip.up { background: color-mix(in srgb, var(--up) 12%, transparent); border-color: color-mix(in srgb, var(--up) 35%, transparent); }

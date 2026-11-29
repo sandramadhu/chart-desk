@@ -374,10 +374,12 @@ let rsBench = null; // { key, bars } SPY in the chart's timeframe
 function ensureRsSeries(on) {
   if (on && !rsLine) {
     rsLine = chart.addSeries(LC.LineSeries, {
-      color: TH.accent, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false,
+      color: TH.accent, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
       priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
     }, 2);
-    rsLine.priceScale().applyOptions({ scaleMargins: { top: 0.18, bottom: 0.08 } });
+    // the line's level means nothing (a price over SPY's), only its shape: no numbers on its scale
+    rsLine.priceScale().applyOptions({ scaleMargins: { top: 0.3, bottom: 0.08 }, ticksVisible: false });
+    rsLine.applyOptions({ priceFormat: { type: 'custom', formatter: () => '', minMove: 0.0001 } });
     rsMarks = LC.createSeriesMarkers ? LC.createSeriesMarkers(rsLine, []) : null;
     sizePanes();
   } else if (!on && rsLine) {
@@ -501,7 +503,38 @@ function renderRsLegend(i) {
   const title = r
     ? `RS Rating ${r.rating}: the RS score (${r.score.toFixed(3)}) ranked among ${rsScores.sorted.length} S&P 500 and S&P 400 stocks, as of ${fmtDate(rsScores.asOf)}. Score = 0.4 x 3-month + 0.2 x 6-month + 0.2 x 9-month + 0.2 x 12-month performance.${r.member ? '' : ' This stock is not a member; its score is ranked against theirs.'}`
     : rsScores?.error || 'RS Rating needs a year of daily prices.';
-  el.innerHTML = `<span class="k">RS vs ${esc(ticker(benchCode()))}</span><span class="v rsv">${v == null ? '—' : v.toFixed(2)}</span>`
+  // what the line says, in numbers that mean something: the gain or loss against SPY over 3 months (5 days on
+  // intraday charts), and how far the line is from its 52-week high
+  const bars = state.bars;
+  const vals = state.rsVals;
+  const intraday = !!TIMEFRAMES[state.tf].intraday;
+  const back = (secs) => {
+    const t = bars[k].time - secs;
+    let lo = 0;
+    let hi = k;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (bars[m].time < t) lo = m + 1; else hi = m; }
+    return lo;
+  };
+  const bench = esc(ticker(benchCode()));
+  let rel = '';
+  const j = back(intraday ? 5 * 86400 : 91 * 86400);
+  if (v != null && vals[j] != null && j < k && bars[k].time - bars[j].time > (intraday ? 3 : 80) * 86400) {
+    const pct = (v / vals[j] - 1) * 100;
+    rel = `<span class="k">${intraday ? '5D' : '3M'} vs ${bench}</span><span class="v ${dirClass(pct)}" title="How much ${esc(ticker(state.code))} beat (or lagged) ${bench} over the last ${intraday ? '5 days' : '3 months'}">${fmtPct(pct)}</span>`;
+  }
+  let high = '';
+  if (!intraday && v != null) {
+    const j1 = back(365 * 86400);
+    let mx = -Infinity;
+    for (let x = j1; x <= k; x++) if (vals[x] != null && vals[x] > mx) mx = vals[x];
+    if (bars[k].time - bars[j1].time > 300 * 86400 && Number.isFinite(mx)) {
+      const off = (v / mx - 1) * 100;
+      high = off > -0.05
+        ? '<span class="rs-hi" title="The RS line is at its highest in 52 weeks: the stock\'s best showing against the market in a year">● RS at 52-wk high</span>'
+        : `<span class="k" title="How far the RS line is below its 52-week high">${Math.abs(off).toFixed(1)}% below RS high</span>`;
+    }
+  }
+  el.innerHTML = `<span class="k rs-name">RS line</span>${rel}${high}`
     + (r ? `<span class="rs-chip ${cls}" title="${esc(title)}">RS Rating <b>${r.rating}</b></span>` : `<span class="k" title="${esc(title)}">RS Rating —</span>`);
 }
 

@@ -23,7 +23,9 @@ the chart), loaded from jsDelivr. Text uses TradingView's font stack: SF Pro on 
   year (252 days, 52 weeks), and low-volume bars get a small down arrow. Thresholds, the average and the labels are in
   Settings.
 - **RS line and RS Rating** (after Fred6724's *RS Rating*), in a pane below the volume: the close over SPY's
-  (x 100), with a blue dot where it makes a 52-week high (52 weeks on weekly charts). The **RS Rating** (1 to 99) ranks
+  (x 100), with a blue dot where it makes a 52-week high (52 weeks on weekly charts). Its level means nothing, only
+  its shape, so it has no scale numbers; the legend gives what it says instead: how much the stock beat or lagged SPY
+  over 3 months (5 days on intraday charts) and how far the line is from its 52-week high. The **RS Rating** (1 to 99) ranks
   the stock's RS score, 0.4 x 3-month + 0.2 x 6-month + 0.2 x 9-month + 0.2 x 12-month performance (IBD's
   weighting), among every S&P 500 and S&P 400 member's. The relay works the scores out once a trading day from five
   of EODHD's bulk end-of-day answers. The script on TradingView can only estimate the rank; this one is ranked
