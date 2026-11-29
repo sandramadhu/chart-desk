@@ -100,6 +100,16 @@ export class Drawings {
     this.emitSel();
     this.redraw();
   }
+  /** A level at a typed price, selected, as if placed with the tool. */
+  addLevel(price) {
+    this.snapshot();
+    const hl = { id: uid(), p: price, color: 'auto', style: 'solid' };
+    this.data.hlines.push(hl);
+    this.syncLines();
+    this.save();
+    this.setMode('cursor');
+    this.select({ type: 'hline', id: hl.id });
+  }
   deleteSelected() {
     if (!this.sel) return false;
     this.snapshot();

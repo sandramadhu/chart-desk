@@ -684,3 +684,19 @@ input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 
 .dt-earn.soon b { background: var(--amber); color: var(--on-accent); }
 .wl-sym .wl-tk { flex: none; }
 .wl-sym .wl-badge, .wl-sym .wl-earn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- typed prices for lines ---------- */
+.price-input {
+  width: 96px; height: 28px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 7px;
+  background: var(--surface-2); color: var(--text); font: 500 12px var(--font-num); text-align: right;
+}
+.sel-kind:has(.price-input) { display: inline-flex; align-items: center; gap: 6px; }
+.level-box {
+  position: absolute; top: 12px; right: 84px; z-index: 5; display: flex; align-items: center; gap: 8px;
+  padding: 6px 8px 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow);
+  font-size: 12px; max-width: calc(100% - 100px); flex-wrap: wrap;
+}
+.level-box .btn { height: 28px; }
+.level-hint { color: var(--faint); }
+.level-hint:empty { display: none; }
+#levelMsg { color: var(--down); }

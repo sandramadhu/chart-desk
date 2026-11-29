@@ -1404,6 +1404,7 @@ function renderDetails() {
 // ---------------------------------------------------------------- tools & selection
 function renderTools(mode = drawings?.mode) {
   for (const b of $$('[data-tool]')) b.setAttribute('aria-pressed', String(b.dataset.tool === mode));
+  renderLevelBox(mode);
   $('#magnetBtn').setAttribute('aria-pressed', String(!!drawings?.magnet));
   $('#hideBtn').setAttribute('aria-pressed', String(!!drawings?.hidden));
   $('#hideBtn').innerHTML = icon(drawings?.hidden ? 'eyeOff' : 'eye');
@@ -1416,7 +1417,10 @@ function renderSelBar(sel) {
   const keys = type === 'hline' ? COLOR_KEYS : COLOR_KEYS.filter((k) => k !== 'auto');
   const color = (k) => (k === 'auto' ? `conic-gradient(${TH.up} 0 50%, ${TH.down} 0 100%)` : TH[k]);
   const label = { auto: 'Auto: green below price, red above', up: 'Green', down: 'Red', accent: 'Blue', amber: 'Amber', muted: 'Gray' };
-  bar.innerHTML = `<span class="sel-kind">${type === 'hline' ? `Level ${esc(fmtPrice(item.p))}` : 'Trend line'}</span>
+  const prec = precisionOf(state.code, item.p ?? 1);
+  bar.innerHTML = `${type === 'hline'
+    ? `<label class="sel-kind">Level <input id="selPrice" class="price-input" inputmode="decimal" autocomplete="off" spellcheck="false" value="${esc(item.p.toFixed(prec))}" aria-label="The line's price; type one and press Enter"></label>`
+    : '<span class="sel-kind">Trend line</span>'}
     ${keys.map((k) => `<button class="sw${item.color === k ? ' on' : ''}" data-color="${k}" title="${label[k]}" aria-label="${label[k]}" style="background:${color(k)}"></button>`).join('')}
     <span class="sep"></span>
     <button class="btn icon" data-style title="${item.style === 'dashed' ? 'Solid line' : 'Dashed line'}">${icon(item.style === 'dashed' ? 'solid' : 'dashed')}</button>
@@ -1424,6 +1428,22 @@ function renderSelBar(sel) {
     <button class="btn icon danger" data-delete title="Delete (Del)">${icon('trash')}</button>`;
   bar.hidden = false;
   positionVolLegend();
+}
+const parsePrice = (v) => {
+  const n = Number(String(v).replace(/[,$\s]/g, ''));
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+/** With the level tool on, a box to type the price instead of clicking the chart. */
+function renderLevelBox(mode) {
+  const box = $('#levelBox');
+  if (mode !== 'hline' || !state.bars.length) { box.hidden = true; return; }
+  const last = state.bars[state.bars.length - 1].close;
+  const input = $('#levelInput');
+  input.value = last.toFixed(precisionOf(state.code, last));
+  $('#levelMsg').textContent = '';
+  box.hidden = false;
+  input.focus();
+  input.select();
 }
 
 // ---------------------------------------------------------------- ranges
@@ -1780,6 +1800,25 @@ function bindUI() {
   });
   $('#undoBtn').addEventListener('click', () => drawings.undo());
   $('#syncBtn').addEventListener('click', () => loadBook({ fresh: true }));
+  const setSelPrice = (input) => {
+    const v = parsePrice(input.value);
+    const item = drawings.item(drawings.sel);
+    if (v == null || !item) { if (item) input.value = item.p.toFixed(precisionOf(state.code, item.p)); return; }
+    if (v !== item.p) drawings.updateSelected({ p: v });
+  };
+  $('#selBar').addEventListener('keydown', (e) => {
+    if (e.target.id !== 'selPrice') return;
+    if (e.key === 'Enter') { e.preventDefault(); setSelPrice(e.target); }
+    if (e.key === 'Escape') { e.target.blur(); drawings.cancel(); }
+  });
+  $('#selBar').addEventListener('change', (e) => { if (e.target.id === 'selPrice') setSelPrice(e.target); });
+  $('#levelBox').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const v = parsePrice($('#levelInput').value);
+    if (v == null) { $('#levelMsg').textContent = 'Type a price, like 412.50'; return; }
+    drawings.addLevel(v);
+  });
+  $('#levelInput').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); drawings.cancel(); } });
   $('#chart').addEventListener('contextmenu', (e) => {
     e.preventDefault();
     const el = $('#ctxMenu');
