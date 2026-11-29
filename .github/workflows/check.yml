@@ -63,6 +63,11 @@ jobs:
           code=$(curl -s -o fu.json -w '%{http_code}' -H "X-Access-Key: $CHARTS_ACCESS_KEY" "$RELAY_URL/api/fundamentals/AAPL.US?filter=Earnings::History")
           echo "EODHD fundamentals (earnings history): $code $(jq -c 'if type == "object" and has("error") then . else {quarters: length} end' fu.json 2>/dev/null | head -c 200)"
           rm -f fu.json
+          for s in AAPL META; do
+            code=$(curl -s -o r.json -w '%{http_code}' -H "X-Access-Key: $CHARTS_ACCESS_KEY" "$RELAY_URL/results?symbol=$s")
+            echo "SEC results $s: $code $(wc -c < r.json) bytes $(jq -c '{cik, name: .submissions.name, eps: (.eps != null), revenue_tags: [.revenue[] | select(. != null) | .tag], results_8k: ([.submissions.filings.recent as $r | range(0; ($r.form | length)) | select($r.form[.] == "8-K" and ($r.items[.] | contains("2.02")))] | length)} // .' r.json 2>/dev/null | head -c 400)"
+          done
+          rm -f r.json
           code=$(curl -s -o n.json -w '%{http_code}' -H "X-Access-Key: $CHARTS_ACCESS_KEY" "$RELAY_URL/next?fresh=1")
           echo "Next-up data: the relay answered $code, $(wc -c < n.json) bytes"
           [ "$code" = 200 ] && jq -c '{signal, prevSignal, screenerDate, latest: (.latest != null), prev: (.prev != null), decision: (.decision != null), sectors: (.sectors.sectors | length), screener: (.screener | length)}' n.json

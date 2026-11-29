@@ -72,6 +72,7 @@ export default {
     if (url.pathname === '/next') return next(env, ctx, cors, url.searchParams.has('fresh'));
     if (url.pathname === '/earnings') return earnings(env, ctx, cors, url);
     if (url.pathname === '/eps') return epsHistory(env, ctx, cors, url);
+    if (url.pathname === '/results') return results(env, ctx, cors, url);
 
     if (!ROUTES.some((r) => r.test(url.pathname))) return json({ error: 'Unknown route.' }, 404, cors);
     const kind = url.pathname.split('/')[2];
@@ -424,6 +425,58 @@ async function epsHistory(env, ctx, cors, url) {
     return json({ error: r.status === 429 ? "You've reached Finnhub's request limit for now." : r.status === 401 || r.status === 403 ? 'Finnhub refused this request. Your plan may not include it.' : `Finnhub answered ${r.status}.` }, 502, cors);
   }
   const body = await r.text();
+  const out = new Response(body, { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=43200' } });
+  if (cache) ctx?.waitUntil?.(cache.put(cacheKey, out.clone()));
+  for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
+  return out;
+}
+
+const SEC_UA = 'Chart Desk personal charting tool';
+const REVENUE_TAGS = ['RevenueFromContractWithCustomerExcludingAssessedTax', 'Revenues', 'SalesRevenueNet',
+  'RevenueFromContractWithCustomerIncludingAssessedTax'];
+
+/**
+ * A company's reported quarters from SEC EDGAR (official and free): its earnings-release filings (8-K item 2.02,
+ * with their exact time) and its diluted EPS and revenue facts. The SEC company number comes from Finnhub's filings
+ * list. The filings and facts pass through as text for the page to read. /results?symbol=AAPL, cached 12 hours.
+ */
+async function results(env, ctx, cors, url) {
+  const symbol = (url.searchParams.get('symbol') || '').toUpperCase();
+  if (!/^[A-Z0-9.\-]{1,12}$/.test(symbol)) return json({ error: 'Give a symbol.' }, 400, cors);
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  const cacheKey = new Request(`https://relay.cache/results/${symbol}`);
+  if (cache) {
+    const hit = await cache.match(cacheKey);
+    if (hit) {
+      const res = new Response(hit.body, hit);
+      for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
+      return res;
+    }
+  }
+  if (!env.FINNHUB_API_KEY) return json({ error: 'The relay needs the Finnhub key to find the company at the SEC.' }, 404, cors);
+  let cik = null;
+  try {
+    const f = await fetch(`https://finnhub.io/api/v1/stock/filings?symbol=${encodeURIComponent(symbol)}&token=${encodeURIComponent(env.FINNHUB_API_KEY)}`);
+    if (f.ok) {
+      const text = await f.text();
+      const m = text.match(/"cik"\s*:\s*"?(\d+)/);
+      if (m) cik = m[1].padStart(10, '0');
+    } else if (f.status === 401 || f.status === 403) {
+      return json({ error: "Finnhub's plan doesn't include company filings." }, 502, cors);
+    }
+  } catch { /* below */ }
+  if (!cik) return json({ error: `No SEC filer found for ${symbol} (funds and foreign listings have no quarterly results here).` }, 404, cors);
+  const sec = (path) => fetch(`https://data.sec.gov/${path}`, { headers: { 'User-Agent': SEC_UA, Accept: 'application/json' } })
+    .then((r) => (r.ok ? r.text() : null)).catch(() => null);
+  const [submissions, eps, ...revs] = await Promise.all([
+    sec(`submissions/CIK${cik}.json`),
+    sec(`api/xbrl/companyconcept/CIK${cik}/us-gaap/EarningsPerShareDiluted.json`),
+    ...REVENUE_TAGS.map((t) => sec(`api/xbrl/companyconcept/CIK${cik}/us-gaap/${t}.json`)),
+  ]);
+  if (!submissions) return json({ error: "The SEC didn't answer. Try again in a minute." }, 502, cors);
+  const raw = (t) => (t && /^\s*{/.test(t) ? t : 'null');
+  const body = `{"symbol":${JSON.stringify(symbol)},"cik":${JSON.stringify(cik)},"submissions":${raw(submissions)},`
+    + `"eps":${raw(eps)},"revenue":[${revs.map(raw).join(',')}]}`;
   const out = new Response(body, { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=43200' } });
   if (cache) ctx?.waitUntil?.(cache.put(cacheKey, out.clone()));
   for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
