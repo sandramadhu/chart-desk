@@ -1094,26 +1094,37 @@ async function loadTrend() {
 }
 let earningsAt = 0;
 /** Upcoming earnings dates (Finnhub, through the relay) for your books, the "Coming up" lists and the open list. */
-async function loadEarnings({ codes = null } = {}) {
+let earningsLoading = false;
+/**
+ * Every company's earnings dates for the next 120 days, in 10-day slices (Finnhub caps one answer at 1,500 dates):
+ * about 12 Finnhub calls in all, cached by the relay for 6 hours, rather than one call a symbol.
+ */
+async function loadEarnings() {
   const prov = state.provider;
-  if (prov?.kind !== 'eodhd') return;
-  const want = codes || [...new Set([
-    ...(state.book?.books || []).flatMap((b) => Object.keys(b.holdings).map(codeOf)),
-    ...state.nextLists.flatMap((l) => l.codes), ...activeList().codes, state.code,
-  ].filter((c) => c && c.endsWith('.US')))];
-  const today = new Date().toISOString().slice(0, 10);
-  const to = new Date(Date.now() + 120 * 86400e3).toISOString().slice(0, 10);
-  const todo = want.filter((c) => codes || !state.earnings.has(c) || Date.now() - earningsAt > 6 * 3600e3);
-  for (const code of todo.slice(0, 60)) {
+  if (prov?.kind !== 'eodhd' || earningsLoading) return;
+  if (earningsAt && Date.now() - earningsAt < 6 * 3600e3) return;
+  earningsLoading = true;
+  const day = (k) => new Date(Date.now() + k * 86400e3).toISOString().slice(0, 10);
+  const next = new Map();
+  let ok = true;
+  for (let k = 0; k < 120; k += 10) {
     try {
-      const r = await prov.get('/earnings', { symbol: ticker(code), from: today, to });
-      const next = (r.earningsCalendar || []).filter((e) => e.date >= today).sort((a, b) => a.date.localeCompare(b.date))[0];
-      state.earnings.set(code, next ? { date: next.date, hour: next.hour || '', epsEstimate: next.epsEstimate, revenueEstimate: next.revenueEstimate, quarter: next.quarter, year: next.year } : null);
+      const r = await prov.get('/earnings', { from: day(k), to: day(Math.min(k + 9, 119)) });
+      for (const e of r.earningsCalendar || []) {
+        const code = codeOf(e.symbol);
+        const cur = next.get(code);
+        if (!cur || e.date < cur.date) next.set(code, { date: e.date, hour: e.hour || '', epsEstimate: e.epsEstimate, revenueEstimate: e.revenueEstimate, quarter: e.quarter, year: e.year });
+      }
     } catch {
-      break; // no Finnhub key, or its limit: try again at the next load
+      ok = false; // no Finnhub key, or its limit: keep what came, try again later
+      break;
     }
   }
-  if (!codes) earningsAt = Date.now();
+  earningsLoading = false;
+  if (prov !== state.provider) return;
+  state.earnings = next;
+  state.earningsReady = true;
+  if (ok) earningsAt = Date.now();
   renderWatchlist();
   renderDetails();
   earningsMarks.requestUpdate?.();
@@ -1128,9 +1139,9 @@ function earningsBadge(code) {
 }
 function earningsLine(code) {
   if (state.provider?.kind !== 'eodhd' || !code.endsWith('.US')) return '';
-  if (!state.earnings.has(code)) { loadEarnings({ codes: [code] }); return ''; }
+  if (!state.earningsReady) return '';
+  if (!state.earnings.has(code)) return '<div class="dt-upd">No earnings date in the next 4 months</div>';
   const e = state.earnings.get(code);
-  if (!e) return '<div class="dt-upd">No earnings date in the next 4 months</div>';
   const d = daysUntil(e.date);
   const when = d === 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d} days`;
   return `<div class="dt-earn${d <= 7 ? ' soon' : ''}"><b>E</b><span>Earnings ${esc(fmtDate(e.date))}${HOUR[e.hour] ? `, ${HOUR[e.hour]}` : ''} <i>\u00b7 ${when}</i></span></div>`;
