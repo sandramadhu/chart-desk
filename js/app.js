@@ -159,7 +159,11 @@ function createChart() {
     onSelect: renderSelBar, onMode: renderTools, onChange: () => { $('#undoBtn').disabled = !drawings.canUndo(); },
   });
 
-  chart.subscribeCrosshairMove((p) => { state.hovering = !!p.point; updateLegend(p); if (!renderEarnTip(p)) renderFillTip(p); });
+  chart.subscribeCrosshairMove((p) => {
+    state.hovering = !!p.point;
+    if (!renderEarnTip(p)) renderFillTip(p);
+    updateLegend(p); // after the cards: the data panel stands aside when one is open
+  });
   if (location.hostname === 'localhost') window.chartDesk = { state, chart, candles, earningsMarks, drawings }; // for local testing only
   new ResizeObserver(() => positionVolLegend()).observe(host);
 }
@@ -325,13 +329,17 @@ function updateLegend(param) {
   const p = precisionOf(code, b.close);
   const chg = b.close - prev.close;
   const cls = b.close >= b.open ? 'up' : 'down';
-  $('#lgOhlc').innerHTML =
-    ['O', 'H', 'L', 'C'].map((k, j) => `<span class="k">${k}</span><span class="v ${cls}">${fmtNum([b.open, b.high, b.low, b.close][j], p)}</span>`).join('') +
-    `<span class="v ${dirClass(chg)}">${fmtSigned(chg, p)} (${fmtPct((chg / prev.close) * 100)})</span>`;
+  // the legend keeps to the latest bar; the hovered bar goes in the floating panel
+  const lb = bars[bars.length - 1];
+  const lp = bars[bars.length - 2] || lb;
+  const lchg = lb.close - lp.close;
+  $('#lgOhlc').innerHTML = `<span class="lg-price">${fmtNum(lb.close, p)}</span>`
+    + `<span class="v ${dirClass(lchg)}">${fmtSigned(lchg, p)} (${fmtPct((lchg / lp.close) * 100)})</span>`;
+  renderDataPanel(param, i, p);
   $('#lgMas').innerHTML = [0, 1].map((j) => ({ on: !state.maHidden[j], label: maLabel(j) })).map((cfg, j) =>
     `<button class="ma-chip${cfg.on ? '' : ' off'}" data-ma="${j}" title="${cfg.on ? 'Hide' : 'Show'} the ${settings.maWeeks[j]}-week average until the page reloads">` +
     `<i style="background:${j ? TH.ma2 : TH.ma1}"></i>${cfg.label}` +
-    (cfg.on ? `<span class="v">${fmtNum(state.maVals?.[j]?.[i], p)}</span>` : '') + '</button>').join('') +
+    (cfg.on ? `<span class="v">${fmtNum(state.maVals?.[j]?.[bars.length - 1], p)}</span>` : '') + '</button>').join('') +
     (holdingsOf(state.book, code).length
       ? `<button class="ma-chip${settings.bookLines ? '' : ' off'}" data-booklines title="${settings.bookLines ? 'Hide' : 'Show'} your cost, stop and fills">` +
         `<i style="background:${TH.down}"></i>In your books</button>`
@@ -339,6 +347,41 @@ function updateLegend(param) {
   $('#volLegend').innerHTML = `<span class="k">Vol</span><span class="v ${cls}">${fmtVol(b.volume)}</span>` +
     `<span class="k">SMA ${settings.volMa}</span><span class="v vma">${fmtVol(state.volMaVals?.[i])}</span>`;
 }
+/** The hovered bar's figures, in a translucent card beside the cursor; hidden when not hovering. */
+function renderDataPanel(param, i, p) {
+  const el = $('#dataPanel');
+  const tipOpen = !$('#fillTip').hidden;
+  if (!param?.point || tipOpen || !state.bars[i]) { if (!el.hidden) el.hidden = true; return; }
+  const b = state.bars[i];
+  const prev = state.bars[i - 1] || b;
+  const chg = b.close - prev.close;
+  const cls = b.close >= b.open ? 'up' : 'down';
+  const tf = TIMEFRAMES[state.tf];
+  const when = tf.intraday
+    ? fmtWhen(b.time).replace(/,\s*/, ' · ')
+    : tf.id === 'M' ? fmtMonth(new Date(b.time * 1000).toISOString().slice(0, 10))
+    : (tf.id === 'W' ? 'Week of ' : '') + fmtDay(new Date(b.time * 1000).toISOString().slice(0, 10));
+  const row = (k, v, c = '') => `<div class="dp-row"><span>${k}</span><b class="${c}">${v}</b></div>`;
+  const mas = [0, 1].filter((j) => !state.maHidden[j]).map((j) => {
+    const v = state.maVals?.[j]?.[i];
+    return `<div class="dp-row"><span><i style="background:${j ? TH.ma2 : TH.ma1}"></i>${esc(maLabel(j))}</span><b>${fmtNum(v, p)}</b></div>`;
+  }).join('');
+  el.innerHTML = `<div class="dp-h">${esc(when)}</div>
+    ${row('Open', fmtNum(b.open, p), cls)}${row('High', fmtNum(b.high, p), cls)}${row('Low', fmtNum(b.low, p), cls)}${row('Close', fmtNum(b.close, p), cls)}
+    ${row('Change', `${fmtSigned(chg, p)} <small>${fmtPct((chg / prev.close) * 100)}</small>`, dirClass(chg))}
+    ${b.volume > 0 ? row('Volume', fmtVol(b.volume)) : ''}
+    ${mas ? `<div class="dp-sep"></div>${mas}` : ''}`;
+  el.hidden = false;
+  const wrap = $('.chart-wrap');
+  const paneH = chart.panes()[0].getHeight();
+  const w = el.offsetWidth;
+  const h = el.offsetHeight;
+  let left = param.point.x + 20;
+  if (left + w > wrap.clientWidth - 76) left = param.point.x - w - 20;
+  const top = Math.max(8, Math.min(paneH - h - 8, param.point.y - h / 2));
+  el.style.transform = `translate(${Math.max(8, left)}px, ${top}px)`;
+}
+
 function renderSourcePill() {
   const el = $('#lgSrc');
   if (!state.provider) { el.hidden = true; return; }
@@ -1269,6 +1312,58 @@ function renderEarnTip(param) {
   return true;
 }
 
+// ---------------------------------------------------------------- watchlist sparklines
+const sparks = new Map(); // code -> { time, closes } (the last 20 daily closes)
+let sparkBusy = false;
+async function loadSparks(codes) {
+  if (sparkBusy || !state.provider) return;
+  const todo = codes.filter((c) => !sparks.has(c));
+  if (!todo.length) return;
+  sparkBusy = true;
+  const prov = state.provider;
+  let got = false;
+  for (const code of todo.slice(0, 40)) {
+    try {
+      const d = await prov.raw(code, 'd');
+      if (prov !== state.provider) break;
+      const tail = d.slice(-20);
+      sparks.set(code, { time: tail[tail.length - 1]?.time ?? 0, closes: tail.map((r) => r.close) });
+      got = true;
+    } catch {
+      sparks.set(code, null);
+    }
+  }
+  sparkBusy = false;
+  if (got) renderWatchlist();
+}
+/** A 52 x 18 line of the last 20 closes (the latest price last), green if up over the span, red if down. */
+function sparkline(code, q) {
+  const s = sparks.get(code);
+  if (!s?.closes?.length) return '<span class="wl-spark"></span>';
+  const c = [...s.closes];
+  if (q && Number.isFinite(q.price)) {
+    if (q.time && q.time >= s.time + 86400) c.push(q.price); else c[c.length - 1] = q.price;
+  }
+  const w = 52;
+  const h = 18;
+  const lo = Math.min(...c);
+  const hi = Math.max(...c);
+  const y = (v) => (hi > lo ? 1.5 + (h - 3) * (1 - (v - lo) / (hi - lo)) : h / 2);
+  const x = (k) => (c.length > 1 ? (k * w) / (c.length - 1) : w / 2);
+  const pts = c.map((v, k) => `${x(k).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  const color = c[c.length - 1] >= c[0] ? TH.up : TH.down;
+  return `<span class="wl-spark"><svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">
+    <polygon points="0,${h} ${pts} ${w},${h}" fill="${withAlpha(color, 0.12)}"/>
+    <polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="${x(c.length - 1).toFixed(1)}" cy="${y(c[c.length - 1]).toFixed(1)}" r="1.8" fill="${color}"/></svg></span>`;
+}
+/** Where the price sits in the day's range, as a thin bar under it. */
+function dayRange(q) {
+  if (!q || !(q.high > q.low) || !Number.isFinite(q.price)) return '';
+  const pos = Math.max(0, Math.min(100, ((q.price - q.low) / (q.high - q.low)) * 100));
+  return `<i class="dr" title="Day's range ${esc(fmtNum(q.low, precisionOf(q.code || state.code, q.low)))} to ${esc(fmtNum(q.high, precisionOf(q.code || state.code, q.high)))}"><b style="left:${pos.toFixed(1)}%"></b></i>`;
+}
+
 // ---------------------------------------------------------------- watchlists
 function loadLists() {
   const key = 'lists.' + state.provider.kind;
@@ -1292,7 +1387,7 @@ function sortedCodes() {
     const q = state.quotes.get(c);
     if (key === 'sym') return ticker(c);
     if (!q) return -Infinity;
-    return key === 'last' ? q.price : key === 'chg' ? q.change : q.changeP;
+    return key === 'last' ? q.price : q.changeP;
   };
   return codes.sort((a, b) => {
     const va = val(a);
@@ -1318,6 +1413,7 @@ function renderWatchlist() {
     $('#emptyAdd')?.addEventListener('click', () => openSearch('add'));
     return;
   }
+  loadSparks(codes);
   rows.innerHTML = codes.map((code) => {
     const q = state.quotes.get(code);
     const p = q ? precisionOf(code, q.price) : 2;
@@ -1328,9 +1424,9 @@ function renderWatchlist() {
     const note = list.notes?.[code];
     return `<div class="wl-row${code === state.code ? ' sel' : ''}${flash}${note?.dim ? ' dim' : ''}" role="option" aria-selected="${code === state.code}" data-code="${esc(code)}" tabindex="-1" title="${esc(note?.title || metaOf(code).name)}">
       <span class="wl-sym">${avatar(code)}<span class="wl-tk">${esc(ticker(code))}</span>${note?.badge ? `<span class="wl-badge${note.badgeClass ? ' ' + note.badgeClass : ''}">${esc(note.badge)}</span>` : ''}${earningsBadge(code)}<i class="mkt-dot ${st.open ? 'open' : ''}${isLive(code) ? ' live' : ''}" title="${isLive(code) ? 'Live' : st.open ? 'Market open' : 'Market closed'}"></i></span>
-      <span class="num">${q ? fmtNum(q.price, p) : '—'}</span>
-      <span class="num ${dirClass(q?.change)}">${q ? fmtSigned(q.change, p) : ''}</span>
-      <span class="num ${dirClass(q?.change)}">${q ? fmtPct(q.changeP) : ''}</span>
+      ${sparkline(code, q)}
+      <span class="num last">${q ? fmtNum(q.price, p) : '—'}${dayRange(q)}</span>
+      <span class="num chgp ${dirClass(q?.change)}" title="${q && Number.isFinite(q.change) ? esc(fmtSigned(q.change, p)) : ''}">${q ? fmtPct(q.changeP) : ''}</span>
       ${list.readonly ? '' : `<button class="wl-x" data-remove="${esc(code)}" title="Remove ${esc(ticker(code))} from ${esc(list.name)}" aria-label="Remove ${esc(ticker(code))}">${icon('x', 14)}</button>`}
     </div>`;
   }).join('');
@@ -1919,6 +2015,7 @@ function bindUI() {
     drawings.addLevel(v);
   });
   $('#levelInput').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); drawings.cancel(); } });
+  $('#chart').addEventListener('pointerleave', () => { $('#dataPanel').hidden = true; });
   $('#chart').addEventListener('contextmenu', (e) => {
     e.preventDefault();
     const el = $('#ctxMenu');

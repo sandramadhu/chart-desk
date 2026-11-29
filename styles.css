@@ -28,6 +28,9 @@
   --font-ui: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif;
   --font-num: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif;
   --r: 12px;
+  /* type scale */
+  --fs-2xs: 10px; --fs-xs: 11px; --fs-sm: 12px; --fs-md: 13px; --fs-lg: 15px; --fs-xl: 30px;
+  --fw-label: 400; --fw-value: 500; --fw-strong: 600;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -712,3 +715,67 @@ input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 
 .et-sec { margin-top: 6px; font-size: 10px; letter-spacing: .05em; text-transform: uppercase; color: var(--faint); }
 .et-when { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
 .et-note { margin: 6px 0 0; font-size: 11px; color: var(--faint); max-width: 240px; }
+
+/* ---------- type scale: quiet labels, firm values, tabular figures ---------- */
+.num, .v, .dt-num, .dt-big, .st dd, .rng-ends, .perf-cell, .dp-row b, .lg-price { font-variant-numeric: tabular-nums; }
+.dt-lbl, .wl-cols button, .wl-h-spark, .menu-h, .dlg legend, .et-sec, .ft-sub {
+  font-size: var(--fs-2xs); font-weight: var(--fw-value); letter-spacing: .07em; text-transform: uppercase; color: var(--faint);
+}
+.st { font-size: var(--fs-sm); }
+.st dt { color: var(--muted); font-weight: var(--fw-label); }
+.st dd { color: var(--text); font-weight: var(--fw-value); }
+.dt-sym { font-size: var(--fs-lg); font-weight: var(--fw-strong); }
+.dt-name, .dt-ex, .dt-upd, .dt-status { font-size: var(--fs-sm); }
+.dt-big { font-size: var(--fs-xl); font-weight: var(--fw-strong); letter-spacing: -.015em; }
+.dt-chg { font-size: var(--fs-md); font-weight: var(--fw-value); }
+.dt-num { font-size: var(--fs-md); font-weight: var(--fw-value); }
+.perf-cell span { font-size: var(--fs-sm); font-weight: var(--fw-value); }
+.details { gap: 12px; }
+.dt-block { gap: 8px; padding-top: 12px; }
+
+/* ---------- legend: one line plus the latest price ---------- */
+.legend { gap: 4px; font-size: var(--fs-md); }
+.lg-sym { font-size: var(--fs-lg); font-weight: var(--fw-strong); }
+.lg-name { font-size: var(--fs-md); }
+.lg-ohlc { align-items: baseline; gap: 8px; }
+.lg-price { font-size: var(--fs-lg); font-weight: var(--fw-strong); color: var(--text); }
+.lg-ohlc .v { font-size: var(--fs-md); font-weight: var(--fw-value); margin: 0; }
+.ma-chip { font-size: var(--fs-xs); background: transparent; padding: 0 6px 0 0; height: 20px; }
+.ma-chip .v { font-weight: var(--fw-value); }
+
+/* ---------- floating data panel ---------- */
+.data-panel {
+  position: absolute; top: 0; left: 0; z-index: 4; min-width: 168px; pointer-events: none;
+  padding: 8px 10px; display: flex; flex-direction: column; gap: 3px;
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  -webkit-backdrop-filter: blur(10px) saturate(1.2); backdrop-filter: blur(10px) saturate(1.2);
+  box-shadow: 0 8px 24px rgba(18, 28, 44, .12);
+  font-size: var(--fs-sm); will-change: transform;
+}
+.dp-h { font-size: var(--fs-xs); color: var(--muted); font-weight: var(--fw-value); margin-bottom: 2px; }
+.dp-row { display: flex; justify-content: space-between; gap: 16px; }
+.dp-row span { color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+.dp-row span i { width: 10px; height: 2px; border-radius: 1px; }
+.dp-row b { font-weight: var(--fw-value); color: var(--text); }
+.dp-row b.up { color: var(--up); }
+.dp-row b.down { color: var(--down); }
+.dp-row b small { color: inherit; opacity: .8; margin-left: 4px; font-size: var(--fs-xs); }
+.dp-sep { height: 1px; background: var(--line); margin: 4px 0 2px; }
+
+/* ---------- watchlist: sparkline, day range ---------- */
+.wl-cols, .wl-row { grid-template-columns: minmax(0, 1.35fr) 54px minmax(0, 1fr) minmax(0, .8fr); gap: 8px; }
+.wl-h-spark { text-align: center; }
+.wl-row { height: 40px; }
+.wl-spark { display: grid; place-items: center; height: 18px; }
+.wl-spark svg { display: block; overflow: visible; }
+.wl-row .num { font-size: var(--fs-md); font-weight: var(--fw-value); }
+.wl-row .num.last { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; color: var(--text); }
+.wl-row .num.chgp { font-weight: var(--fw-value); }
+.wl-tk { font-size: var(--fs-md); }
+.dr { position: relative; display: block; width: 44px; height: 2px; border-radius: 1px; background: var(--line-strong); }
+.dr b { position: absolute; top: -2px; width: 2px; height: 6px; margin-left: -1px; border-radius: 1px; background: var(--muted); }
+/* long tickers (BTC-USD) shorten; prices never clip */
+.wl-cols, .wl-row { grid-template-columns: minmax(0, 1.25fr) 50px minmax(68px, 1fr) minmax(0, .75fr); gap: 6px; }
+.wl-sym .wl-tk { flex: 0 1 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; }
+.wl-row .num.last { overflow: visible; white-space: nowrap; }
