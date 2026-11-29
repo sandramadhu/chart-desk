@@ -321,6 +321,12 @@
 @media (max-width: 640px) and (display-mode: standalone) {
   .topbar { height: 48px; }
 }
+/* the app sized to the screen (js/mobile.js sets --app-h), the tab bar placed from the top, not the bottom */
+@media (max-width: 640px) {
+  html.standalone, html.standalone body { height: var(--app-h, 100dvh); }
+  html.standalone .app, html.standalone .app.panel-hidden { height: var(--app-h, 100dvh); }
+  html.standalone .m-tabbar { top: calc(var(--app-h, 100dvh) - var(--tabbar-h) - env(safe-area-inset-bottom, 0px)); bottom: auto; }
+}
 
 /* ---------- the scanner and market health on a phone ---------- */
 @media (max-width: 640px) {

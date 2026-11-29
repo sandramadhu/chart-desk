@@ -1712,15 +1712,15 @@ const sparks = new Map(); // code -> { time, closes } (the last 20 daily closes)
 let sparkBusy = false;
 async function loadSparks(codes) {
   if (sparkBusy || !state.provider) return;
-  const todo = codes.filter((c) => !sparks.has(c));
+  const todo = codes.filter((c) => !sparks.has(c)).slice(0, 40);
   if (!todo.length) return;
   sparkBusy = true;
   const prov = state.provider;
-  let got = false;
-  for (const code of todo.slice(0, 40)) {
+  // four at a time (each is one daily-history request, cached at the relay)
+  const one = async (code) => {
     try {
       const d = await prov.raw(code, 'd');
-      if (prov !== state.provider) break;
+      if (prov !== state.provider) return;
       if (!rsOwn.has(code) && !(code.endsWith('.US') && rsScores?.scores?.[ticker(code)] != null)) {
         const sc = rsScoreFromRows(d);
         if (sc != null) rsOwn.set(code, sc);
@@ -1728,13 +1728,15 @@ async function loadSparks(codes) {
       ownStats.set(code, statsFromRows(d));
       const tail = d.slice(-20);
       sparks.set(code, { time: tail[tail.length - 1]?.time ?? 0, closes: tail.map((r) => r.close) });
-      got = true;
     } catch {
       sparks.set(code, null);
     }
-  }
+  };
+  const queue = [...todo];
+  await Promise.all(Array.from({ length: 4 }, async () => { while (queue.length) await one(queue.shift()); }));
   sparkBusy = false;
-  if (got) renderWatchlist();
+  // always draw again: this also starts the rows that came on screen (or a list that loaded) while these were loading
+  if (prov === state.provider) renderWatchlist();
 }
 /** A 52 x 18 line of the last 20 closes (the latest price last), green if up over the span, red if down. */
 function sparkline(code, q) {

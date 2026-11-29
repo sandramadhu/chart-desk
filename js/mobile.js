@@ -138,6 +138,20 @@ export function initMobile(h = {}) {
   app = $('#app');
   if (!app) return;
   if (isStandalone()) document.documentElement.classList.add('standalone');
+  // iOS 26 Home Screen apps can report a viewport shorter than the screen, leaving a gap under the tab bar:
+  // in portrait, size the app to the screen itself
+  const fit = () => {
+    if (!isStandalone()) return;
+    const portrait = window.matchMedia('(orientation: portrait)').matches;
+    const full = portrait ? Math.max(screen.height, screen.width) : Math.min(screen.height, screen.width);
+    const inner = Math.max(window.innerHeight, document.documentElement.clientHeight);
+    // only the iOS gap (the safe areas, under about 140 pt); anything bigger is a real, shorter window
+    const h = full > inner && full - inner <= 140 ? full : inner;
+    document.documentElement.style.setProperty('--app-h', `${h}px`);
+  };
+  fit();
+  window.addEventListener('resize', fit);
+  window.addEventListener('orientationchange', () => setTimeout(fit, 300));
 
   // the tab bar
   const bar = document.createElement('nav');
