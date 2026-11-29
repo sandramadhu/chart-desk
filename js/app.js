@@ -498,7 +498,7 @@ async function loadRsScores() {
   const prov = state.provider;
   if (prov?.kind !== 'eodhd' || rsScoresLoading) return;
   const kept = store.get('rsScores', null);
-  if (kept?.scores && Date.now() - kept.at < 6 * 3600e3) {
+  if (kept?.scores && kept.stats && Date.now() - kept.at < 6 * 3600e3) {
     rsScores = { ...kept, sorted: Object.values(kept.scores).sort((a, b) => a - b) };
     renderRsLegend(null);
     return;
@@ -506,7 +506,7 @@ async function loadRsScores() {
   rsScoresLoading = true;
   try {
     const r = await prov.get('/rs');
-    store.set('rsScores', { at: Date.now(), asOf: r.asOf, dates: r.dates, universe: r.universe, scores: r.scores });
+    store.set('rsScores', { at: Date.now(), asOf: r.asOf, dates: r.dates, universe: r.universe, scores: r.scores, stats: r.stats, breadth: r.breadth });
     rsScores = { ...r, sorted: Object.values(r.scores).sort((a, b) => a - b) };
     rsOwn.clear();
   } catch (err) {
@@ -516,6 +516,7 @@ async function loadRsScores() {
   }
   renderRsLegend(null);
   renderWatchlist();
+  renderHealth();
 }
 /** The RS score from daily rows on the relay's five dates (for stocks outside the two indexes). */
 function rsScoreFromRows(d) {
@@ -1708,6 +1709,7 @@ async function loadSparks(codes) {
         const sc = rsScoreFromRows(d);
         if (sc != null) rsOwn.set(code, sc);
       }
+      ownStats.set(code, statsFromRows(d));
       const tail = d.slice(-20);
       sparks.set(code, { time: tail[tail.length - 1]?.time ?? 0, closes: tail.map((r) => r.close) });
       got = true;
@@ -1785,6 +1787,7 @@ async function loadIndexes() {
       const code = codeOf(t);
       const [co, sector] = kept.members[t];
       state.indexMeta[code] = { code, name: co, exchange: 'US', type: 'Common Stock', currency: 'USD' };
+      sectorOf[code] = sector;
       notes[code] = { title: `${co} · ${sector}`, ...(kept.added?.[t] ? { badge: 'new', badgeClass: 'up', title: `${co} · ${sector} · joined the ${name} ${fmtWhen(kept.added[t] / 1000, { withTime: false })}` } : {}) };
       return code;
     });
@@ -1844,6 +1847,198 @@ async function sweepQuotes(list) {
   renderWatchlist();
 }
 
+// ---------------------------------------------------------------- leader scanner (watchlist filters and Scan columns)
+state.scan = { view: 'price', rs80: false, near: false, above50: false, sector: '', ...store.get('scan', {}) };
+const sectorOf = {}; // code -> GICS sector, from the index lists
+const ownStats = new Map(); // code -> { hi, sma50, adr } from its own daily rows (loaded with its sparkline)
+/** 52-week high, 50-day average and ADR% (the 20-day average of high/low - 1) from split-adjusted daily rows. */
+function statsFromRows(d) {
+  const r = splitAdjusted(d);
+  if (!r?.length) return null;
+  const last = r.slice(-252);
+  const hi = Math.max(...last.map((x) => x.high).filter((v) => v > 0));
+  const c50 = r.slice(-50).map((x) => x.close);
+  const t20 = r.slice(-20).filter((x) => x.high > 0 && x.low > 0);
+  return {
+    hi: Number.isFinite(hi) ? hi : null,
+    sma50: c50.length === 50 ? c50.reduce((a, b) => a + b, 0) / 50 : null,
+    adr: t20.length >= 10 ? (t20.reduce((a, x) => a + x.high / x.low, 0) / t20.length - 1) * 100 : null,
+  };
+}
+/** What the scanner knows about a stock: % off its 52-week high, above its 50-day, ADR%, days to earnings. */
+function scanStats(code) {
+  const q = state.quotes.get(code);
+  const own = ownStats.get(code);
+  const st = code.endsWith('.US') ? rsScores?.stats?.[ticker(code)] : null;
+  const price = q && Number.isFinite(q.price) ? q.price : st?.[0] ?? null;
+  const hi0 = st?.[1] ?? own?.hi ?? null;
+  const ma50 = st?.[2] ?? own?.sma50 ?? null;
+  const hi = hi0 != null && price != null ? Math.max(hi0, price) : hi0;
+  const e = state.earnings.get(code);
+  const ed = e ? daysUntil(e.date) : null;
+  return {
+    offHigh: price != null && hi ? (price / hi - 1) * 100 : null,
+    above50: price != null && ma50 ? price > ma50 : null,
+    adr: own?.adr ?? null,
+    earnDays: ed != null && ed >= 0 ? ed : null,
+    earn: e,
+  };
+}
+const scanFiltering = () => state.scan.rs80 || state.scan.near || state.scan.above50 || !!state.scan.sector;
+function scanCells(code) {
+  const s = scanStats(code);
+  const off = s.offHigh;
+  const offCls = off == null ? '' : off >= -5 ? 'up' : off < -25 ? 'down' : '';
+  const ed = s.earnDays;
+  return `<span class="num sc-off ${offCls}" title="${off == null ? '52-week high loads with the row' : `${fmtPct(off)} from the 52-week high${s.above50 == null ? '' : s.above50 ? ', above its 50-day average' : ', below its 50-day average'}`}">${off == null ? '·' : off > -0.05 ? 'High' : fmtPct(off)}${s.above50 == null ? '' : `<i class="sc-50 ${s.above50 ? 'on' : ''}" title="${s.above50 ? 'Above' : 'Below'} its 50-day average"></i>`}</span>
+      <span class="num sc-adr" title="ADR%: the average daily range over 20 days, for sizing positions and stops">${s.adr == null ? '·' : s.adr.toFixed(1) + '%'}</span>
+      <span class="num sc-earn${ed != null && ed <= 7 ? ' soon' : ''}" title="${s.earn ? esc(`Earnings ${fmtDate(s.earn.date)}${HOUR[s.earn.hour] ? ', ' + HOUR[s.earn.hour] : ''}`) : 'No earnings date in the next 4 months'}">${ed == null ? '—' : ed === 0 ? 'Today' : ed + 'd'}</span>`;
+}
+let scanHeadView = null;
+let scanSectors = '';
+/** The bar above the list: Prices / Scan, the filters, the sector menu (index lists) and the count. */
+function renderScanBar(list) {
+  const f = state.scan;
+  for (const b of $$('#wlFilter [data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === f.view));
+  for (const b of $$('#wlFilter [data-f]')) b.setAttribute('aria-pressed', String(!!f[b.dataset.f]));
+  const sectors = [...new Set(list.codes.map((c) => sectorOf[c]).filter(Boolean))].sort();
+  const sel = $('#wlSector');
+  const key = sectors.join('|');
+  if (key !== scanSectors) {
+    scanSectors = key;
+    sel.innerHTML = '<option value="">All sectors</option>' + sectors.map((s) => `<option>${esc(s)}</option>`).join('');
+  }
+  sel.hidden = !sectors.length;
+  if (f.sector && !sectors.includes(f.sector)) f.sector = '';
+  sel.value = f.sector;
+  sel.classList.toggle('on', !!f.sector);
+  if (scanHeadView !== f.view) {
+    scanHeadView = f.view;
+    $('.wl-cols').innerHTML = f.view === 'scan'
+      ? '<button data-sort="sym">Symbol</button><button data-sort="offhi" title="% from the 52-week high; the dot is filled when the price is above its 50-day average">Off high</button><button data-sort="adr" title="Average daily range over 20 days">ADR%</button><button data-sort="earn" title="Days to the next earnings report">Earns</button><button data-sort="rs" title="RS Rating, 1 to 99">RS</button>'
+      : '<button data-sort="sym">Symbol</button><span class="wl-h-spark" title="The last 20 trading days">20D</span><button data-sort="last">Last</button><button data-sort="chgp">Chg%</button><button data-sort="rs" title="RS Rating, 1 to 99: 12-month relative strength ranked among the S&amp;P 500 and S&amp;P 400">RS</button>';
+    for (const h of $$('.wl-cols [data-sort]')) h.dataset.dir = state.sort.key === h.dataset.sort ? (state.sort.dir > 0 ? 'asc' : 'desc') : '';
+  }
+  $('#wlRows').classList.toggle('scan', f.view === 'scan');
+  $('.wl-cols').classList.toggle('scan', f.view === 'scan');
+}
+function bindScanBar() {
+  $('#wlFilter').addEventListener('click', (e) => {
+    const v = e.target.closest('[data-view]');
+    const fb = e.target.closest('[data-f]');
+    if (v) {
+      state.scan.view = v.dataset.view;
+      if (['offhi', 'adr', 'earn', 'last', 'chgp'].includes(state.sort.key)) state.sort = { key: null, dir: -1 };
+    } else if (fb) {
+      state.scan[fb.dataset.f] = !state.scan[fb.dataset.f];
+      $('#wlRows').scrollTop = 0;
+    } else return;
+    store.set('scan', state.scan);
+    renderWatchlist();
+    updateLiveCodes();
+  });
+  $('#wlSector').addEventListener('change', (e) => {
+    state.scan.sector = e.target.value;
+    store.set('scan', state.scan);
+    $('#wlRows').scrollTop = 0;
+    renderWatchlist();
+    updateLiveCodes();
+  });
+}
+
+// ---------------------------------------------------------------- market health (top bar)
+const HEALTH = [['SPY.US', 'S&P 500'], ['QQQ.US', 'Nasdaq 100'], ['IWM.US', 'Russell 2000']];
+let health = null;
+let healthTimer = null;
+/** IBD-style distribution days in the last 25 sessions: down 0.2% or more on higher volume, unless a 5% rally since. */
+function distributionDays(bars) {
+  const out = [];
+  const n = bars.length;
+  for (let i = Math.max(1, n - 25); i < n; i++) {
+    const b = bars[i];
+    const p = bars[i - 1];
+    if (!(b.close / p.close - 1 <= -0.002 && b.volume > p.volume && p.volume > 0)) continue;
+    let rally = false;
+    for (let k = i + 1; k < n; k++) if (bars[k].close >= b.close * 1.05) { rally = true; break; }
+    if (!rally) out.push(b.time);
+  }
+  return out;
+}
+async function loadHealth() {
+  clearTimeout(healthTimer);
+  const prov = state.provider;
+  if (prov?.kind !== 'eodhd') { $('#mktHealth').hidden = true; return; }
+  try {
+    const [rows, qs] = await Promise.all([
+      Promise.all(HEALTH.map(([c]) => prov.raw(c, 'd').catch(() => null))),
+      prov.quotes(HEALTH.map(([c]) => c)).catch(() => []),
+    ]);
+    if (prov !== state.provider) return;
+    const idx = {};
+    HEALTH.forEach(([code, name], j) => {
+      if (!rows[j]?.length) return;
+      const bars = buildBars(rows[j], TIMEFRAMES.D, { kind: 'us', adjusted: true }).map((b) => ({ ...b }));
+      const q = qs.find((x) => x.code === code);
+      if (q && Number.isFinite(q.price) && q.time) {
+        const day = etDay(q.time);
+        const last = bars[bars.length - 1];
+        if (day > last.time) bars.push({ time: day, open: q.open, high: q.high, low: q.low, close: q.price, volume: q.volume || 0, live: true });
+        else if (day === last.time) last.close = q.price;
+      }
+      const c = bars.map((b) => b.close);
+      const avg = (k) => (c.length >= k ? c.slice(-k).reduce((a, b) => a + b, 0) / k : null);
+      const close = c[c.length - 1];
+      idx[ticker(code)] = { name, close, prev: c[c.length - 2], sma50: avg(50), sma200: avg(200), dd: distributionDays(bars), asOf: bars[bars.length - 1].time };
+    });
+    health = idx;
+  } catch { /* the next check */ }
+  renderHealth();
+  healthTimer = setTimeout(loadHealth, 5 * 60e3);
+}
+function healthStatus() {
+  const spy = health?.SPY;
+  if (!spy?.sma200) return null;
+  const dd = Math.max(spy.dd.length, health.QQQ?.dd.length || 0);
+  const br = rsScores?.breadth?.n ? (rsScores.breadth.above50 / rsScores.breadth.n) * 100 : null;
+  const why = [];
+  if (spy.close < spy.sma200) why.push('SPY is below its 200-day average');
+  if (spy.close < spy.sma50) why.push('SPY is below its 50-day average');
+  if (dd >= 5) why.push(`${dd} distribution days in the last 25 sessions`);
+  if (br != null && br < 40) why.push(`only ${Math.round(br)}% of the S&P 500 and 400 are above their 50-day`);
+  const status = spy.close < spy.sma200 ? ['Correction', 'down'] : why.length ? ['Under pressure', 'warn'] : ['Uptrend', 'up'];
+  if (!why.length) why.push('SPY above its 50 and 200-day averages', `${dd} distribution day${dd === 1 ? '' : 's'}`, br != null ? `${Math.round(br)}% of members above their 50-day` : '');
+  return { label: status[0], cls: status[1], why: why.filter(Boolean), dd, br };
+}
+const trendCls = (x) => (!x?.sma200 ? '' : x.close >= x.sma50 && x.close >= x.sma200 ? 'up' : x.close >= x.sma200 ? 'warn' : 'down');
+function renderHealth() {
+  const el = $('#mktHealth');
+  const st = healthStatus();
+  if (!st) { el.hidden = true; return; }
+  el.hidden = false;
+  el.className = `mkt-health ${st.cls}`;
+  el.innerHTML = `<i class="mh-dot"></i><b>${st.label}</b>`
+    + `<span class="mh-idx">${['SPY', 'QQQ', 'IWM'].filter((t) => health[t]).map((t) => `<span class="${trendCls(health[t])}">${t}${health[t].close >= (health[t].sma50 || 0) ? '▲' : '▼'}</span>`).join('')}</span>`
+    + (st.br != null ? `<span class="mh-b">${Math.round(st.br)}% &gt;50d</span>` : '')
+    + `<span class="mh-b">D-days ${st.dd}</span>`;
+  el.title = `${st.label}: ${st.why.join('; ')}`;
+  if (openMenu?.el === $('#healthMenu')) renderHealthMenu();
+}
+function renderHealthMenu() {
+  const st = healthStatus();
+  if (!st) return;
+  const pct = (a, b) => (a && b ? fmtPct((a / b - 1) * 100) : '—');
+  const cls = (a, b) => (a && b ? (a >= b ? 'up' : 'down') : '');
+  const b = rsScores?.breadth;
+  $('#healthMenu').innerHTML = `<div class="mh-head"><span class="mh-pill ${st.cls}"><i class="mh-dot"></i>${st.label}</span><small>${esc(st.why.join(' · '))}</small></div>
+    <table class="mh-table"><thead><tr><th></th><th>Last</th><th>vs 50-day</th><th>vs 200-day</th><th title="Distribution days in the last 25 sessions">D-days</th></tr></thead><tbody>
+    ${['SPY', 'QQQ', 'IWM'].filter((t) => health[t]).map((t) => { const x = health[t]; return `<tr><td><b>${t}</b><small>${esc(x.name)}</small></td><td>${fmtNum(x.close, 2)}</td><td class="${cls(x.close, x.sma50)}">${pct(x.close, x.sma50)}</td><td class="${cls(x.close, x.sma200)}">${pct(x.close, x.sma200)}</td><td class="${x.dd.length >= 5 ? 'down' : ''}">${x.dd.length}</td></tr>`; }).join('')}
+    </tbody></table>
+    ${b?.n ? `<div class="mh-breadth"><div><span>S&amp;P 500 + 400 above their 50-day</span><b>${Math.round((b.above50 / b.n) * 100)}%</b></div><i><b style="width:${((b.above50 / b.n) * 100).toFixed(1)}%"></b></i>
+      <div><span>above their 200-day</span><b>${Math.round((b.above200 / b.n) * 100)}%</b></div><i><b style="width:${((b.above200 / b.n) * 100).toFixed(1)}%"></b></i>
+      <small>${b.above50} and ${b.above200} of ${b.n} members, at the close ${esc(fmtDate(rsScores.asOf))}</small></div>` : ''}
+    <p class="mh-note">Uptrend: SPY above its 50 and 200-day averages, under 5 distribution days (down 0.2%+ on higher volume, last 25 sessions, using SPY and QQQ volume) and at least 40% of members above their 50-day. Below the 200-day: correction. Anything between: under pressure. A rule of thumb for whether breakouts tend to work, not a forecast.</p>`;
+}
+
 // ---------------------------------------------------------------- watchlists
 function loadLists() {
   const key = 'lists.' + state.provider.kind;
@@ -1861,25 +2056,34 @@ const activeList = () => state.bookLists?.find((l) => l.id === state.lists.activ
   || state.lists.lists.find((l) => l.id === state.lists.active) || state.lists.lists[0];
 
 function sortedCodes() {
-  const codes = [...activeList().codes];
+  let codes = [...activeList().codes];
+  const f = state.scan;
+  if (f.rs80) codes = codes.filter((c) => (rsRating(c, null)?.rating ?? 0) >= 80);
+  if (f.near) codes = codes.filter((c) => { const o = scanStats(c).offHigh; return o != null && o >= -15; });
+  if (f.above50) codes = codes.filter((c) => scanStats(c).above50 === true);
+  if (f.sector) codes = codes.filter((c) => sectorOf[c] === f.sector);
   const { key, dir } = state.sort;
   if (!key) return codes;
   const val = (c) => {
     const q = state.quotes.get(c);
     if (key === 'sym') return ticker(c);
-    if (key === 'rs') return rsRating(c, null)?.rating ?? -Infinity;
-    if (!q) return -Infinity;
+    if (key === 'rs') return rsRating(c, null)?.rating ?? null;
+    if (key === 'offhi') return scanStats(c).offHigh;
+    if (key === 'adr') return scanStats(c).adr;
+    if (key === 'earn') { const d = scanStats(c).earnDays; return d == null ? null : -d; } // soonest first when descending
+    if (!q) return null;
     return key === 'last' ? q.price : q.changeP;
   };
-  return codes.sort((a, b) => {
-    const va = val(a);
-    const vb = val(b);
-    return (typeof va === 'string' ? va.localeCompare(vb) : va - vb) * dir;
-  });
+  // stocks without the figure go last, either way round
+  return codes.map((c) => [c, val(c)]).sort((a, b) => {
+    if (a[1] == null || b[1] == null || Number.isNaN(a[1]) || Number.isNaN(b[1])) return (a[1] == null || Number.isNaN(a[1]) ? 1 : 0) - (b[1] == null || Number.isNaN(b[1]) ? 1 : 0);
+    return (typeof a[1] === 'string' ? a[1].localeCompare(b[1]) : a[1] - b[1]) * dir;
+  }).map(([c]) => c);
 }
 const prevPrice = new Map();
 function renderWatchlist() {
   const list = activeList();
+  renderScanBar(list);
   $('#listName').textContent = list.name;
   $('#addBtn').disabled = !!list.readonly;
   $('#addBtn').title = list.readonly ? `${list.name} follows ${list.follows || 'your book'}` : `Add a symbol to ${list.name}`;
@@ -1888,6 +2092,13 @@ function renderWatchlist() {
   }
   const rows = $('#wlRows');
   const codes = sortedCodes();
+  const filtered = scanFiltering();
+  $('#wlCount').textContent = filtered ? `${codes.length} of ${list.codes.length}` : '';
+  if (!codes.length && filtered) {
+    rows.innerHTML = '<div class="wl-empty">No stocks pass these filters.<br><button class="link" id="clearFilters">Clear the filters</button></div>';
+    $('#clearFilters')?.addEventListener('click', () => { Object.assign(state.scan, { rs80: false, near: false, above50: false, sector: '' }); store.set('scan', state.scan); renderWatchlist(); });
+    return;
+  }
   if (!codes.length) {
     rows.innerHTML = list.readonly
       ? '<div class="wl-empty">This book holds no stocks right now.</div>'
@@ -1918,9 +2129,9 @@ function renderWatchlist() {
     const note = list.notes?.[code];
     return `<div class="wl-row${code === state.code ? ' sel' : ''}${flash}${note?.dim ? ' dim' : ''}" role="option" aria-selected="${code === state.code}" data-code="${esc(code)}" tabindex="-1" title="${esc(note?.title || metaOf(code).name)}">
       <span class="wl-sym">${avatar(code)}<span class="wl-tk">${esc(ticker(code))}</span>${note?.badge ? `<span class="wl-badge${note.badgeClass ? ' ' + note.badgeClass : ''}">${esc(note.badge)}</span>` : ''}${earningsBadge(code)}<i class="mkt-dot ${st.open ? 'open' : ''}${isLive(code) ? ' live' : ''}" title="${isLive(code) ? 'Live' : st.open ? 'Market open' : 'Market closed'}"></i></span>
-      ${sparkline(code, q)}
+      ${state.scan.view === 'scan' ? scanCells(code) : `${sparkline(code, q)}
       <span class="num last">${q ? fmtNum(q.price, p) : '—'}${dayRange(q)}</span>
-      <span class="num chgp ${dirClass(q?.change)}" title="${q && Number.isFinite(q.change) ? esc(fmtSigned(q.change, p)) : ''}">${q ? fmtPct(q.changeP) : ''}</span>
+      <span class="num chgp ${dirClass(q?.change)}" title="${q && Number.isFinite(q.change) ? esc(fmtSigned(q.change, p)) : ''}">${q ? fmtPct(q.changeP) : ''}</span>`}
       ${rsCell(code)}
       ${list.readonly ? '' : `<button class="wl-x" data-remove="${esc(code)}" title="Remove ${esc(ticker(code))} from ${esc(list.name)}" aria-label="Remove ${esc(ticker(code))}">${icon('x', 14)}</button>`}
     </div>`;
@@ -2524,6 +2735,12 @@ function bindUI() {
     showMenu($('#listMenu'), e.currentTarget);
   });
   $('#wlRows').addEventListener('scroll', onListScroll, { passive: true });
+  bindScanBar();
+  $('#mktHealth').addEventListener('click', (e) => {
+    if (openMenu?.anchor === e.currentTarget) { closeMenu(); return; }
+    renderHealthMenu();
+    showMenu($('#healthMenu'), e.currentTarget);
+  });
   $('#wlRows').addEventListener('click', (e) => {
     const rm = e.target.closest('[data-remove]');
     if (rm) { e.stopPropagation(); removeFromList(rm.dataset.remove); return; }
@@ -2766,6 +2983,7 @@ async function startProvider() {
   loadEarnings();
   loadIndexes();
   loadRsScores();
+  loadHealth();
 }
 
 /** The deployed site's config.json names its relay, so you only enter the access key. */

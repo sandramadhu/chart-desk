@@ -29,6 +29,7 @@
     <button class="btn cmp-btn" id="cmpBtn" aria-pressed="false">vs SPY</button>
     <button class="btn icon" id="undoBtn" title="Undo drawing change (Ctrl+Z)" data-icon="undo"></button>
     <div class="grow"></div>
+    <button class="mkt-health" id="mktHealth" aria-haspopup="true" aria-expanded="false" hidden></button>
     <div class="top-actions">
       <button class="btn icon" id="themeBtn"></button>
       <button class="btn icon" id="settingsBtn" title="Settings" data-icon="gear"></button>
@@ -94,6 +95,14 @@
         <div class="grow"></div>
         <button class="btn icon" id="addBtn" data-icon="plus"></button>
       </div>
+      <div class="wl-filter" id="wlFilter">
+        <div class="seg-mini" role="group" aria-label="Columns"><button data-view="price" aria-pressed="true">Prices</button><button data-view="scan" aria-pressed="false" title="Off the 52-week high, ADR% and days to earnings">Scan</button></div>
+        <button class="fchip" data-f="rs80" aria-pressed="false" title="RS Rating 80 or more">RS 80+</button>
+        <button class="fchip" data-f="near" aria-pressed="false" title="Within 15% of the 52-week high">Near high</button>
+        <button class="fchip" data-f="above50" aria-pressed="false" title="Above the 50-day average">&gt; 50-day</button>
+        <select class="fchip" id="wlSector" aria-label="Sector" hidden></select>
+        <span class="wl-count" id="wlCount"></span>
+      </div>
       <div class="wl-sync" id="wlSync" hidden>
         <span id="wlSyncText"></span>
         <button class="link" id="syncBtn">Sync now</button>
@@ -110,6 +119,7 @@
 
 <div class="menu" id="listMenu" role="menu" hidden></div>
 <div class="menu" id="clearMenu" hidden></div>
+<div class="menu mh-menu" id="healthMenu" hidden></div>
 <div class="menu" id="ctxMenu" role="menu" hidden></div>
 <div class="toasts" id="toasts" aria-live="polite"></div>
 

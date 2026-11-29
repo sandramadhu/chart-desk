@@ -736,7 +736,7 @@ async function rsScores(env, ctx, cors, url) {
   }
   if (days.length < 260) return json({ error: 'Not enough trading days.' }, 502, cors);
   const dates = RS_LAGS.map((k) => days[days.length - 1 - k]);
-  const key = new Request(`https://relay.cache/rs2/${dates[0]}`);
+  const key = new Request(`https://relay.cache/rs3/${dates[0]}`);
   if (cache && !url.searchParams.has('fresh')) {
     const hit = await cache.match(key);
     if (hit) return withCors(hit);
@@ -751,6 +751,7 @@ async function rsScores(env, ctx, cors, url) {
   const list = [...new Set(tickers)];
   const closes = new Map(); // ticker -> [c0, c63, c126, c189, c252]
   const stats = {}; // ticker -> [close, 250-day high, 50-day EMA, 200-day EMA] (the latest day's extended answer)
+  const adjRatio = new Map(); // ticker -> adjusted/raw close on each date: a jump means a split in the year
   for (let k = 0; k < dates.length; k++) {
     const r = await fetch(`https://eodhd.com/api/eod-bulk-last-day/US?date=${dates[k]}&symbols=${encodeURIComponent(list.join(','))}${k === 0 ? '&filter=extended' : ''}&fmt=json&api_token=${token}`);
     if (!r.ok) {
@@ -764,6 +765,10 @@ async function rsScores(env, ctx, cors, url) {
       }
       const c = Number(x.adjusted_close) || Number(x.close);
       if (!x.code || !(c > 0)) continue;
+      if (Number(x.close) > 0) {
+        if (!adjRatio.has(x.code)) adjRatio.set(x.code, []);
+        adjRatio.get(x.code).push(c / Number(x.close));
+      }
       if (!closes.has(x.code)) closes.set(x.code, new Array(dates.length).fill(null));
       closes.get(x.code)[k] = c;
     }
@@ -774,6 +779,11 @@ async function rsScores(env, ctx, cors, url) {
     scores[t] = Math.round((0.4 * c[0] / c[1] + 0.2 * c[0] / c[2] + 0.2 * c[0] / c[3] + 0.2 * c[0] / c[4]) * 1e4) / 1e4;
   }
   if (Object.keys(scores).length < 500) return json({ error: `Only ${Object.keys(scores).length} members had a year of prices.` }, 502, cors);
+  // EODHD's 250-day high and averages aren't split-adjusted: after a split in the year, leave them out (the page
+  // works them out from the stock's own adjusted history instead)
+  for (const [t, r] of adjRatio) {
+    if (stats[t] && r.length > 1 && Math.max(...r) / Math.min(...r) > 1.25) stats[t] = [stats[t][0], null, null, null];
+  }
   // breadth: how many members closed above their 50-day and 200-day averages
   const st = Object.values(stats);
   const above = (j) => st.filter((v) => v[0] && v[j] && v[0] > v[j]).length;

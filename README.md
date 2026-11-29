@@ -98,6 +98,20 @@ repository variable) names that repository if it isn't `<you>/signal-generator`.
   the browser, so sorting by change covers the whole index. About 900 tickers a sweep: roughly 12,000 EODHD calls on a
   trading day, plus about 10 a minute for the rows on screen.
 
+## Scanner and market health
+
+- **Filters** above every watchlist: *RS 80+*, *Near high* (within 15% of the 52-week high), *> 50-day* (above the
+  50-day average) and, on the index lists, a sector menu; the count shows how many pass. Combine them to find leaders.
+- **Scan** columns (the *Prices / Scan* switch): % off the 52-week high (a filled dot when above the 50-day average),
+  ADR% (the 20-day average daily range, for sizing), days to the next earnings (amber within a week) and RS. All
+  sortable. For S&P 500 and 400 members the 52-week high and 50-day average come from the relay's daily bulk read
+  (EODHD's 250-day high and 50-day average; after a split in the year they're worked out from the stock's own
+  history instead); ADR% and non-members' figures fill in as rows load.
+- **Market health** in the top bar: *Uptrend*, *Under pressure* or *Correction*, SPY, QQQ and IWM against their
+  50-day average (green above both averages, amber between, red below the 200-day), the share of S&P 500 and 400
+  members above their 50-day, and distribution days (IBD's rule: down 0.2%+ on higher volume in the last 25
+  sessions, cancelled by a 5% rally; ETF volume stands in for the index's). Click it for the details and the rule.
+
 ## Data
 
 - **History and delayed quotes: EODHD**, through the relay: US stocks and ETFs (`SPY`), currencies (`EURUSD.FOREX`),
