@@ -19,7 +19,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const DEFAULTS = {
   source: 'sample', relayUrl: '', accessKey: '', tz: 'local', adj: true, theme: 'auto', tf: 'D',
   maWeeks: [10, 40], volMa: 20, panel: true, live: true,
-  compare: false, bookLines: true, perfMode: 'price', hollow: true,
+  compare: false, bookLines: true, perfMode: 'price', hollow: true, panelW: 316,
 };
 const saved = store.get('settings', {});
 const settings = { ...DEFAULTS, ...saved };
@@ -2024,6 +2024,7 @@ function bindUI() {
   });
   $('#settingsBtn').addEventListener('click', () => openSettings());
   $('#panelBtn').addEventListener('click', togglePanel);
+  bindPanelGrip();
   $('#scrim').addEventListener('click', togglePanel);
   $('#adjBtn').addEventListener('click', () => {
     settings.adj = !settings.adj;
@@ -2043,6 +2044,40 @@ function bindUI() {
   document.addEventListener('keydown', onKey);
   setInterval(tickClock, 1000);
   tickClock();
+}
+/** The side panel's width: 280 px up to 40% of the window, dragged on its inner edge; double-click resets it. */
+const PANEL_MIN = 280;
+const panelMax = () => Math.max(PANEL_MIN, Math.round(window.innerWidth * 0.4));
+function setPanelWidth(w, save = false) {
+  const px = Math.round(Math.max(PANEL_MIN, Math.min(panelMax(), w)));
+  $('#app').style.setProperty('--panel-w', `${px}px`);
+  if (save) { settings.panelW = px; saveSettings(); }
+}
+function bindPanelGrip() {
+  const grip = $('#panelGrip');
+  setPanelWidth(settings.panelW || 316);
+  window.addEventListener('resize', () => setPanelWidth(settings.panelW || 316));
+  grip.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    document.body.classList.add('resizing');
+    const right = $('#panel').getBoundingClientRect().right;
+    const move = (ev) => setPanelWidth(right - ev.clientX);
+    const up = () => {
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', up);
+      document.body.classList.remove('resizing');
+      setPanelWidth($('#panel').getBoundingClientRect().width, true);
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', up);
+  });
+  grip.addEventListener('dblclick', () => setPanelWidth(316, true));
+  grip.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    setPanelWidth((settings.panelW || 316) + (e.key === 'ArrowLeft' ? 24 : -24), true);
+  });
 }
 function togglePanel() {
   const app = $('#app');

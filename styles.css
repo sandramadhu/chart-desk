@@ -79,7 +79,7 @@ button { cursor: pointer; }
 .app {
   height: 100%;
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 316px;
+  grid-template-columns: 44px minmax(0, 1fr) var(--panel-w, 316px);
   grid-template-rows: 48px minmax(0, 1fr);
   gap: 8px;
 }
@@ -759,3 +759,17 @@ input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 
 .wl-cols, .wl-row { grid-template-columns: minmax(0, 1.25fr) 50px minmax(68px, 1fr) minmax(0, .75fr); gap: 6px; }
 .wl-sym .wl-tk { flex: 0 1 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; }
 .wl-row .num.last { overflow: visible; white-space: nowrap; }
+
+/* ---------- resizable side panel ---------- */
+.panel { position: relative; }
+.panel-grip {
+  position: absolute; left: -7px; top: 0; bottom: 0; width: 8px; z-index: 6; cursor: col-resize; border-radius: 4px;
+}
+.panel-grip::after {
+  content: ""; position: absolute; left: 3px; top: 50%; width: 2px; height: 36px; margin-top: -18px; border-radius: 1px;
+  background: var(--line-strong); opacity: 0; transition: opacity .15s;
+}
+.panel-grip:hover::after, .panel-grip:focus-visible::after, .resizing .panel-grip::after { opacity: 1; background: var(--accent); }
+.resizing, .resizing * { cursor: col-resize !important; user-select: none; }
+.lg-name { max-width: 40ch; }
+@media (max-width: 900px) { .panel-grip { display: none; } }
