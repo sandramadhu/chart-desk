@@ -46,7 +46,10 @@ function setTab(next) {
   for (const b of document.querySelectorAll('.m-tabbar [data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
   // the list draws only the rows on screen: let it measure itself now that it's showing
   if (tab === 'list') requestAnimationFrame(() => $('#wlRows')?.dispatchEvent(new Event('scroll')));
-  if (tab === 'chart') requestAnimationFrame(() => { try { hooks.resizePanes?.(); } catch { /* the chart isn't up yet */ } });
+  // the chart had no size while hidden: once it has its size back, give the price, volume and RS panes theirs
+  if (tab === 'chart') {
+    for (const ms of [80, 350]) setTimeout(() => { try { if ($('#chart')?.clientHeight) hooks.resizePanes?.(); } catch { /* the chart isn't up yet */ } }, ms);
+  }
 }
 
 /** A bottom sheet of actions: [{ icon, label, sub, run, on, danger }] or a heading string. */
