@@ -239,8 +239,17 @@ export class Drawings {
     const i = Math.floor(l);
     return b[i].time + (l - i) * (b[i + 1].time - b[i].time);
   }
+  /** The x of a bar index, also between bars (the chart library answers 0 for a fractional index). */
+  lx(l) {
+    const ts = this.chart.timeScale();
+    const i = Math.floor(l);
+    const a = ts.logicalToCoordinate(i);
+    if (a == null || l === i) return a;
+    const b = ts.logicalToCoordinate(i + 1);
+    return b == null ? a : a + (b - a) * (l - i);
+  }
   xyL(a) {
-    const x = this.chart.timeScale().logicalToCoordinate(a.l);
+    const x = this.lx(a.l);
     const y = this.series.priceToCoordinate(a.p);
     return x == null || y == null ? null : { x, y };
   }

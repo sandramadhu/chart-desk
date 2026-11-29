@@ -7,6 +7,7 @@ import { icon, hydrateIcons } from './icons.js';
 import { LiveFeed } from './live.js';
 import { parseBooks, holdingsOf, fillsOf, codeOf, tickerOf, weeklyExit, STOP_DESIGNS } from './book.js';
 import { nextInLine, rankMove, parseScreener, return63to21 } from './next.js';
+import { pastReports } from './results.js';
 
 const LC = window.LightweightCharts;
 const $ = (s, r = document) => r.querySelector(s);
@@ -43,7 +44,7 @@ const state = {
   meta: store.get('meta', {}), quotes: new Map(), lastVol: new Map(), lists: null, sort: { key: null, dir: -1 },
   range: null, loadSeq: 0, detailSeq: 0, srcError: null, quoteAt: null,
   live: null, liveAt: new Map(), curRows: null, curDaily: null, hovering: false, hasVol: false,
-  book: null, bookLists: [], bookError: null, next: null, nextLists: [], earnings: new Map(), benchRows: null, benchDailyRaw: null, benchDaily: null, cmpBars: null,
+  book: null, bookLists: [], bookError: null, next: null, nextLists: [], earnings: new Map(), results: new Map(), benchRows: null, benchDailyRaw: null, benchDaily: null, cmpBars: null,
 };
 
 // ---------------------------------------------------------------- formatting
@@ -158,8 +159,8 @@ function createChart() {
     onSelect: renderSelBar, onMode: renderTools, onChange: () => { $('#undoBtn').disabled = !drawings.canUndo(); },
   });
 
-  chart.subscribeCrosshairMove((p) => { state.hovering = !!p.point; updateLegend(p); renderFillTip(p); });
-  if (location.hostname === 'localhost') window.chartDesk = { state, chart, candles }; // for local testing only
+  chart.subscribeCrosshairMove((p) => { state.hovering = !!p.point; updateLegend(p); if (!renderEarnTip(p)) renderFillTip(p); });
+  if (location.hostname === 'localhost') window.chartDesk = { state, chart, candles, earningsMarks, drawings }; // for local testing only
   new ResizeObserver(() => positionVolLegend()).observe(host);
 }
 function sizePanes() {
@@ -425,6 +426,7 @@ async function selectSymbol(code, { fromList = false } = {}) {
   updateLiveCodes();
   renderWatchlist();
   if (!fromList) scrollRowIntoView();
+  loadResults(code);
   await Promise.all([loadChart(), loadDetails(), ensureMeta(code)]);
 }
 async function ensureMeta(code) {
@@ -937,6 +939,7 @@ function renderFillTip(param) {
   const nearSell = fs.some((f) => f.side !== 'buy') && yHigh != null && y < yHigh + 6 && y > yHigh - 40;
   if (!nearBuy && !nearSell) return hide();
   tip.innerHTML = fillTipHtml(fs);
+  tip.dataset.kind = 'fill';
   tip.hidden = false;
   const wrap = $('.chart-wrap');
   let left = param.point.x + 16;
@@ -1100,7 +1103,7 @@ async function loadEarnings({ codes = null } = {}) {
     try {
       const r = await prov.get('/earnings', { symbol: ticker(code), from: today, to });
       const next = (r.earningsCalendar || []).filter((e) => e.date >= today).sort((a, b) => a.date.localeCompare(b.date))[0];
-      state.earnings.set(code, next ? { date: next.date, hour: next.hour || '' } : null);
+      state.earnings.set(code, next ? { date: next.date, hour: next.hour || '', epsEstimate: next.epsEstimate, revenueEstimate: next.revenueEstimate, quarter: next.quarter, year: next.year } : null);
     } catch {
       break; // no Finnhub key, or its limit: try again at the next load
     }
@@ -1137,37 +1140,134 @@ const earningsMarks = {
     this.view ||= { zOrder: () => 'top', renderer: () => ({ draw: (target) => target.useMediaCoordinateSpace((s) => this.draw(s.context, s.mediaSize)) }) };
     return [this.view];
   },
+  spots: [],
   draw(ctx, size) {
-    const e = state.earnings.get(state.code);
-    if (!e || !state.bars.length || !drawings) return;
-    // the report's session: midday ET on the day, so intraday bars place it within that day
-    const t = Date.parse(e.date + 'T17:00:00Z') / 1000;
+    this.spots = [];
+    if (!state.bars.length || !drawings) return;
     const tf = TIMEFRAMES[state.tf];
-    const l = drawings.timeToLogical(tf.intraday ? t : Date.parse(e.date + 'T00:00:00Z') / 1000);
-    const x = l == null ? null : chart.timeScale().logicalToCoordinate(l);
-    if (x == null || x < 0 || x > size.width) return;
+    const xOf = (date) => {
+      const t = Date.parse(date + (tf.intraday ? 'T17:00:00Z' : 'T00:00:00Z')) / 1000;
+      const l = drawings.timeToLogical(t);
+      return l == null ? null : drawings.lx(l);
+    };
+    const items = [];
+    for (const r of state.results.get(state.code) || []) {
+      const s = r.eps.surprise;
+      items.push({ date: r.date, color: s > 0 ? TH.up : s < 0 ? TH.down : TH.faint, report: r });
+    }
+    const e = state.earnings.get(state.code);
+    if (e && !items.some((x) => x.date === e.date)) items.push({ date: e.date, color: TH.amber, upcoming: e, dashed: true });
     ctx.save();
-    ctx.strokeStyle = withAlpha(TH.amber, 0.6);
-    ctx.setLineDash([3, 4]);
-    ctx.beginPath();
-    ctx.moveTo(Math.round(x) + 0.5, 0);
-    ctx.lineTo(Math.round(x) + 0.5, size.height - 22);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = TH.amber;
-    const w = 18;
-    const h = 18;
-    ctx.beginPath();
-    ctx.roundRect ? ctx.roundRect(x - w / 2, size.height - h - 3, w, h, 5) : ctx.rect(x - w / 2, size.height - h - 3, w, h);
-    ctx.fill();
-    ctx.fillStyle = TH.onAccent;
-    ctx.font = `600 11px ${TH.fontNum}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('E', x, size.height - h / 2 - 3);
+    for (const it of items) {
+      const x = xOf(it.date);
+      if (x == null || x < 0 || x > size.width) continue;
+      const h = 18;
+      const y = size.height - h - 3;
+      if (it.dashed) {
+        ctx.strokeStyle = withAlpha(TH.amber, 0.6);
+        ctx.setLineDash([3, 4]);
+        ctx.beginPath();
+        ctx.moveTo(Math.round(x) + 0.5, 0);
+        ctx.lineTo(Math.round(x) + 0.5, y - 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.fillStyle = it.color;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(x - 9, y, 18, h, 5); else ctx.rect(x - 9, y, 18, h);
+      ctx.fill();
+      ctx.fillStyle = it.color === TH.faint ? TH.surface : TH.onAccent;
+      ctx.font = `600 11px ${TH.fontNum}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('E', x, y + h / 2);
+      this.spots.push({ x, y, item: it });
+    }
     ctx.restore();
   },
 };
+
+// ---------------------------------------------------------------- past earnings
+/** The last 8 reports from SEC EDGAR, with Finnhub's EPS estimates (last 4 quarters) and revenue estimate (latest). */
+async function loadResults(code) {
+  const prov = state.provider;
+  if (prov?.kind !== 'eodhd' || !code.endsWith('.US') || state.results.has(code)) return;
+  state.results.set(code, []);
+  const symbol = ticker(code);
+  const from = new Date(Date.now() - 45 * 86400e3).toISOString().slice(0, 10);
+  const to = new Date(Date.now() + 120 * 86400e3).toISOString().slice(0, 10);
+  const [sec, eps4, cal] = await Promise.all([
+    prov.get('/results', { symbol }).catch(() => null),
+    prov.get('/eps', { symbol }).catch(() => []),
+    prov.get('/earnings', { symbol, from, to }).catch(() => ({})),
+  ]);
+  const calendar = cal?.earningsCalendar || [];
+  state.results.set(code, sec ? pastReports(sec, { eps4: Array.isArray(eps4) ? eps4 : [], calendar }) : []);
+  earningsMarks.requestUpdate?.();
+}
+const fmtBig = (v) => {
+  if (!Number.isFinite(v)) return '—';
+  const a = Math.abs(v);
+  const s = a >= 1e12 ? (a / 1e12).toFixed(2) + 'T' : a >= 1e9 ? (a / 1e9).toFixed(2) + 'B' : a >= 1e6 ? (a / 1e6).toFixed(2) + 'M' : a.toFixed(0);
+  return (v < 0 ? MINUS : '') + s;
+};
+const fmtDay = (d) => {
+  const t = new Date(d + 'T12:00:00Z');
+  return `${t.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })} ${t.getUTCDate()} ${t.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' })} ’${String(t.getUTCFullYear()).slice(2)}`;
+};
+const fmtMonth = (d) => {
+  const t = new Date(d + 'T12:00:00Z');
+  return `${t.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' })} ’${String(t.getUTCFullYear()).slice(2)}`;
+};
+const timingIcon = (h) => (h === 'amc' ? `<span class="et-when" title="After the close">${icon('moon', 14)}</span>`
+  : h === 'bmo' ? `<span class="et-when" title="Before the open">${icon('sun', 14)}</span>` : '');
+function earnCardHtml(it) {
+  const row = (k, v, cls = '', title = '') => `<div class="et-row"${title ? ` title="${esc(title)}"` : ''}><span>${k}</span><b class="${cls}">${v}</b></div>`;
+  const num = (v, d = 2) => (Number.isFinite(v) ? (v < 0 ? MINUS : '') + Math.abs(v).toFixed(d) : '—');
+  if (it.upcoming) {
+    const u = it.upcoming;
+    return `<div class="et-h"><span class="et-ic up">E</span><b>Next earnings</b></div>
+      ${row('Date', `${fmtDay(u.date)} ${timingIcon(u.hour)}`)}
+      ${u.quarter ? row('Quarter', `Q${u.quarter} ${u.year}`) : ''}
+      <div class="et-sec">Estimates</div>
+      ${row('EPS', num(u.epsEstimate, 3))}
+      ${row('Revenue', fmtBig(u.revenueEstimate))}`;
+  }
+  const r = it.report;
+  const sCls = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
+  const sTxt = (v, p, f) => (Number.isFinite(v) ? `${v > 0 ? '+' : ''}${f(v)}${Number.isFinite(p) ? ` (${p > 0 ? '+' : p < 0 ? MINUS : ''}${Math.abs(p).toFixed(2)}%)` : ''}` : '—');
+  const est = Number.isFinite(r.eps.estimate);
+  return `<div class="et-h"><span class="et-ic ${sCls(r.eps.surprise)}">E</span><b>Earnings &amp; revenue</b></div>
+    ${row('Date', `${fmtDay(r.date)} ${timingIcon(r.timing)}`)}
+    ${row('Period ending', fmtMonth(r.periodEnd))}
+    <div class="et-sec">Earnings per share</div>
+    ${row('Reported (GAAP)', num(r.eps.gaap) + (r.eps.gaapDerived ? '*' : ''), '', 'Diluted EPS from the company\'s SEC filings')}
+    ${row('Adjusted', num(r.eps.std), '', 'Finnhub\'s actual: the basis analysts estimate on (it usually leaves out one-off items)')}
+    ${row('Estimate', num(r.eps.estimate, 3))}
+    ${row('Surprise', sTxt(r.eps.surprise, r.eps.surprisePct, (v) => num(v, 3)), sCls(r.eps.surprise), 'Adjusted EPS against the estimate')}
+    <div class="et-sec">Revenue</div>
+    ${row('Reported', fmtBig(r.revenue.reported) + (r.revenue.derived ? '*' : ''))}
+    ${row('Estimate', fmtBig(r.revenue.estimate))}
+    ${row('Surprise', sTxt(r.revenue.surprise, r.revenue.surprisePct, fmtBig), sCls(r.revenue.surprise))}
+    ${r.eps.gaapDerived || r.revenue.derived ? '<p class="et-note">* Fourth fiscal quarter: the annual report less the first three quarters.</p>' : ''}
+    ${!est ? '<p class="et-note">Estimates: Finnhub\'s free plan covers the last 4 quarters (revenue, the latest only).</p>' : ''}`;
+}
+/** The earnings card when the pointer is on an E marker; true if shown. */
+function renderEarnTip(param) {
+  const tip = $('#fillTip');
+  if (!param?.point || !earningsMarks.spots.length) return false;
+  const spot = earningsMarks.spots.find((s) => Math.abs(param.point.x - s.x) <= 10 && param.point.y >= s.y - 4 && param.point.y <= s.y + 22);
+  if (!spot) { if (tip.dataset.kind === 'earn') { tip.hidden = true; tip.dataset.kind = ''; } return false; }
+  tip.innerHTML = earnCardHtml(spot.item);
+  tip.dataset.kind = 'earn';
+  tip.hidden = false;
+  const wrap = $('.chart-wrap');
+  let left = spot.x + 14;
+  if (left + tip.offsetWidth > wrap.clientWidth - 72) left = spot.x - tip.offsetWidth - 14;
+  tip.style.left = `${Math.max(8, left)}px`;
+  tip.style.top = `${Math.max(8, spot.y - tip.offsetHeight - 8)}px`;
+  return true;
+}
 
 // ---------------------------------------------------------------- watchlists
 function loadLists() {

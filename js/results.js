@@ -1,0 +1,109 @@
+// Past earnings reports, as on TradingView's earnings markers, from free sources:
+// SEC EDGAR (through the relay's /results) for each report's date and time and the
+// reported (GAAP) diluted EPS and revenue; Finnhub for the EPS estimate and surprise
+// (its free plan: the last 4 quarters) and the revenue estimate (about the last month).
+
+const DAY = 86400e3;
+const ms = (d) => Date.parse(d + 'T00:00:00Z');
+const len = (f) => (f.start ? (ms(f.end) - ms(f.start)) / DAY : null);
+
+const etParts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hourCycle: 'h23', hour: '2-digit', minute: '2-digit' });
+/** bmo, amc or dmh from the filing's acceptance time (filed with, or just after, the release). */
+function timing(at) {
+  if (!at) return '';
+  const p = {};
+  for (const x of etParts.formatToParts(new Date(at))) p[x.type] = x.value;
+  const mins = +p.hour * 60 + +p.minute;
+  return mins < 570 ? 'bmo' : mins >= 960 ? 'amc' : 'dmh';
+}
+
+/** One value per period (start, end): the latest 10-Q or 10-K filing that reports it. */
+function periods(concept, unit) {
+  const facts = concept?.units?.[unit] || [];
+  const best = new Map();
+  for (const f of facts) {
+    if (!/^10-[QK]/.test(f.form || '') || !f.start) continue;
+    const k = f.start + '|' + f.end;
+    const cur = best.get(k);
+    if (!cur || f.filed > cur.filed) best.set(k, f);
+  }
+  return [...best.values()];
+}
+
+/**
+ * Quarters (about 3 months) by their end date. Fourth fiscal quarters, which the annual report covers only as a whole
+ * year, are the year less its first three quarters: exact for revenue, close for EPS (share counts move).
+ */
+function quarters(concept, unit) {
+  const all = periods(concept, unit);
+  const q = all.filter((f) => len(f) >= 80 && len(f) <= 100).map((f) => ({ start: f.start, end: f.end, val: f.val }));
+  for (const y of all.filter((f) => len(f) >= 350 && len(f) <= 380)) {
+    if (q.some((x) => Math.abs(ms(x.end) - ms(y.end)) < 5 * DAY)) continue;
+    const inside = q.filter((x) => ms(x.start) >= ms(y.start) - 5 * DAY && ms(x.end) < ms(y.end) - 20 * DAY)
+      .sort((a, b) => a.end.localeCompare(b.end));
+    if (inside.length !== 3) continue;
+    q.push({ start: inside[2].end, end: y.end, val: y.val - inside.reduce((s, x) => s + x.val, 0), derived: true });
+  }
+  return q.sort((a, b) => a.end.localeCompare(b.end));
+}
+
+/** The revenue concept the company reports under now (companies switch tags over the years). */
+function revenueQuarters(concepts) {
+  let best = [];
+  for (const c of concepts || []) {
+    const q = quarters(c, 'USD');
+    if (q.length && (!best.length || q[q.length - 1].end > best[best.length - 1].end)) best = q;
+  }
+  return best;
+}
+
+const near = (a, b, days) => Math.abs(ms(a) - ms(b)) <= days * DAY;
+
+/**
+ * The last `count` reports, newest first: { date, timing, periodEnd, eps: { gaap, gaapDerived, std, estimate, surprise,
+ * surprisePct }, revenue: { reported, derived, estimate, surprise, surprisePct } }.
+ * `eps4` is Finnhub's /stock/earnings list; `calendar` its earnings calendar entries (past and coming).
+ */
+export function pastReports(sec, { eps4 = [], calendar = [], count = 8 } = {}) {
+  const r = sec?.submissions?.filings?.recent;
+  if (!r?.form) return [];
+  const reports = [];
+  for (let i = 0; i < r.form.length; i++) {
+    if (r.form[i] !== '8-K' || !String(r.items?.[i] || '').includes('2.02')) continue;
+    const date = r.filingDate[i];
+    if (reports.some((x) => x.date === date)) continue;
+    reports.push({ date, timing: timing(r.acceptanceDateTime?.[i]) });
+  }
+  reports.sort((a, b) => b.date.localeCompare(a.date));
+  const eq = quarters(sec.eps, 'USD/shares');
+  const rq = revenueQuarters(sec.revenue);
+  const ends = [...new Set([...eq, ...rq].map((x) => x.end))].sort();
+  const out = [];
+  for (const rep of reports) {
+    // the quarter it reports: the latest one that ended in the ~3.5 months before the release
+    const end = ends.filter((e) => e < rep.date && ms(rep.date) - ms(e) <= 105 * DAY).pop();
+    if (!end) continue;
+    if (out.some((x) => x.periodEnd === end)) continue; // a second filing on the same quarter (an amendment)
+    const e = eq.find((x) => x.end === end);
+    const v = rq.find((x) => x.end === end);
+    const fh = eps4.find((x) => x.period && near(x.period, end, 12));
+    const cal = calendar.find((x) => x.date && near(x.date, rep.date, 3));
+    const revEst = cal?.revenueEstimate ?? null;
+    const rev = v?.val ?? cal?.revenueActual ?? null;
+    out.push({
+      date: rep.date, timing: rep.timing || cal?.hour || '', periodEnd: end,
+      eps: {
+        gaap: e?.val ?? null, gaapDerived: !!e?.derived, std: fh?.actual ?? cal?.epsActual ?? null,
+        estimate: fh?.estimate ?? cal?.epsEstimate ?? null,
+        surprise: fh?.surprise ?? null, surprisePct: fh?.surprisePercent ?? null,
+      },
+      revenue: {
+        reported: rev, derived: !!v?.derived, estimate: revEst,
+        surprise: rev != null && revEst ? rev - revEst : null,
+        surprisePct: rev != null && revEst ? ((rev - revEst) / revEst) * 100 : null,
+      },
+    });
+    if (out.length >= count) break;
+  }
+  return out;
+}

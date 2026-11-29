@@ -12,7 +12,7 @@ the chart), loaded from jsDelivr. Text uses TradingView's font stack: SF Pro on 
 
 - **Symbols.** Start typing anywhere to search. ↑ and ↓ step through the watchlist. The list menu creates, renames and
   deletes lists; `+` adds a symbol; hover a row to remove it. Click a column heading to sort.
-- **Lines.** Alt+H, or the third tool, places a level. Auto color draws it green below the price (support) and red
+- **Lines.** Alt+H, or the third tool, places a level: type its price in the box that opens, or click the chart. A selected level's price can be typed in its toolbar. Auto color draws it green below the price (support) and red
   above (resistance). Alt+T draws a trend line (click twice, or drag). Click a line to select it, then drag it, change
   its color or style, extend a trend line to the right, or press Del. Ctrl+Z undoes. The magnet snaps to the bar's
   open, high, low or close. Lines are saved per symbol in this browser and show on every timeframe.
@@ -59,6 +59,11 @@ repository variable) names that repository if it isn't `<you>/signal-generator`.
 - **Screener**: the latest weekly screener's shortlist (`S`) and watch list (`W`), with its figures on hover.
 - **Earnings dates** (Finnhub's calendar, through the relay; EODHD's needs a bigger plan): an `E` marker on the
   chart's time axis, an `E 3d` badge in lists when a report is a week or less away, and the date in the details.
+- **Past earnings**: the last 8 reports as `E` markers on the time axis (green beat, red miss, gray no estimate);
+  hovering one shows the date (sun: before the open, moon: after the close), the period, EPS reported (GAAP, from
+  the SEC filings), adjusted, estimate and surprise, and revenue reported, estimate and surprise. Dates, reported EPS
+  and revenue come from SEC EDGAR (8-K item 2.02 and the 10-Q/10-K figures; a fourth fiscal quarter is the year less
+  its first three). Estimates come from Finnhub's free plan: EPS for the last 4 quarters, revenue for the latest.
 
 ## Data
 

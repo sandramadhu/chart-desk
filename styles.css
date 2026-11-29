@@ -700,3 +700,15 @@ input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 
 .level-hint { color: var(--faint); }
 .level-hint:empty { display: none; }
 #levelMsg { color: var(--down); }
+
+/* ---------- earnings card ---------- */
+.et-h { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-bottom: 2px; }
+.et-ic { width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; font-weight: 600; font-size: 11px; background: var(--faint); color: var(--surface); }
+.et-ic.up { background: var(--up); color: var(--on-accent); }
+.et-ic.down { background: var(--down); color: var(--on-accent); }
+.et-row { display: flex; justify-content: space-between; gap: 18px; font-size: 12px; }
+.et-row span { color: var(--muted); }
+.et-row b { font-weight: 500; font-family: var(--font-num); display: inline-flex; align-items: center; gap: 6px; }
+.et-sec { margin-top: 6px; font-size: 10px; letter-spacing: .05em; text-transform: uppercase; color: var(--faint); }
+.et-when { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
+.et-note { margin: 6px 0 0; font-size: 11px; color: var(--faint); max-width: 240px; }
