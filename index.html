@@ -98,6 +98,7 @@
 
 <div class="menu" id="listMenu" role="menu" hidden></div>
 <div class="menu" id="clearMenu" hidden></div>
+<div class="menu" id="ctxMenu" role="menu" hidden></div>
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
 <dialog id="searchDlg" class="dlg dlg-search" aria-labelledby="searchTitle">
@@ -122,6 +123,10 @@
         <div class="row"><button type="button" class="btn" id="testBtn">Test connection</button><span class="test-result" id="testResult" aria-live="polite"></span></div>
         <small class="note">Leave the address empty when the relay serves this page. The access key is saved only in this browser.</small>
       </fieldset>
+    </fieldset>
+    <fieldset>
+      <legend>Chart</legend>
+      <label class="check"><input type="checkbox" name="hollow"><span>Hollow rising candles (green outline), as on TradingView</span></label>
     </fieldset>
     <fieldset>
       <legend>Moving averages</legend>
@@ -150,6 +155,7 @@
         <dt>Alt+M, Shift+click</dt><dd>Measure</dd>
         <dt>Del</dt><dd>Delete the selected line</dd>
         <dt>Ctrl+Z</dt><dd>Undo</dd>
+        <dt>Alt+R</dt><dd>Reset the chart (or right-click it)</dd>
         <dt>Esc</dt><dd>Back to the cursor</dd>
       </dl>
     </details>

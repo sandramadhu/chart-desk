@@ -17,7 +17,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const DEFAULTS = {
   source: 'sample', relayUrl: '', accessKey: '', tz: 'local', adj: true, theme: 'auto', tf: 'D',
   maWeeks: [10, 40], volMa: 20, panel: true, live: true,
-  compare: false, bookLines: true, perfMode: 'price',
+  compare: false, bookLines: true, perfMode: 'price', hollow: true,
 };
 const saved = store.get('settings', {});
 const settings = { ...DEFAULTS, ...saved };
@@ -134,7 +134,7 @@ function createChart() {
     kineticScroll: { mouse: false, touch: true },
   });
   candles = chart.addSeries(LC.CandlestickSeries, {
-    upColor: TH.up, downColor: TH.down, wickUpColor: TH.up, wickDownColor: TH.down, borderVisible: false,
+    ...candleColors(),
     priceLineStyle: LC.LineStyle.Dotted,
   }, 0);
   const lineOpts = { lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false };
@@ -185,7 +185,7 @@ function themeChart() {
     grid: { vertLines: { color: TH.grid }, horzLines: { color: TH.grid } },
     crosshair: { vertLine: { color: TH.crosshair, labelBackgroundColor: TH.text }, horzLine: { color: TH.crosshair, labelBackgroundColor: TH.text } },
   });
-  candles.applyOptions({ upColor: TH.up, downColor: TH.down, wickUpColor: TH.up, wickDownColor: TH.down });
+  candles.applyOptions(candleColors());
   ma1.applyOptions({ color: TH.ma1 });
   ma2.applyOptions({ color: TH.ma2 });
   volMa.applyOptions({ color: TH.volma });
@@ -266,6 +266,23 @@ function setBars(bars, { keepRange = false } = {}) {
   drawings.refresh();
   updateLegend(null);
   $('#volLegend').hidden = !hasVol;
+}
+/** Rising candles hollow (a green outline) as on TradingView, falling ones solid red; or both solid. */
+function candleColors() {
+  return {
+    upColor: settings.hollow ? 'rgba(0, 0, 0, 0)' : TH.up, downColor: TH.down,
+    borderVisible: true, borderUpColor: TH.up, borderDownColor: TH.down,
+    wickUpColor: TH.up, wickDownColor: TH.down,
+  };
+}
+/** Back to the default view: the latest bars for this timeframe (or the chosen range) and both price scales fitted. */
+function resetChart() {
+  resetPriceScale();
+  if (state.bars.length) applyVisibleRange();
+}
+function resetPriceScale() {
+  chart.priceScale('right').applyOptions({ autoScale: true });
+  try { vol.priceScale().applyOptions({ autoScale: true }); } catch { /* no volume pane */ }
 }
 function applyVisibleRange() {
   const bars = state.bars;
@@ -1448,6 +1465,7 @@ function openSettings(message) {
   f.accessKey.value = settings.accessKey;
   f.live.checked = settings.live !== false;
   f.tz.value = ['local', 'America/Los_Angeles', 'America/New_York', 'UTC'].includes(settings.tz) ? settings.tz : 'local';
+  f.hollow.checked = settings.hollow !== false;
   f.ma1w.value = settings.maWeeks[0];
   f.ma2w.value = settings.maWeeks[1];
   f.volMa.value = settings.volMa;
@@ -1489,6 +1507,8 @@ $('#settingsForm').addEventListener('submit', async (e) => {
   settings.accessKey = f.accessKey.value.trim();
   settings.live = f.live.checked;
   settings.tz = f.tz.value;
+  settings.hollow = f.hollow.checked;
+  candles.applyOptions(candleColors());
   settings.maWeeks = [clampInt(f.ma1w.value, 2, 104, settings.maWeeks[0]), clampInt(f.ma2w.value, 2, 104, settings.maWeeks[1])];
   settings.volMa = clampInt(f.volMa.value, 2, 200, settings.volMa);
   saveSettings();
@@ -1580,6 +1600,23 @@ function bindUI() {
   });
   $('#undoBtn').addEventListener('click', () => drawings.undo());
   $('#syncBtn').addEventListener('click', () => loadBook({ fresh: true }));
+  $('#chart').addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const el = $('#ctxMenu');
+    el.innerHTML = `<button class="menu-item" data-ctx="price"><span>Reset price scale</span><small>double-click axis</small></button>
+      <button class="menu-item" data-ctx="chart"><span>Reset chart</span><small>Alt+R</small></button>`;
+    closeMenu();
+    el.hidden = false;
+    el.style.left = `${Math.max(8, Math.min(window.innerWidth - el.offsetWidth - 8, e.clientX))}px`;
+    el.style.top = `${Math.max(8, Math.min(window.innerHeight - el.offsetHeight - 8, e.clientY))}px`;
+    openMenu = { el, anchor: el };
+  });
+  $('#ctxMenu').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ctx]');
+    if (!b) return;
+    if (b.dataset.ctx === 'price') resetPriceScale(); else resetChart();
+    closeMenu();
+  });
   $('#details').addEventListener('click', (e) => {
     const b = e.target.closest('[data-perf]');
     if (!b) return;
@@ -1642,6 +1679,7 @@ function onKey(e) {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); drawings.undo(); return; }
   if (e.altKey && !mod) {
+    if (e.code === 'KeyR') { e.preventDefault(); resetChart(); return; }
     const map = { KeyT: 'trend', KeyH: 'hline', KeyM: 'measure' };
     if (map[e.code]) { e.preventDefault(); drawings.setMode(map[e.code]); }
     return;
