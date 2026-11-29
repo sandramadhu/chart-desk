@@ -35,6 +35,8 @@ function probe(label, url, symbols, waitMs) {
 
 const upstream = (feed) => `wss://ws.eodhistoricaldata.com/ws/${feed}?api_token=${encodeURIComponent(TOKEN)}`;
 const checks = [
+  // EODHD's public demo key: tells "the plan lacks streaming" apart from "the feed is called wrong".
+  ['EODHD crypto with the public demo key (BTC-USD)', 'wss://ws.eodhistoricaldata.com/ws/crypto?api_token=demo', 'BTC-USD', 15000],
   ['EODHD crypto (BTC-USD, ETH-USD)', upstream('crypto'), 'BTC-USD,ETH-USD', 25000],
   ['EODHD US trades (AAPL, MSFT, SPY)', upstream('us'), 'AAPL,MSFT,SPY', 10000],
   ['EODHD US quotes (AAPL)', upstream('us-quote'), 'AAPL', 10000],
