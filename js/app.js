@@ -6,6 +6,7 @@ import { Drawings, COLOR_KEYS, withAlpha } from './drawings.js';
 import { icon, hydrateIcons } from './icons.js';
 import { LiveFeed } from './live.js';
 import { parseBooks, holdingsOf, fillsOf, codeOf, tickerOf, weeklyExit, STOP_DESIGNS } from './book.js';
+import { nextInLine, rankMove, parseScreener, return63to21 } from './next.js';
 
 const LC = window.LightweightCharts;
 const $ = (s, r = document) => r.querySelector(s);
@@ -42,7 +43,7 @@ const state = {
   meta: store.get('meta', {}), quotes: new Map(), lastVol: new Map(), lists: null, sort: { key: null, dir: -1 },
   range: null, loadSeq: 0, detailSeq: 0, srcError: null, quoteAt: null,
   live: null, liveAt: new Map(), curRows: null, curDaily: null, hovering: false, hasVol: false,
-  book: null, bookLists: [], bookError: null, benchRows: null, benchDailyRaw: null, benchDaily: null, cmpBars: null,
+  book: null, bookLists: [], bookError: null, next: null, nextLists: [], earnings: new Map(), benchRows: null, benchDailyRaw: null, benchDaily: null, cmpBars: null,
 };
 
 // ---------------------------------------------------------------- formatting
@@ -144,6 +145,7 @@ function createChart() {
   volMa = chart.addSeries(LC.LineSeries, { ...lineOpts, lineWidth: 1.5, color: TH.volma, priceFormat: { type: 'volume' } }, 1);
   cmp = chart.addSeries(LC.LineSeries, { ...lineOpts, lineWidth: 2, color: TH.bench }, 0);
   markers = LC.createSeriesMarkers ? LC.createSeriesMarkers(candles, []) : null;
+  candles.attachPrimitive(earningsMarks);
   let cmpFrame = 0;
   chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
     if (!cmpFrame) cmpFrame = requestAnimationFrame(() => { cmpFrame = 0; updateCompareLegend(); });
@@ -802,6 +804,7 @@ async function loadBook({ fresh = false } = {}) {
   updateLegend(null);
   if (activeList().readonly) pollQuotes(); else updateLiveCodes();
   bookTimer = setTimeout(loadBook, 10 * 60e3);
+  loadNext({ fresh });
 }
 /** "Synced 2:41 pm · Sync now" under the list name, when the relay serves your books. */
 function renderSync() {
@@ -993,6 +996,179 @@ function bookHtml(price, p) {
   return h + '</div>';
 }
 
+// ---------------------------------------------------------------- coming up: next in line, screener, earnings
+const HOUR = { bmo: 'before the open', amc: 'after the close', dmh: 'during the day' };
+let nextAt = 0;
+async function loadNext({ fresh = false } = {}) {
+  const prov = state.provider;
+  if (prov?.kind !== 'eodhd' || state.bookError === 'not-configured') return;
+  if (!fresh && state.next && Date.now() - nextAt < 30 * 60e3) { buildNextLists(); return; }
+  try {
+    const data = await prov.get('/next', fresh ? { fresh: 1 } : {});
+    if (prov !== state.provider) return;
+    state.next = data;
+    nextAt = Date.now();
+  } catch (err) {
+    if (!/book-not-configured/.test(err.message)) toast(`"Coming up" didn't load: ${err.message}`);
+    return;
+  }
+  buildNextLists();
+  loadTrend();
+  loadEarnings();
+}
+const fmtDate = (d) => fmtWhen(Date.parse(d + 'T12:00:00Z') / 1000, { withTime: false, tz: 'UTC' });
+function buildNextLists() {
+  const data = state.next;
+  if (!data) return;
+  const weekly = state.book?.books.find((b) => b.kind === 'weekly');
+  const lists = [];
+  const n = weekly ? nextInLine(data, Object.keys(weekly.holdings)) : null;
+  if (n) {
+    for (const i of n.items) if (trend63.has(i.ticker)) i.trend = trend63.get(i.ticker);
+    const notes = {};
+    const order = [...n.items.filter((i) => !i.reason && !(i.trend <= 0)), ...n.items.filter((i) => i.reason || i.trend <= 0)];
+    for (const i of n.items) {
+      const move = rankMove(i.rank, i.prevRank);
+      const trendWhy = Number.isFinite(i.trend) && i.trend <= 0 ? `63–21 return ${fmtPct(i.trend)} (needs above 0)` : null;
+      const why = i.reason || trendWhy;
+      notes[codeOf(i.ticker)] = {
+        badge: `#${i.rank}${move ? ' ' + move : ''}`, badgeClass: move.startsWith('↑') ? 'up' : move.startsWith('↓') ? 'down' : '',
+        dim: !!why,
+        title: `${i.ticker}: engine rank ${i.rank} at the ${fmtDate(n.signal)} signal`
+          + (i.prevRank != null ? ` (${i.prevRank} the week before)` : " (it wasn't eligible the week before)")
+          + (i.sector ? ` · ${i.sector}` : '')
+          + (Number.isFinite(i.trend) ? ` · 63–21 return ${fmtPct(i.trend)}` : '')
+          + (why ? `\nHeld back: ${why}` : `\nWould be bought if a place opens at the next signal`),
+      };
+    }
+    lists.push({
+      id: 'next:design', name: `Next in line: ${weekly.label}`, codes: order.map((i) => codeOf(i.ticker)), readonly: true, notes,
+    });
+  }
+  const sc = parseScreener(data.screener);
+  const prevSc = parseScreener(data.screenerPrev);
+  const before = new Set([...prevSc.shortlist, ...prevSc.watch].map((x) => x.ticker));
+  if (sc.shortlist.length || sc.watch.length) {
+    const notes = {};
+    const add = (x, part) => {
+      notes[codeOf(x.ticker)] = {
+        badge: `${part === 'shortlist' ? 'S' : 'W'}${data.screenerPrev && !before.has(x.ticker) ? ' new' : ''}`,
+        badgeClass: part === 'shortlist' ? 'up' : '',
+        title: `${x.ticker} · ${x.sector} · ${part === 'shortlist' ? 'shortlist: passes every rule' : 'watch: passes all but the volume test'}`
+          + `\nRS score ${x.rs}${x.rsHi ? ' (RS at a 52-week high)' : ''} · 3M ${x.m3} · 6M ${x.m6}`
+          + `\nFrom 52-week high ${x.fromHigh} · vs 50-day ${x.vs50} · week volume ${x.wkVol} · $${x.dollarVolM}M a day`,
+      };
+    };
+    sc.shortlist.forEach((x) => add(x, 'shortlist'));
+    sc.watch.forEach((x) => add(x, 'watch'));
+    lists.push({
+      id: 'next:screener', name: `Screener ${fmtDate(data.screenerDate)}`,
+      codes: [...sc.shortlist, ...sc.watch].map((x) => codeOf(x.ticker)), readonly: true, notes,
+    });
+  }
+  state.nextLists = lists;
+  state.nextInLine = n;
+  renderWatchlist();
+  if (activeList().id?.startsWith('next:')) pollQuotes();
+}
+/** The 63-21 return of each candidate not otherwise held back (one daily-price request each, cached). */
+const trend63 = new Map();
+async function loadTrend() {
+  const todo = (state.nextInLine?.items || []).filter((i) => !i.reason && !trend63.has(i.ticker));
+  for (const i of todo) {
+    try {
+      trend63.set(i.ticker, return63to21(await state.provider.raw(codeOf(i.ticker), 'd')));
+    } catch {
+      trend63.set(i.ticker, NaN);
+    }
+  }
+  if (todo.length) buildNextLists();
+}
+let earningsAt = 0;
+/** Upcoming earnings dates (Finnhub, through the relay) for your books, the "Coming up" lists and the open list. */
+async function loadEarnings({ codes = null } = {}) {
+  const prov = state.provider;
+  if (prov?.kind !== 'eodhd') return;
+  const want = codes || [...new Set([
+    ...(state.book?.books || []).flatMap((b) => Object.keys(b.holdings).map(codeOf)),
+    ...state.nextLists.flatMap((l) => l.codes), ...activeList().codes, state.code,
+  ].filter((c) => c && c.endsWith('.US')))];
+  const today = new Date().toISOString().slice(0, 10);
+  const to = new Date(Date.now() + 120 * 86400e3).toISOString().slice(0, 10);
+  const todo = want.filter((c) => codes || !state.earnings.has(c) || Date.now() - earningsAt > 6 * 3600e3);
+  for (const code of todo.slice(0, 60)) {
+    try {
+      const r = await prov.get('/earnings', { symbol: ticker(code), from: today, to });
+      const next = (r.earningsCalendar || []).filter((e) => e.date >= today).sort((a, b) => a.date.localeCompare(b.date))[0];
+      state.earnings.set(code, next ? { date: next.date, hour: next.hour || '' } : null);
+    } catch {
+      break; // no Finnhub key, or its limit: try again at the next load
+    }
+  }
+  if (!codes) earningsAt = Date.now();
+  renderWatchlist();
+  renderDetails();
+  earningsMarks.requestUpdate?.();
+}
+const daysUntil = (date) => Math.round((Date.parse(date + 'T00:00:00Z') - Date.parse(new Date().toISOString().slice(0, 10) + 'T00:00:00Z')) / 86400e3);
+function earningsBadge(code) {
+  const e = state.earnings.get(code);
+  if (!e) return '';
+  const d = daysUntil(e.date);
+  if (d < 0 || d > 7) return '';
+  return `<span class="wl-earn" title="Earnings ${esc(fmtDate(e.date))}${HOUR[e.hour] ? ', ' + HOUR[e.hour] : ''}">E ${d === 0 ? 'today' : d + 'd'}</span>`;
+}
+function earningsLine(code) {
+  if (state.provider?.kind !== 'eodhd' || !code.endsWith('.US')) return '';
+  if (!state.earnings.has(code)) { loadEarnings({ codes: [code] }); return ''; }
+  const e = state.earnings.get(code);
+  if (!e) return '<div class="dt-upd">No earnings date in the next 4 months</div>';
+  const d = daysUntil(e.date);
+  const when = d === 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d} days`;
+  return `<div class="dt-earn${d <= 7 ? ' soon' : ''}"><b>E</b><span>Earnings ${esc(fmtDate(e.date))}${HOUR[e.hour] ? `, ${HOUR[e.hour]}` : ''} <i>\u00b7 ${when}</i></span></div>`;
+}
+/** The next earnings date as a marker on the chart's time axis (past the last bar when it's still ahead). */
+const earningsMarks = {
+  view: null,
+  attached({ requestUpdate }) { this.requestUpdate = requestUpdate; },
+  detached() { this.requestUpdate = null; },
+  updateAllViews() {},
+  paneViews() {
+    this.view ||= { zOrder: () => 'top', renderer: () => ({ draw: (target) => target.useMediaCoordinateSpace((s) => this.draw(s.context, s.mediaSize)) }) };
+    return [this.view];
+  },
+  draw(ctx, size) {
+    const e = state.earnings.get(state.code);
+    if (!e || !state.bars.length || !drawings) return;
+    // the report's session: midday ET on the day, so intraday bars place it within that day
+    const t = Date.parse(e.date + 'T17:00:00Z') / 1000;
+    const tf = TIMEFRAMES[state.tf];
+    const l = drawings.timeToLogical(tf.intraday ? t : Date.parse(e.date + 'T00:00:00Z') / 1000);
+    const x = l == null ? null : chart.timeScale().logicalToCoordinate(l);
+    if (x == null || x < 0 || x > size.width) return;
+    ctx.save();
+    ctx.strokeStyle = withAlpha(TH.amber, 0.6);
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath();
+    ctx.moveTo(Math.round(x) + 0.5, 0);
+    ctx.lineTo(Math.round(x) + 0.5, size.height - 22);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = TH.amber;
+    const w = 18;
+    const h = 18;
+    ctx.beginPath();
+    ctx.roundRect ? ctx.roundRect(x - w / 2, size.height - h - 3, w, h, 5) : ctx.rect(x - w / 2, size.height - h - 3, w, h);
+    ctx.fill();
+    ctx.fillStyle = TH.onAccent;
+    ctx.font = `600 11px ${TH.fontNum}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('E', x, size.height - h / 2 - 3);
+    ctx.restore();
+  },
+};
+
 // ---------------------------------------------------------------- watchlists
 function loadLists() {
   const key = 'lists.' + state.provider.kind;
@@ -1000,11 +1176,12 @@ function loadLists() {
   if (!data?.lists?.length) {
     data = { active: state.provider.defaultLists()[0].id, lists: state.provider.defaultLists() };
   }
-  if (!String(data.active).startsWith('book:') && !data.lists.some((l) => l.id === data.active)) data.active = data.lists[0].id;
+  if (!/^(book|next):/.test(String(data.active)) && !data.lists.some((l) => l.id === data.active)) data.active = data.lists[0].id;
   state.lists = data;
 }
 const saveLists = () => store.set('lists.' + state.provider.kind, state.lists);
 const activeList = () => state.bookLists?.find((l) => l.id === state.lists.active)
+  || state.nextLists?.find((l) => l.id === state.lists.active)
   || state.lists.lists.find((l) => l.id === state.lists.active) || state.lists.lists[0];
 
 function sortedCodes() {
@@ -1048,8 +1225,9 @@ function renderWatchlist() {
     const flash = q && was != null && q.price !== was ? (q.price > was ? ' flash-up' : ' flash-down') : '';
     if (q) prevPrice.set(code, q.price);
     const st = marketStatus(marketKind(metaOf(code)));
-    return `<div class="wl-row${code === state.code ? ' sel' : ''}${flash}" role="option" aria-selected="${code === state.code}" data-code="${esc(code)}" tabindex="-1" title="${esc(metaOf(code).name)}">
-      <span class="wl-sym">${avatar(code)}<span class="wl-tk">${esc(ticker(code))}</span><i class="mkt-dot ${st.open ? 'open' : ''}${isLive(code) ? ' live' : ''}" title="${isLive(code) ? 'Live' : st.open ? 'Market open' : 'Market closed'}"></i></span>
+    const note = list.notes?.[code];
+    return `<div class="wl-row${code === state.code ? ' sel' : ''}${flash}${note?.dim ? ' dim' : ''}" role="option" aria-selected="${code === state.code}" data-code="${esc(code)}" tabindex="-1" title="${esc(note?.title || metaOf(code).name)}">
+      <span class="wl-sym">${avatar(code)}<span class="wl-tk">${esc(ticker(code))}</span>${note?.badge ? `<span class="wl-badge${note.badgeClass ? ' ' + note.badgeClass : ''}">${esc(note.badge)}</span>` : ''}${earningsBadge(code)}<i class="mkt-dot ${st.open ? 'open' : ''}${isLive(code) ? ' live' : ''}" title="${isLive(code) ? 'Live' : st.open ? 'Market open' : 'Market closed'}"></i></span>
       <span class="num">${q ? fmtNum(q.price, p) : '—'}</span>
       <span class="num ${dirClass(q?.change)}">${q ? fmtSigned(q.change, p) : ''}</span>
       <span class="num ${dirClass(q?.change)}">${q ? fmtPct(q.changeP) : ''}</span>
@@ -1160,7 +1338,8 @@ function renderDetails() {
     <div class="dt-price"><span class="dt-big">${fmtNum(price, p)}</span><span class="dt-cur">${esc(m.currency || '')}</span>
       <span class="dt-chg ${dirClass(change)}">${fmtSigned(change, p)}&nbsp; ${fmtPct(changeP)}</span></div>
     <div class="dt-status"><i class="mkt-dot ${st.open ? 'open' : ''}"></i>${esc(statusText)}</div>
-    ${updated ? `<div class="dt-upd">${liveQuote ? 'Last quote' : 'Last close'} ${esc(fmtWhen(updated, { withTime: !!liveQuote }))}</div>` : ''}`;
+    ${updated ? `<div class="dt-upd">${liveQuote ? 'Last quote' : 'Last close'} ${esc(fmtWhen(updated, { withTime: !!liveQuote }))}</div>` : ''}
+    ${earningsLine(code)}`;
 
   if (!d) {
     html += `<div class="dt-loading">Loading statistics…</div>`;
@@ -1361,6 +1540,7 @@ function renderListMenu(mode = 'menu') {
   el.innerHTML = `<div class="menu-h">Watchlists</div>
     ${state.lists.lists.map(item).join('')}
     ${state.bookLists.length ? `<div class="menu-sep"></div><div class="menu-h">Your books</div>${state.bookLists.map(item).join('')}` : ''}
+    ${state.nextLists.length ? `<div class="menu-sep"></div><div class="menu-h">Coming up</div>${state.nextLists.map(item).join('')}` : ''}
     <div class="menu-sep"></div>
     <button class="menu-item" data-act="new">${icon('plus', 16)}<span>New list</span></button>
     ${cur.readonly ? '' : `<button class="menu-item" data-act="rename"><span class="ic-gap"></span><span>Rename “${esc(cur.name)}”</span></button>`}
@@ -1695,6 +1875,8 @@ async function startProvider() {
   clearTimeout(bookTimer);
   state.book = null;
   state.bookLists = [];
+  state.next = null;
+  state.nextLists = [];
   state.live?.stop();
   state.live = null;
   if (settings.source === 'eodhd' && !settings.accessKey) {

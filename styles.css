@@ -669,3 +669,18 @@ input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 
 .perf-mode button { border: 0; background: none; padding: 2px 8px; border-radius: 5px; font-size: 11px; color: var(--muted); }
 .perf-mode button[aria-pressed="true"] { background: var(--surface); color: var(--accent); box-shadow: 0 0 0 1px var(--line); }
 .perf-cell { padding: 6px 2px; }
+
+/* ---------- coming up ---------- */
+.wl-badge { font-size: 10px; font-weight: 500; padding: 1px 5px; border-radius: 5px; background: var(--surface-3); color: var(--muted); white-space: nowrap; }
+.wl-badge.up { background: color-mix(in srgb, var(--up) 14%, transparent); color: var(--up); }
+.wl-badge.down { background: color-mix(in srgb, var(--down) 12%, transparent); color: var(--down); }
+.wl-earn { font-size: 10px; font-weight: 600; padding: 1px 5px; border-radius: 5px; background: color-mix(in srgb, var(--amber) 18%, transparent); color: var(--amber); white-space: nowrap; }
+.wl-row.dim .wl-tk, .wl-row.dim .num { opacity: .45; }
+.dt-earn { display: flex; align-items: flex-start; gap: 8px; line-height: 18px; font-size: 12px; color: var(--muted); }
+.dt-earn b { flex: none; width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; font-size: 11px; background: color-mix(in srgb, var(--amber) 18%, transparent); color: var(--amber); }
+.dt-earn span { min-width: 0; }
+.dt-earn i { font-style: normal; color: var(--faint); }
+.dt-earn.soon { color: var(--text); }
+.dt-earn.soon b { background: var(--amber); color: var(--on-accent); }
+.wl-sym .wl-tk { flex: none; }
+.wl-sym .wl-badge, .wl-sym .wl-earn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }

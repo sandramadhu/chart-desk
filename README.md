@@ -49,6 +49,17 @@ To turn the book lists on: create a fine-grained GitHub token with read-only **C
 that has the `book` branch, add it here as the `BOOK_GITHUB_TOKEN` secret, and run the deploy. `BOOK_REPO` (a
 repository variable) names that repository if it isn't `<you>/signal-generator`.
 
+## Coming up
+
+- **Next in line** (in the list menu under *Coming up*): the names the weekly design would buy next, from the engine's
+  ranking in the latest weekly signal report: not held, within the design's rank limit (12), best rank first, with
+  the rank and its move since the week before (`#4 ↑2`, `new` if it wasn't eligible then). Names the design would
+  hold back are dimmed, with the reason on hover: a sector already at 3 holdings, a pending cash takeover, or a 63–21
+  return not above 0.
+- **Screener**: the latest weekly screener's shortlist (`S`) and watch list (`W`), with its figures on hover.
+- **Earnings dates** (Finnhub's calendar, through the relay; EODHD's needs a bigger plan): an `E` marker on the
+  chart's time axis, an `E 3d` badge in lists when a report is a week or less away, and the date in the details.
+
 ## Data
 
 - **History and delayed quotes: EODHD**, through the relay: US stocks and ETFs (`SPY`), currencies (`EURUSD.FOREX`),

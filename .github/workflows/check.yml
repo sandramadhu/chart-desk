@@ -47,10 +47,6 @@ jobs:
         run: |
           [ -n "$RELAY_URL" ] || exit 0
           from=$(date -u +%F); to=$(date -u -d '+120 days' +%F)
-          code=$(curl -s -o e.json -w '%{http_code}' -H "X-Access-Key: $CHARTS_ACCESS_KEY" \
-            "$RELAY_URL/api/calendar/earnings?symbols=AAPL.US,MSFT.US,NVDA.US&from=$from&to=$to")
-          echo "Earnings calendar: the relay answered $code"
-          if [ "$code" = 200 ]; then jq -c '{type, count: (.earnings | length), first: .earnings[0]}' e.json; else jq -c . e.json 2>/dev/null | head -c 300; fi
           for s in AAPL NVDA ADP; do
             code=$(curl -s -o f.json -w '%{http_code}' -H "X-Access-Key: $CHARTS_ACCESS_KEY" "$RELAY_URL/earnings?symbol=$s&from=$from&to=$to")
             echo "Finnhub earnings $s: $code $(jq -c '.earningsCalendar // . | if type == "array" then {count: length, first: .[0]} else . end' f.json 2>/dev/null | head -c 300)"
@@ -59,4 +55,4 @@ jobs:
           code=$(curl -s -o n.json -w '%{http_code}' -H "X-Access-Key: $CHARTS_ACCESS_KEY" "$RELAY_URL/next?fresh=1")
           echo "Next-up data: the relay answered $code, $(wc -c < n.json) bytes"
           [ "$code" = 200 ] && jq -c '{signal, prevSignal, screenerDate, latest: (.latest != null), prev: (.prev != null), decision: (.decision != null), sectors: (.sectors.sectors | length), screener: (.screener | length)}' n.json
-          rm -f e.json n.json
+          rm -f n.json
