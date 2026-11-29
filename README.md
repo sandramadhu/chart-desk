@@ -26,7 +26,9 @@ the chart), loaded from jsDelivr. Text uses TradingView's font stack: SF Pro on 
 
 - **Book lists.** With `BOOK_GITHUB_TOKEN` set, the relay reads signal-generator's ledger and weekly design from its
   `book` branch, and the list menu gains a **Your books** section: one read-only list per book (every arm the ledger
-  has, so a new arm or design appears on its own) and **All books**. They sync every 10 minutes; **Sync now** under
+  has, so a new arm or design appears on its own) and **All books**. Each list is named after the strategy the book
+  follows: the design sigrunner last ran (`weekly/design.json`, `monthly/design.json` on the book branch), else the
+  design its config (`config.github.toml`) applies from today, else the engine arm's name. They sync every 10 minutes; **Sync now** under
   the list name fetches straight away. They show recorded holdings: after a new signal, a list changes once its
   fills are in the ledger.
 - **On the chart** of a symbol you hold: each book's average cost (dotted line), buy and sell markers, and for the

@@ -12,6 +12,7 @@
 //   FINNHUB_API_KEY  secret, optional: Finnhub key for live prices
 //   BOOK_GITHUB_TOKEN  secret, optional: read-only GitHub token for the books (ledger and weekly design)
 //   BOOK_REPO        text, optional: owner/name of the repository whose `book` branch holds them
+//   BOOK_CONFIG      text, optional: its sigrunner config file (default config.github.toml), for strategy names
 
 const ROUTES = [/^\/api\/eod\/[^/]+$/, /^\/api\/intraday\/[^/]+$/, /^\/api\/real-time\/[^/]+$/, /^\/api\/search\/[^/]+$/];
 const PARAMS = new Set(['from', 'to', 'period', 'interval', 's', 'limit', 'type', 'order', 'exchange']);
@@ -247,10 +248,35 @@ async function book(env, ctx, cors, fresh = false) {
   }
   const d = await gh('weekly/design.json');
   const design = d.ok ? await d.json() : null;
-  const out = new Response(JSON.stringify({ ledgers, design, at: new Date().toISOString() }), {
+  const m = await gh('monthly/design.json');
+  const monthlyDesign = m.ok ? await m.json() : null;
+  // The strategies sigrunner is configured to follow, from its config on the default branch.
+  let config = null;
+  const c = await fetch(`https://api.github.com/repos/${env.BOOK_REPO}/contents/${env.BOOK_CONFIG || 'config.github.toml'}`, {
+    headers: {
+      Authorization: `Bearer ${env.BOOK_GITHUB_TOKEN}`, Accept: 'application/vnd.github.raw+json',
+      'User-Agent': 'chart-desk-relay', 'X-GitHub-Api-Version': '2022-11-28',
+    },
+  }).catch(() => null);
+  if (c?.ok) config = strategies(await c.text());
+  const out = new Response(JSON.stringify({ ledgers, design, monthlyDesign, config, at: new Date().toISOString() }), {
     status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, max-age=300' },
   });
   if (cache) ctx?.waitUntil?.(cache.put(cacheKey, new Response(out.clone().body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' } })));
   for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
+  return out;
+}
+
+/** From sigrunner's TOML config, only each section's design settings (nothing else leaves the relay). */
+function strategies(toml) {
+  const out = {};
+  let section = null;
+  for (const raw of toml.split('\n')) {
+    const line = raw.replace(/#.*$/, '').trim();
+    const h = line.match(/^\[([A-Za-z0-9_.-]+)\]$/);
+    if (h) { section = h[1]; continue; }
+    const kv = line.match(/^(design|design_sleeve|design_from)\s*=\s*"([^"]*)"$/);
+    if (kv && (section === 'weekly' || section === 'monthly')) (out[section] ||= {})[kv[1]] = kv[2];
+  }
   return out;
 }

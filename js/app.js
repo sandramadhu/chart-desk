@@ -724,7 +724,7 @@ async function loadBook({ fresh = false } = {}) {
   // One list per book (every arm the ledger has, so new arms and design changes appear on their own), and one for all.
   const books = state.book?.books || [];
   state.bookLists = books.map((b) => ({
-    id: b.id, name: `${b.label} book`, codes: Object.keys(b.holdings).map(codeOf), readonly: true,
+    id: b.id, name: b.label, codes: Object.keys(b.holdings).map(codeOf), readonly: true,
   }));
   if (books.length > 1) {
     const all = [...new Set(books.flatMap((b) => Object.keys(b.holdings)))].sort().map(codeOf);
@@ -835,7 +835,8 @@ function bookHtml(price, p) {
       if (r) spyP = (spyNow / r.open - 1) * 100;
     }
     const vs = gainP - spyP;
-    h += `<div class="bk"><div class="bk-h"><b>${esc(book.label)}</b>${lot.since ? `<span>since ${esc(fmtWhen(etDay(lot.since), { withTime: false }))}</span>` : ''}</div><dl class="stats">
+    const where = book.label !== book.arm ? `${book.kind} \u00b7 ${book.arm}` : book.kind;
+    h += `<div class="bk"><div class="bk-h"><b>${esc(book.label)}</b><span>${esc(where)}${lot.since ? ` \u00b7 since ${esc(fmtWhen(etDay(lot.since), { withTime: false }))}` : ''}</span></div><dl class="stats">
       ${stat('Shares', lot.shares.toLocaleString('en-US', { maximumFractionDigits: 3 }))}
       ${stat('Average cost', lot.avg ? fmtNum(lot.avg, p) : '\u2014')}
       ${stat('Value', '$' + fmtNum(value, 2))}

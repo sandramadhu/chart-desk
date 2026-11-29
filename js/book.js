@@ -9,8 +9,26 @@ const RULES = { k: 12.5, blowoff: 0.30, kBlown: 6 };
 /** The weekly designs whose stop is this one (sigrunner/shadow.py's W13-GB rules). */
 export const STOP_DESIGNS = new Set(['W13-GB', 'W13-GB-SC3']);
 
-const label = (name) => (name.startsWith('weekly:') ? 'Weekly' : name.replace(/^monthly:/, ''));
 const ORDER = (b) => (b.kind === 'weekly' ? '0' : '1') + b.label;
+const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+
+/**
+ * The strategy a book follows: what sigrunner last ran (its design state on the book branch), else what its config
+ * says applies from today, else the engine arm the ledger names it after.
+ */
+function strategyOf(name, data) {
+  const [kind, arm] = name.split(':');
+  const cfg = data?.config?.[kind];
+  if (kind === 'weekly') {
+    if (data?.design?.design) return data.design.design;
+    if (cfg?.design && (!cfg.design_from || cfg.design_from <= today())) return cfg.design;
+    return arm;
+  }
+  const st = data?.monthlyDesign;
+  if (st?.design && st.sleeve === arm) return st.design;
+  if (cfg?.design && cfg.design_sleeve === arm && (!cfg.design_from || cfg.design_from <= today())) return cfg.design;
+  return arm;
+}
 
 /** { books: [{ id, name, label, kind, cash, holdings, lots, fills }], entries, design } */
 export function parseBooks(data) {
@@ -49,15 +67,15 @@ export function parseBooks(data) {
         lots[t] = { shares, avg: L && L.shares > 1e-9 && L.cost > 0 ? L.cost / L.shares : null, since: L?.since ?? null };
       }
       books.push({
-        id: `book:${acct}:${name}`, name, label: label(name), kind: name.split(':')[0],
+        id: `book:${acct}:${name}`, name, label: strategyOf(name, data), arm: name.split(':').slice(1).join(':'), kind: name.split(':')[0],
         cash: b.cash, holdings, lots, fills,
       });
     }
   }
   books.sort((a, b) => ORDER(a).localeCompare(ORDER(b)));
-  // Two books of one kind (a new weekly arm, say) keep apart by their arm's name.
+  // Two books on one strategy keep apart by their arm's name.
   for (const b of books) {
-    if (books.filter((x) => x.label === b.label).length > 1) b.label = `${b.label} ${b.name.split(':').slice(1).join(':')}`;
+    if (books.filter((x) => x.label === b.label).length > 1) b.label = `${b.label} (${b.arm})`;
   }
   return { books, entries: data?.design?.entries || {}, design: data?.design?.design || null };
 }
