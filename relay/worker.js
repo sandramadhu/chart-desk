@@ -371,11 +371,12 @@ async function earnings(env, ctx, cors, url) {
   const symbol = url.searchParams.get('symbol') || '';
   const from = url.searchParams.get('from') || '';
   const to = url.searchParams.get('to') || '';
-  if (!/^[A-Z0-9.\-]{1,12}$/.test(symbol) || !/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+  // no symbol: every company's dates in the range, in one call (the page's upcoming dates use this)
+  if ((symbol && !/^[A-Z0-9.\-]{1,12}$/.test(symbol)) || !/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
     return json({ error: 'Give symbol, from and to.' }, 400, cors);
   }
   const cache = typeof caches !== 'undefined' ? caches.default : null;
-  const cacheKey = new Request(`https://relay.cache/earnings/${symbol}/${from}/${to}`);
+  const cacheKey = new Request(`https://relay.cache/earnings/${symbol || 'ALL'}/${from}/${to}`);
   if (cache) {
     const hit = await cache.match(cacheKey);
     if (hit) {
@@ -386,7 +387,7 @@ async function earnings(env, ctx, cors, url) {
   }
   let r;
   try {
-    r = await fetch(`https://finnhub.io/api/v1/calendar/earnings?symbol=${encodeURIComponent(symbol)}&from=${from}&to=${to}&token=${encodeURIComponent(env.FINNHUB_API_KEY)}`);
+    r = await fetch(`https://finnhub.io/api/v1/calendar/earnings?${symbol ? `symbol=${encodeURIComponent(symbol)}&` : ''}from=${from}&to=${to}&token=${encodeURIComponent(env.FINNHUB_API_KEY)}`);
   } catch {
     return json({ error: "The relay couldn't reach Finnhub." }, 502, cors);
   }

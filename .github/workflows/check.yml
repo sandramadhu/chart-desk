@@ -52,6 +52,9 @@ jobs:
             echo "Finnhub earnings $s: $code $(jq -c '.earningsCalendar // . | if type == "array" then {count: length, first: .[0]} else . end' f.json 2>/dev/null | head -c 300)"
           done
           rm -f f.json
+          code=$(curl -s -o all.json -w '%{http_code}' -H "X-Access-Key: $CHARTS_ACCESS_KEY" "$RELAY_URL/earnings?from=$from&to=$to")
+          echo "Finnhub all companies' dates: $code $(wc -c < all.json) bytes $(jq -c '{count: (.earningsCalendar | length), last: (.earningsCalendar | map(.date) | max)}' all.json 2>/dev/null)"
+          rm -f all.json
           past=$(date -u -d '-2 years -45 days' +%F)
           for s in AAPL META; do
             code=$(curl -s -o h.json -w '%{http_code}' -H "X-Access-Key: $CHARTS_ACCESS_KEY" "$RELAY_URL/earnings?symbol=$s&from=$past&to=$from")
