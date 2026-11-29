@@ -3,7 +3,7 @@
 const env = process.env;
 const RELAY = (env.RELAY_URL || '').replace(/^http/, 'ws');
 const SYMBOL = env.SOAK_SYMBOL || 'COINBASE:BTC-USD';
-const MS = Number(env.SOAK_MS || 240000);
+const MS = Number(env.SOAK_MS || 120000);
 
 function soak(label, url) {
   return new Promise((resolve) => {
@@ -27,9 +27,12 @@ function soak(label, url) {
   });
 }
 
+// one at a time: Finnhub's free plan allows one live connection per key
 const runs = [];
-if (env.FINNHUB_API_KEY) runs.push(soak('Finnhub direct', `wss://ws.finnhub.io/?token=${encodeURIComponent(env.FINNHUB_API_KEY)}`));
-if (RELAY) runs.push(soak('Through the relay', `${RELAY}/live?key=${encodeURIComponent(env.CHARTS_ACCESS_KEY || '')}`));
-for (const r of await Promise.all(runs)) {
+if (env.FINNHUB_API_KEY) runs.push(['Finnhub direct', `wss://ws.finnhub.io/?token=${encodeURIComponent(env.FINNHUB_API_KEY)}`]);
+if (RELAY) runs.push(['Through the relay', `${RELAY}/live?key=${encodeURIComponent(env.CHARTS_ACCESS_KEY || '')}`]);
+for (const [label, url] of runs) {
+  const r = await soak(label, url);
   console.log(`== ${r.label} (${SYMBOL}): lasted ${r.lasted}s, ${r.close}; ${r.msgs} messages (${(r.msgs / Math.max(1, r.lasted)).toFixed(1)}/s, busiest second ${r.maxPerSec}), ${r.trades} trades, ${(r.bytes / 1024).toFixed(0)} KB`);
+  await new Promise((res) => setTimeout(res, 3000));
 }
