@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="#131722"/>
+  <!-- three candles: up (hollow), down, up (hollow) -->
+  <path d="M16 12v40M32 18v36M48 8v38" stroke-width="3.5" stroke-linecap="round" fill="none" stroke="#22c093"/>
+  <path d="M32 18v36" stroke-width="3.5" stroke-linecap="round" stroke="#f2646d"/>
+  <rect x="10.5" y="22" width="11" height="20" rx="2" fill="#131722" stroke="#22c093" stroke-width="3.5"/>
+  <rect x="26.5" y="26" width="11" height="18" rx="2" fill="#f2646d" stroke="#f2646d" stroke-width="3.5"/>
+  <rect x="42.5" y="14" width="11" height="22" rx="2" fill="#131722" stroke="#22c093" stroke-width="3.5"/>
+</svg>
