@@ -114,6 +114,17 @@ repository variable) names that repository if it isn't `<you>/signal-generator`.
   members above their 50-day, and distribution days (IBD's rule: down 0.2%+ on higher volume in the last 25
   sessions, cancelled by a 5% rally; ETF volume stands in for the index's). Click it for the details and the rule.
 
+## On your iPhone
+
+Chart Desk installs like an app, without the App Store: open the site in **Safari**, tap **Share**, then **Add to
+Home Screen**. It opens full screen with its own icon, and keeps your settings and access key.
+
+On a phone the page becomes one screen at a time, chosen from a tab bar: **Chart** (timeframes first; the pencil
+button opens the drawing tools, including a line at a typed price), **Watchlist** (big rows with the company, the
+20-day line, price, change and RS; tap a row for its chart, tap the title to switch lists), **Details**, and **More**
+(compare with SPY, theme, settings). Pinch and drag to zoom and scroll the chart. The app's own files are kept on the
+phone so it opens quickly; prices and your books always come fresh from the relay.
+
 ## Data
 
 - **History and delayed quotes: EODHD**, through the relay: US stocks and ETFs (`SPY`), currencies (`EURUSD.FOREX`),
