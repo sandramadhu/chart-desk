@@ -29,6 +29,7 @@ the chart), loaded from jsDelivr. Text uses TradingView's font stack: SF Pro on 
   of EODHD's bulk end-of-day answers. The script on TradingView can only estimate the rank; this one is ranked
   against the members' actual scores. A stock outside the two indexes is ranked against them too. Turn it off in
   Settings.
+  The watchlist's **RS** column shows the same rating for every row (sortable; green from 80, red under 40).
 - **Averages.** The chart opens on weekly bars with the 10-week and 40-week simple averages (lengths in Settings,
   in weeks). Daily charts show the same span in days: SMA 50 and 200 (70 and 280 for crypto, which trades 7 days a
   week). Monthly and intraday charts show the weekly averages themselves, held through each week. A legend chip hides

@@ -19,7 +19,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const DEFAULTS = {
   source: 'sample', relayUrl: '', accessKey: '', tz: 'local', adj: true, theme: 'auto', tf: 'D',
   maWeeks: [10, 40], volMa: 50, volHigh: 1.5, volLow: 0.5, volLabels: true, rs: true, panel: true, live: true,
-  compare: false, bookLines: true, perfMode: 'price', hollow: true, panelW: 316,
+  compare: false, bookLines: true, perfMode: 'price', hollow: true, panelW: 344,
 };
 const saved = store.get('settings', {});
 const settings = { ...DEFAULTS, ...saved };
@@ -27,6 +27,7 @@ delete settings.ma1; // the old per-bar averages (EMA 20 / SMA 50): replaced by 
 delete settings.ma2;
 if (!Array.isArray(settings.maWeeks) || settings.maWeeks.length !== 2) settings.maWeeks = [...DEFAULTS.maWeeks];
 if (!settings.volV2) { settings.volMa = 50; settings.volV2 = true; }
+if (!settings.rsColV1) { if (!settings.panelW || settings.panelW === 316) settings.panelW = 344; settings.rsColV1 = true; }
 const saveSettings = () => store.set('settings', settings);
 
 // Names for the starter lists, so they read well before any search has run.
@@ -447,31 +448,44 @@ async function loadRsScores() {
     const r = await prov.get('/rs');
     store.set('rsScores', { at: Date.now(), asOf: r.asOf, dates: r.dates, universe: r.universe, scores: r.scores });
     rsScores = { ...r, sorted: Object.values(r.scores).sort((a, b) => a - b) };
+    rsOwn.clear();
   } catch (err) {
     rsScores = kept?.scores ? { ...kept, sorted: Object.values(kept.scores).sort((a, b) => a - b) } : { error: err.message };
   } finally {
     rsScoresLoading = false;
   }
   renderRsLegend(null);
+  renderWatchlist();
 }
-/** The open stock's RS Rating: its score (a member's from the relay, otherwise from its own daily closes) ranked. */
-function rsRating() {
+/** The RS score from daily rows on the relay's five dates (for stocks outside the two indexes). */
+function rsScoreFromRows(d) {
+  if (!d?.length || rsScores?.dates?.length !== 5) return null;
+  const byDate = new Map(d.map((r) => [new Date(r.time * 1000).toISOString().slice(0, 10), r]));
+  const c = rsScores.dates.map((day) => { const r = byDate.get(day); return r ? (r.adj || r.close) : null; });
+  if (c.some((v) => !(v > 0))) return null;
+  return 0.4 * c[0] / c[1] + 0.2 * c[0] / c[2] + 0.2 * c[0] / c[3] + 0.2 * c[0] / c[4];
+}
+const rsOwn = new Map(); // code -> score worked out from its own daily rows
+/** A stock's RS Rating: its score (a member's from the relay, otherwise from its own daily closes) ranked. */
+function rsRating(code = state.code, rows = code === state.code ? state.curDaily : null) {
   if (!rsScores?.sorted?.length || rsScores.dates?.length !== 5) return null;
-  const t = ticker(state.code);
-  let score = state.code.endsWith('.US') ? rsScores.scores[t] : undefined;
-  if (score == null) {
-    const d = state.curDaily;
-    if (!d?.length) return null;
-    const byDate = new Map(d.map((r) => [new Date(r.time * 1000).toISOString().slice(0, 10), r]));
-    const c = rsScores.dates.map((day) => { const r = byDate.get(day); return r ? (settings.adj && r.adj ? r.adj : r.close) : null; });
-    if (c.some((v) => !(v > 0))) return null;
-    score = 0.4 * c[0] / c[1] + 0.2 * c[0] / c[2] + 0.2 * c[0] / c[3] + 0.2 * c[0] / c[4];
-  }
+  const t = ticker(code);
+  let score = code.endsWith('.US') ? rsScores.scores[t] : undefined;
+  if (score == null) score = rsOwn.get(code);
+  if (score == null && rows) { score = rsScoreFromRows(rows); if (score != null) rsOwn.set(code, score); }
+  if (score == null) return null;
   const s = rsScores.sorted;
   let lo = 0;
   let hi = s.length;
   while (lo < hi) { const m = (lo + hi) >> 1; if (s[m] < score) lo = m + 1; else hi = m; }
-  return { rating: Math.max(1, Math.min(99, Math.round(1 + (98 * lo) / Math.max(1, s.length - 1)))), score, member: rsScores.scores[t] != null };
+  return { rating: Math.max(1, Math.min(99, Math.round(1 + (98 * lo) / Math.max(1, s.length - 1)))), score, member: code.endsWith('.US') && rsScores.scores[t] != null };
+}
+/** The watchlist's RS column: the rating, green from 80, red under 40. */
+function rsCell(code) {
+  const r = rsRating(code, null);
+  if (!r) return `<span class="wl-rs" title="${rsScores?.sorted ? 'RS Rating needs a year of daily prices' : 'RS Rating loading'}">·</span>`;
+  const cls = r.rating >= 80 ? ' up' : r.rating < 40 ? ' down' : '';
+  return `<span class="wl-rs${cls}" title="RS Rating ${r.rating} (score ${r.score.toFixed(3)}, ranked among the S&amp;P 500 and S&amp;P 400, ${esc(fmtDate(rsScores.asOf))})">${r.rating}</span>`;
 }
 function renderRsLegend(i) {
   const el = $('#rsLegend');
@@ -1564,6 +1578,10 @@ async function loadSparks(codes) {
     try {
       const d = await prov.raw(code, 'd');
       if (prov !== state.provider) break;
+      if (!rsOwn.has(code) && !(code.endsWith('.US') && rsScores?.scores?.[ticker(code)] != null)) {
+        const sc = rsScoreFromRows(d);
+        if (sc != null) rsOwn.set(code, sc);
+      }
       const tail = d.slice(-20);
       sparks.set(code, { time: tail[tail.length - 1]?.time ?? 0, closes: tail.map((r) => r.close) });
       got = true;
@@ -1723,6 +1741,7 @@ function sortedCodes() {
   const val = (c) => {
     const q = state.quotes.get(c);
     if (key === 'sym') return ticker(c);
+    if (key === 'rs') return rsRating(c, null)?.rating ?? -Infinity;
     if (!q) return -Infinity;
     return key === 'last' ? q.price : q.changeP;
   };
@@ -1776,6 +1795,7 @@ function renderWatchlist() {
       ${sparkline(code, q)}
       <span class="num last">${q ? fmtNum(q.price, p) : '—'}${dayRange(q)}</span>
       <span class="num chgp ${dirClass(q?.change)}" title="${q && Number.isFinite(q.change) ? esc(fmtSigned(q.change, p)) : ''}">${q ? fmtPct(q.changeP) : ''}</span>
+      ${rsCell(code)}
       ${list.readonly ? '' : `<button class="wl-x" data-remove="${esc(code)}" title="Remove ${esc(ticker(code))} from ${esc(list.name)}" aria-label="Remove ${esc(ticker(code))}">${icon('x', 14)}</button>`}
     </div>`;
   }).join('') + (big ? `<div style="height:${(codes.length - to) * rowH}px" aria-hidden="true"></div>` : '');
@@ -2518,8 +2538,8 @@ function setPanelWidth(w, save = false) {
 }
 function bindPanelGrip() {
   const grip = $('#panelGrip');
-  setPanelWidth(settings.panelW || 316);
-  window.addEventListener('resize', () => setPanelWidth(settings.panelW || 316));
+  setPanelWidth(settings.panelW || 344);
+  window.addEventListener('resize', () => setPanelWidth(settings.panelW || 344));
   grip.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     grip.setPointerCapture(e.pointerId);
@@ -2535,11 +2555,11 @@ function bindPanelGrip() {
     grip.addEventListener('pointermove', move);
     grip.addEventListener('pointerup', up);
   });
-  grip.addEventListener('dblclick', () => setPanelWidth(316, true));
+  grip.addEventListener('dblclick', () => setPanelWidth(344, true));
   grip.addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
-    setPanelWidth((settings.panelW || 316) + (e.key === 'ArrowLeft' ? 24 : -24), true);
+    setPanelWidth((settings.panelW || 344) + (e.key === 'ArrowLeft' ? 24 : -24), true);
   });
 }
 function togglePanel() {

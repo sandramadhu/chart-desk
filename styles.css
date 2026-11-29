@@ -79,7 +79,7 @@ button { cursor: pointer; }
 .app {
   height: 100%;
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) var(--panel-w, 316px);
+  grid-template-columns: 44px minmax(0, 1fr) var(--panel-w, 344px);
   grid-template-rows: 48px minmax(0, 1fr);
   gap: 8px;
 }
@@ -793,7 +793,13 @@ input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 
 .dr { position: relative; display: block; width: 44px; height: 2px; border-radius: 1px; background: var(--line-strong); }
 .dr b { position: absolute; top: -2px; width: 2px; height: 6px; margin-left: -1px; border-radius: 1px; background: var(--muted); }
 /* long tickers (BTC-USD) shorten; prices never clip */
-.wl-cols, .wl-row { grid-template-columns: minmax(0, 1.25fr) 50px minmax(68px, 1fr) minmax(0, .75fr); gap: 6px; }
+.wl-cols, .wl-row { grid-template-columns: minmax(84px, 1.4fr) 44px minmax(60px, .95fr) minmax(46px, .75fr) 26px; gap: 6px; }
+.wl-cols button { white-space: nowrap; }
+/* the remove button takes the RS cell's place while hovering */
+.wl-row:hover:has(.wl-x) .wl-rs { visibility: hidden; }
+.wl-rs { justify-self: end; min-width: 24px; padding: 1px 0; border-radius: 6px; text-align: center; font-family: var(--font-num); font-size: var(--fs-xs, 11px); font-weight: 650; color: var(--muted); background: var(--surface-2); }
+.wl-rs.up { color: var(--up); background: color-mix(in srgb, var(--up) 12%, transparent); }
+.wl-rs.down { color: var(--down); background: color-mix(in srgb, var(--down) 10%, transparent); }
 .wl-sym .wl-tk { flex: 0 1 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; }
 .wl-row .num.last { overflow: visible; white-space: nowrap; }
 
