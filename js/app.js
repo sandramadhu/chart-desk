@@ -18,7 +18,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 // ---------------------------------------------------------------- settings
 const DEFAULTS = {
   source: 'sample', relayUrl: '', accessKey: '', tz: 'local', adj: true, theme: 'auto', tf: 'D',
-  maWeeks: [10, 40], volMa: 50, volHigh: 1.5, volLow: 0.5, volLabels: true, rs: true, panel: true, live: true,
+  maWeeks: [10, 40], volMa: 50, volHigh: 1.5, volLow: 0.5, volLabels: true, rs: true, rsMode: 'ibd', panel: true, live: true,
   compare: false, bookLines: true, perfMode: 'price', hollow: true, panelW: 344,
 };
 const saved = store.get('settings', {});
@@ -173,7 +173,7 @@ function createChart() {
     if (!renderEarnTip(p)) renderFillTip(p);
     updateLegend(p);
   });
-  if (location.hostname === 'localhost') window.chartDesk = { state, chart, candles, earningsMarks, drawings }; // for local testing only
+  if (location.hostname === 'localhost') window.chartDesk = { state, chart, candles, earningsMarks, drawings, get volMarks() { return volMarks; } }; // for local testing only
   new ResizeObserver(() => positionVolLegend()).observe(host);
 }
 function sizePanes() {
@@ -370,9 +370,32 @@ function updateLegend(param) {
  * ranked among every S&P 500 and S&P 400 member's, worked out by the relay once a trading day.
  */
 let rsSeq = 0;
+let rsKind = null; // 'line' (IBD's RS line) or 'mansfield'
 let rsBench = null; // { key, bars } SPY in the chart's timeframe
-function ensureRsSeries(on) {
-  if (on && !rsLine) {
+function ensureRsSeries(on, kind = 'line') {
+  // switching styles: add the new series before removing the old, so the pane (and the volume pane's height) stays
+  let old = null;
+  if (on && rsLine && rsKind !== kind) {
+    old = rsLine;
+    rsLine = null;
+    try { rsMarks?.detach?.(); } catch { /* already gone */ }
+    rsMarks = null;
+  }
+  if (on && !rsLine && kind === 'mansfield') {
+    // Mansfield RS: green above zero (beating its own 52-week trend against SPY), red below
+    rsKind = kind;
+    rsLine = chart.addSeries(LC.BaselineSeries, {
+      baseValue: { type: 'price', price: 0 }, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false,
+      topLineColor: TH.up, topFillColor1: withAlpha(TH.up, 0.28), topFillColor2: withAlpha(TH.up, 0.04),
+      bottomLineColor: TH.down, bottomFillColor1: withAlpha(TH.down, 0.04), bottomFillColor2: withAlpha(TH.down, 0.28),
+      priceFormat: { type: 'price', precision: 1, minMove: 0.1 },
+    }, 2);
+    rsLine.priceScale().applyOptions({ scaleMargins: { top: 0.3, bottom: 0.08 }, ticksVisible: true });
+    rsLine.createPriceLine({ price: 0, color: TH.faint, lineWidth: 1, lineStyle: LC.LineStyle.Dashed, axisLabelVisible: false });
+    rsMarks = null;
+    if (!old) sizePanes();
+  } else if (on && !rsLine) {
+    rsKind = kind;
     rsLine = chart.addSeries(LC.LineSeries, {
       color: TH.accent, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
       priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
@@ -381,19 +404,26 @@ function ensureRsSeries(on) {
     rsLine.priceScale().applyOptions({ scaleMargins: { top: 0.3, bottom: 0.08 }, ticksVisible: false });
     rsLine.applyOptions({ priceFormat: { type: 'custom', formatter: () => '', minMove: 0.0001 } });
     rsMarks = LC.createSeriesMarkers ? LC.createSeriesMarkers(rsLine, []) : null;
-    sizePanes();
+    if (!old) sizePanes();
   } else if (!on && rsLine) {
+    old = null;
+    try { rsMarks?.detach?.(); } catch { /* already gone */ }
     chart.removeSeries(rsLine);
     rsLine = null;
     rsMarks = null;
+    rsKind = null;
     state.rsVals = null;
+    state.mansVals = null;
     sizePanes();
   }
+  if (old) chart.removeSeries(old);
   $('#rsLegend').hidden = !on;
 }
 async function drawRS({ live = false } = {}) {
   const on = settings.rs !== false && !!state.provider && state.bars.length > 0 && state.code !== benchCode();
-  ensureRsSeries(on);
+  // Mansfield needs a 52-week average: daily, weekly and monthly charts (intraday ones show the RS line)
+  const kind = settings.rsMode === 'mansfield' && !TIMEFRAMES[state.tf].intraday ? 'mansfield' : 'line';
+  ensureRsSeries(on, kind);
   if (!on) return;
   const seq = ++rsSeq;
   const tf = TIMEFRAMES[state.tf];
@@ -418,8 +448,24 @@ async function drawRS({ live = false } = {}) {
   state.rsVals = vals;
   const tz = tzName();
   const shift = tf.intraday ? (t) => t + tzOffset(t, tz) : (t) => t;
-  rsLine.setData(bars.map((b, i) => (vals[i] == null ? { time: shift(b.time) } : { time: shift(b.time), value: vals[i] })));
   const span = state.tf === 'D' ? 252 : state.tf === 'W' ? 52 : state.tf === 'M' ? 12 : 0;
+  if (rsKind === 'mansfield') {
+    // (RS line / its 52-week simple average - 1) x 100: 0 is the line's own year-long trend
+    const m = new Array(bars.length).fill(null);
+    let sum = 0;
+    let n = 0;
+    for (let i = 0; i < bars.length; i++) {
+      if (vals[i] != null) { sum += vals[i]; n++; }
+      if (i >= span && vals[i - span] != null) { sum -= vals[i - span]; n--; }
+      if (i >= span - 1 && n === span && vals[i] != null) m[i] = (vals[i] / (sum / n) - 1) * 100;
+    }
+    state.mansVals = m;
+    rsLine.setData(bars.map((b, i) => (m[i] == null ? { time: shift(b.time) } : { time: shift(b.time), value: m[i] })));
+    renderRsLegend(state.hovering ? null : bars.length - 1);
+    return;
+  }
+  state.mansVals = null;
+  rsLine.setData(bars.map((b, i) => (vals[i] == null ? { time: shift(b.time) } : { time: shift(b.time), value: vals[i] })));
   if (rsMarks) {
     const dots = [];
     if (span) {
@@ -430,7 +476,7 @@ async function drawRS({ live = false } = {}) {
         if (hi) dots.push({ time: shift(bars[i].time), position: 'inBar', shape: 'circle', size: 0.5, color: '#2962ff' });
       }
     }
-    rsMarks.setMarkers(dots);
+    setMarkersSafe(rsMarks, dots);
   }
   renderRsLegend(state.hovering ? null : bars.length - 1);
 }
@@ -534,7 +580,22 @@ function renderRsLegend(i) {
         : `<span class="k" title="How far the RS line is below its 52-week high">${Math.abs(off).toFixed(1)}% below RS high</span>`;
     }
   }
-  el.innerHTML = `<span class="k rs-name">RS line</span>${rel}${high}`
+  let head = `<span class="k rs-name">RS line</span>${rel}${high}`;
+  const mv = state.mansVals;
+  if (rsKind === 'mansfield') {
+    const unit = { D: 'day', W: 'week', M: 'month' }[state.tf] || 'bar';
+    const m = mv?.[k];
+    let since = '';
+    if (m != null) {
+      let x = k;
+      while (x > 0 && mv[x - 1] != null && (mv[x - 1] > 0) === (m > 0)) x--;
+      const nBars = k - x + 1;
+      since = mv[x - 1] == null ? '' : `<span class="k" title="Since it crossed ${m > 0 ? 'above' : 'below'} zero on ${esc(fmtWhen(bars[x].time, { withTime: false, tz: 'UTC' }))}">${m > 0 ? 'above' : 'below'} 0 for ${nBars} ${unit}${nBars === 1 ? '' : 's'}</span>`;
+    }
+    head = `<span class="k rs-name" title="Mansfield RS (Stan Weinstein): the RS line against its own 52-week average, in %. Above 0, the stock is beating its usual trend against ${bench}; below 0, lagging it. A cross above 0 is the classic sign of a new leader.">Mansfield RS</span>`
+      + `<span class="v ${dirClass(m)}">${m == null ? '— (needs a year)' : (m > 0 ? '+' : '') + m.toFixed(1)}</span>${since}`;
+  }
+  el.innerHTML = head
     + (r ? `<span class="rs-chip ${cls}" title="${esc(title)}">RS Rating <b>${r.rating}</b></span>` : `<span class="k" title="${esc(title)}">RS Rating —</span>`);
 }
 
@@ -599,7 +660,22 @@ function drawVolumeMarks(times, vma) {
       list.push({ time: times[i], position: 'aboveBar', shape: 'arrowDown', size: 0.6, color: TH.faint });
     }
   });
-  volMarks.setMarkers(list);
+  setMarkersSafe(volMarks, list);
+}
+/**
+ * lightweight-charts can skip markers set in the same frame as a data swap (intraday to daily, say): set them, and
+ * once more on the next frame unless newer ones came in.
+ */
+const markerTokens = new WeakMap();
+function setMarkersSafe(plugin, list) {
+  if (!plugin) return;
+  plugin.setMarkers(list);
+  const token = (markerTokens.get(plugin) || 0) + 1;
+  markerTokens.set(plugin, token);
+  requestAnimationFrame(() => {
+    if (markerTokens.get(plugin) !== token) return;
+    try { plugin.setMarkers([]); plugin.setMarkers(list); } catch { /* the series is gone */ }
+  });
 }
 
 function renderSourcePill() {
@@ -1173,7 +1249,7 @@ function renderBookOverlay() {
     }
   }
   list.sort((a, b) => a.time - b.time);
-  markers.setMarkers(list);
+  setMarkersSafe(markers, list);
 }
 const ACT = { buy: 'Buy', add: 'Add', trim: 'Trim', sell: 'Sell' };
 const ACT_SYMBOL = { buy: 'B', add: '+', trim: 'T', sell: 'S' };
@@ -2348,6 +2424,7 @@ function openSettings(message) {
   f.volLow.value = settings.volLow;
   f.volLabels.checked = settings.volLabels !== false;
   f.rs.checked = settings.rs !== false;
+  f.rsMode.value = settings.rsMode === 'mansfield' ? 'mansfield' : 'ibd';
   $('#tzLocal').textContent = `This device (${localTz()})`;
   $('#settingsMsg').textContent = message || '';
   $('#settingsMsg').hidden = !message;
@@ -2395,6 +2472,7 @@ $('#settingsForm').addEventListener('submit', async (e) => {
   settings.volLow = num(f.volLow.value, 0.05, 1, settings.volLow);
   settings.volLabels = f.volLabels.checked;
   settings.rs = f.rs.checked;
+  settings.rsMode = f.rsMode.value;
   saveSettings();
   $('#settingsDlg').close();
   if (JSON.stringify([settings.source, settings.relayUrl, settings.accessKey, settings.live]) !== before) await startProvider();

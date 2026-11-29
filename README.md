@@ -32,6 +32,10 @@ the chart), loaded from jsDelivr. Text uses TradingView's font stack: SF Pro on 
   against the members' actual scores. A stock outside the two indexes is ranked against them too. Turn it off in
   Settings.
   The watchlist's **RS** column shows the same rating for every row (sortable; green from 80, red under 40).
+  **Mansfield RS** (Settings → *Show it as*): Stan Weinstein's version of the line, the RS line against its own
+  52-week average in % (252 days, 52 weeks or 12 months), drawn green above 0 and red below. Above 0 the stock is
+  beating its usual trend against SPY; a cross above 0 is the classic sign of a new leader. The legend says how long
+  it has been above or below 0. Intraday charts show the RS line, as a year-long average doesn't fit them.
 - **Averages.** The chart opens on weekly bars with the 10-week and 40-week simple averages (lengths in Settings,
   in weeks). Daily charts show the same span in days: SMA 50 and 200 (70 and 280 for crypto, which trades 7 days a
   week). Monthly and intraday charts show the weekly averages themselves, held through each week. A legend chip hides
