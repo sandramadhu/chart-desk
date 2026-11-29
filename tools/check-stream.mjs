@@ -30,7 +30,9 @@ function probe(url, symbols, waitMs, max = 8) {
 
 const checks = [];
 const CRYPTO = ['BINANCE:BTCUSDT', 'COINBASE:BTC-USD'];
-if (env.FINNHUB_API_KEY) {
+// Direct Finnhub checks would take the one connection Finnhub allows per key from the relay (and your open pages),
+// so they run only when there's no relay to check.
+if (env.FINNHUB_API_KEY && !RELAY) {
   const direct = `wss://ws.finnhub.io/?token=${encodeURIComponent(env.FINNHUB_API_KEY)}`;
   checks.push(['Finnhub direct: crypto (Binance BTCUSDT, Coinbase BTC-USD)', direct, CRYPTO, 25000]);
   checks.push(['Finnhub direct: US stocks (AAPL, SPY; quiet outside market hours)', direct, ['AAPL', 'SPY'], 8000]);
