@@ -17,6 +17,11 @@ the chart), loaded from jsDelivr. Text uses TradingView's font stack: SF Pro on 
   its color or style, extend a trend line to the right, or press Del. Ctrl+Z undoes. The magnet snaps to the bar's
   open, high, low or close. Lines are saved per symbol in this browser and show on every timeframe.
 - **Measure.** Shift+click two points, or Alt+M. Shows the change, percent, bars, days and volume between them.
+- **Volume.** After TraderLion's Enhanced Volume: bars at least 1.5x their 50-bar average are drawn solid, and lime
+  when the bar closed in the upper half of its range; bars at most 0.5x the average are faint. On daily and weekly
+  charts, high-volume bars are labelled with the volume and its % above average, `HV` marks the highest volume in a
+  year (252 days, 52 weeks), and low-volume bars get a small down arrow. Thresholds, the average and the labels are in
+  Settings.
 - **Averages.** The chart opens on weekly bars with the 10-week and 40-week simple averages (lengths in Settings,
   in weeks). Daily charts show the same span in days: SMA 50 and 200 (70 and 280 for crypto, which trades 7 days a
   week). Monthly and intraday charts show the weekly averages themselves, held through each week. A legend chip hides

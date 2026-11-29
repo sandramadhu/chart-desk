@@ -18,7 +18,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 // ---------------------------------------------------------------- settings
 const DEFAULTS = {
   source: 'sample', relayUrl: '', accessKey: '', tz: 'local', adj: true, theme: 'auto', tf: 'D',
-  maWeeks: [10, 40], volMa: 20, panel: true, live: true,
+  maWeeks: [10, 40], volMa: 50, volHigh: 1.5, volLow: 0.5, volLabels: true, panel: true, live: true,
   compare: false, bookLines: true, perfMode: 'price', hollow: true, panelW: 316,
 };
 const saved = store.get('settings', {});
@@ -26,6 +26,7 @@ const settings = { ...DEFAULTS, ...saved };
 delete settings.ma1; // the old per-bar averages (EMA 20 / SMA 50): replaced by averages in weeks
 delete settings.ma2;
 if (!Array.isArray(settings.maWeeks) || settings.maWeeks.length !== 2) settings.maWeeks = [...DEFAULTS.maWeeks];
+if (!settings.volV2) { settings.volMa = 50; settings.volV2 = true; }
 const saveSettings = () => store.set('settings', settings);
 
 // Names for the starter lists, so they read well before any search has run.
@@ -114,7 +115,7 @@ function applyThemeSetting() {
 }
 
 // ---------------------------------------------------------------- chart
-let chart, candles, vol, ma1, ma2, volMa, cmp, markers, drawings;
+let chart, candles, vol, ma1, ma2, volMa, cmp, markers, volMarks, drawings;
 function createChart() {
   readTheme();
   const host = $('#chart');
@@ -146,6 +147,7 @@ function createChart() {
   volMa = chart.addSeries(LC.LineSeries, { ...lineOpts, lineWidth: 1.5, color: TH.volma, priceFormat: { type: 'volume' } }, 1);
   cmp = chart.addSeries(LC.LineSeries, { ...lineOpts, lineWidth: 2, color: TH.bench }, 0);
   markers = LC.createSeriesMarkers ? LC.createSeriesMarkers(candles, []) : null;
+  volMarks = LC.createSeriesMarkers ? LC.createSeriesMarkers(vol, []) : null;
   candles.attachPrimitive(earningsMarks);
   let cmpFrame = 0;
   chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
@@ -256,8 +258,10 @@ function setBars(bars, { keepRange = false } = {}) {
   candles.setData(bars.map((b, i) => ({ time: times[i], open: b.open, high: b.high, low: b.low, close: b.close })));
   const hasVol = bars.some((b) => b.volume > 0);
   state.hasVol = hasVol;
-  vol.setData(hasVol ? bars.map((b, i) => ({ time: times[i], value: b.volume, color: b.close >= b.open ? volUp : volDown })) : []);
   const vma = sma(bars.map((b) => b.volume), settings.volMa);
+  state.volKinds = bars.map((b, i) => volumeKind(bars, i, vma));
+  vol.setData(hasVol ? bars.map((b, i) => ({ time: times[i], value: b.volume, color: volumeColor(b, state.volKinds[i]) })) : []);
+  drawVolumeMarks(times, vma);
   volMa.setData(hasVol ? bars.map((b, i) => (vma[i] == null ? { time: times[i] } : { time: times[i], value: vma[i] })) : []);
   drawMAs(times);
   state.volMaVals = vma;
@@ -344,6 +348,58 @@ function updateLegend(param) {
   $('#volLegend').innerHTML = `<span class="k">Vol</span><span class="v ${cls}">${fmtVol(b.volume)}</span>` +
     `<span class="k">SMA ${settings.volMa}</span><span class="v vma">${fmtVol(state.volMaVals?.[i])}</span>`;
 }
+// ---------------------------------------------------------------- enhanced volume (after TraderLion's Enhanced Volume)
+const LIME = '#00E676';
+/**
+ * A bar's volume against its average: 'high' (at least volHigh x the average) with a close in the upper half of the
+ * bar's range ('highUp', drawn lime), 'high' otherwise, 'low' (at most volLow x), or ''. `hv` marks the highest volume
+ * in about a year (252 daily bars, 52 weekly).
+ */
+function volumeKind(bars, i, vma) {
+  const b = bars[i];
+  const avg = vma[i];
+  if (!b || !(b.volume > 0) || !(avg > 0)) return { kind: '', rv: null, hv: false };
+  const rv = b.volume / avg;
+  const range = b.high - b.low;
+  const upperClose = range > 0 ? (b.close - b.low) / range >= 0.5 : b.close >= b.open;
+  const kind = rv >= settings.volHigh ? (upperClose ? 'highUp' : 'high') : rv <= settings.volLow ? 'low' : '';
+  const span = state.tf === 'W' ? 52 : state.tf === 'D' ? 252 : 0;
+  let hv = false;
+  if (span && i >= span) {
+    hv = true;
+    for (let k = i - span; k < i; k++) if (bars[k].volume >= b.volume) { hv = false; break; }
+  }
+  return { kind, rv, hv };
+}
+function volumeColor(b, v) {
+  if (v.kind === 'highUp') return LIME;
+  if (v.kind === 'high') return b.close >= b.open ? TH.up : TH.down;
+  return withAlpha(b.close >= b.open ? TH.up : TH.down, v.kind === 'low' ? 0.25 : 0.45);
+}
+/** Daily and weekly charts: high-volume bars labelled with the volume and % above average, HV, and an arrow on low-volume bars. */
+function drawVolumeMarks(times, vma) {
+  if (!volMarks) return;
+  const daily = state.tf === 'D' || state.tf === 'W';
+  if (!settings.volLabels || !daily || !state.hasVol) { volMarks.setMarkers([]); return; }
+  const list = [];
+  state.bars.forEach((b, i) => {
+    const v = state.volKinds[i];
+    if (v.kind === 'highUp' || v.kind === 'high' || v.hv) {
+      // one label among neighbours: only the biggest high-volume bar within 3 bars either side
+      for (let k = Math.max(0, i - 3); k <= Math.min(state.bars.length - 1, i + 3); k++) {
+        const o = state.volKinds[k];
+        if (k !== i && (o.kind === 'highUp' || o.kind === 'high' || o.hv) && state.bars[k].volume > b.volume) return;
+      }
+      const pct = v.rv != null ? Math.round((v.rv - 1) * 100) : null;
+      const text = `${v.hv ? 'HV ' : ''}${fmtVol(b.volume)}${pct != null && pct > 0 ? ` +${pct}%` : ''}`;
+      list.push({ time: times[i], position: 'aboveBar', shape: 'circle', size: 0, color: v.kind === 'highUp' ? TH.up : TH.muted, text });
+    } else if (v.kind === 'low') {
+      list.push({ time: times[i], position: 'aboveBar', shape: 'arrowDown', size: 0.6, color: TH.faint });
+    }
+  });
+  volMarks.setMarkers(list);
+}
+
 function renderSourcePill() {
   const el = $('#lgSrc');
   if (!state.provider) { el.hidden = true; return; }
@@ -670,7 +726,11 @@ function redrawLastBar() {
   const b = bars[bars.length - 1];
   const time = tf.intraday ? b.time + tzOffset(b.time, tzName()) : b.time;
   candles.update({ time, open: b.open, high: b.high, low: b.low, close: b.close });
-  if (state.hasVol) vol.update({ time, value: b.volume, color: withAlpha(b.close >= b.open ? TH.up : TH.down, 0.45) });
+  if (state.hasVol) {
+    const vma = sma(bars.map((x) => x.volume), settings.volMa);
+    state.volKinds[bars.length - 1] = volumeKind(bars, bars.length - 1, vma);
+    vol.update({ time, value: b.volume, color: volumeColor(b, state.volKinds[bars.length - 1]) });
+  }
   state.maVals = computeMAs(bars);
   [ma1, ma2].forEach((s, j) => {
     const v = state.maVals[j][bars.length - 1];
@@ -1838,6 +1898,9 @@ function openSettings(message) {
   f.ma1w.value = settings.maWeeks[0];
   f.ma2w.value = settings.maWeeks[1];
   f.volMa.value = settings.volMa;
+  f.volHigh.value = settings.volHigh;
+  f.volLow.value = settings.volLow;
+  f.volLabels.checked = settings.volLabels !== false;
   $('#tzLocal').textContent = `This device (${localTz()})`;
   $('#settingsMsg').textContent = message || '';
   $('#settingsMsg').hidden = !message;
@@ -1880,6 +1943,10 @@ $('#settingsForm').addEventListener('submit', async (e) => {
   candles.applyOptions(candleColors());
   settings.maWeeks = [clampInt(f.ma1w.value, 2, 104, settings.maWeeks[0]), clampInt(f.ma2w.value, 2, 104, settings.maWeeks[1])];
   settings.volMa = clampInt(f.volMa.value, 2, 200, settings.volMa);
+  const num = (v, lo, hi, fb) => { const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : fb; };
+  settings.volHigh = num(f.volHigh.value, 1, 10, settings.volHigh);
+  settings.volLow = num(f.volLow.value, 0.05, 1, settings.volLow);
+  settings.volLabels = f.volLabels.checked;
   saveSettings();
   $('#settingsDlg').close();
   if (JSON.stringify([settings.source, settings.relayUrl, settings.accessKey, settings.live]) !== before) await startProvider();
