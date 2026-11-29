@@ -95,3 +95,11 @@ jobs:
           echo "Next-up data: the relay answered $code, $(wc -c < n.json) bytes"
           [ "$code" = 200 ] && jq -c '{signal, prevSignal, screenerDate, latest: (.latest != null), prev: (.prev != null), decision: (.decision != null), sectors: (.sectors.sectors | length), screener: (.screener | length)}' n.json
           rm -f n.json
+      - name: Check the RS scores
+        if: ${{ !inputs.soak }}
+        # Public market data: prints the date, how many members were scored, and the spread of scores.
+        run: |
+          [ -n "$RELAY_URL" ] || exit 0
+          code=$(curl -s -o rs.json -w '%{http_code}' -H "X-Access-Key: $CHARTS_ACCESS_KEY" "$RELAY_URL/rs")
+          echo "RS scores: $code $(jq -c 'if .scores then {asOf, dates, scored: (.scores | length), low: (.scores | [.[]] | min), median: (.scores | [.[]] | sort | .[length/2|floor]), high: (.scores | [.[]] | max), AAPL: .scores.AAPL, NVDA: .scores.NVDA} else . end' rs.json 2>/dev/null | head -c 600)"
+          rm -f rs.json

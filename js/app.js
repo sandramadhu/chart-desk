@@ -18,7 +18,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 // ---------------------------------------------------------------- settings
 const DEFAULTS = {
   source: 'sample', relayUrl: '', accessKey: '', tz: 'local', adj: true, theme: 'auto', tf: 'D',
-  maWeeks: [10, 40], volMa: 50, volHigh: 1.5, volLow: 0.5, volLabels: true, panel: true, live: true,
+  maWeeks: [10, 40], volMa: 50, volHigh: 1.5, volLow: 0.5, volLabels: true, rs: true, panel: true, live: true,
   compare: false, bookLines: true, perfMode: 'price', hollow: true, panelW: 316,
 };
 const saved = store.get('settings', {});
@@ -115,7 +115,7 @@ function applyThemeSetting() {
 }
 
 // ---------------------------------------------------------------- chart
-let chart, candles, vol, ma1, ma2, volMa, cmp, markers, volMarks, drawings;
+let chart, candles, vol, ma1, ma2, volMa, cmp, markers, volMarks, rsLine, rsMarks, drawings;
 function createChart() {
   readTheme();
   const host = $('#chart');
@@ -151,9 +151,15 @@ function createChart() {
   candles.attachPrimitive(earningsMarks);
   let cmpFrame = 0;
   chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
-    if (!cmpFrame) cmpFrame = requestAnimationFrame(() => { cmpFrame = 0; updateCompareLegend(); });
+    if (!cmpFrame) cmpFrame = requestAnimationFrame(() => {
+      cmpFrame = 0;
+      updateCompareLegend();
+      // zooming changes how many volume labels fit
+      const sp = chart.timeScale().options().barSpacing;
+      if (state.volTimes && Math.abs(sp - volSpacing) / volSpacing > 0.15) drawVolumeMarks(state.volTimes);
+    });
   });
-  vol.priceScale().applyOptions({ scaleMargins: { top: 0.22, bottom: 0 } });
+  vol.priceScale().applyOptions({ scaleMargins: { top: 0.34, bottom: 0 } });
   sizePanes();
 
   drawings = new Drawings({
@@ -176,6 +182,10 @@ function sizePanes() {
       const h = $('#chart').clientHeight || 600;
       panes[1].setHeight(Math.round(Math.max(90, Math.min(170, h * 0.22))));
     }
+    if (panes[2]) {
+      const h = $('#chart').clientHeight || 600;
+      panes[2].setHeight(Math.round(Math.max(64, Math.min(110, h * 0.13))));
+    }
   } catch { /* pane API unavailable */ }
   positionVolLegend();
 }
@@ -183,6 +193,8 @@ function positionVolLegend() {
   try {
     const top = chart.panes()[0].getHeight();
     $('#volLegend').style.top = `${top + 6}px`;
+    const panes = chart.panes();
+    if (panes[2]) $('#rsLegend').style.top = `${top + panes[1].getHeight() + 2 + 6}px`;
     $('#selBar').style.top = `${Math.max(64, top - 50)}px`;
   } catch { /* not laid out yet */ }
 }
@@ -277,6 +289,7 @@ function setBars(bars, { keepRange = false } = {}) {
   drawings.refresh();
   updateLegend(null);
   $('#volLegend').hidden = !hasVol;
+  drawRS();
 }
 /** Rising candles hollow (a green outline) as on TradingView, falling ones solid red; or both solid. */
 function candleColors() {
@@ -345,9 +358,139 @@ function updateLegend(param) {
       ? `<button class="ma-chip${settings.bookLines ? '' : ' off'}" data-booklines title="${settings.bookLines ? 'Hide' : 'Show'} your cost, stop and fills">` +
         `<i style="background:${TH.down}"></i>In your books</button>`
       : '');
+  renderRsLegend(i);
   $('#volLegend').innerHTML = `<span class="k">Vol</span><span class="v ${cls}">${fmtVol(b.volume)}</span>` +
     `<span class="k">SMA ${settings.volMa}</span><span class="v vma">${fmtVol(state.volMaVals?.[i])}</span>`;
 }
+// ---------------------------------------------------------------- RS line and RS Rating (after Fred6724's "RS Rating")
+/**
+ * Below the volume: the RS line (the close over SPY's, x 100) with a blue dot where it makes a 52-week high, and the
+ * RS Rating, 1 to 99: the stock's RS score (0.4 x 3-month + 0.2 x 6, 9 and 12-month performance, IBD's weighting)
+ * ranked among every S&P 500 and S&P 400 member's, worked out by the relay once a trading day.
+ */
+let rsSeq = 0;
+let rsBench = null; // { key, bars } SPY in the chart's timeframe
+function ensureRsSeries(on) {
+  if (on && !rsLine) {
+    rsLine = chart.addSeries(LC.LineSeries, {
+      color: TH.accent, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false,
+      priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
+    }, 2);
+    rsLine.priceScale().applyOptions({ scaleMargins: { top: 0.18, bottom: 0.08 } });
+    rsMarks = LC.createSeriesMarkers ? LC.createSeriesMarkers(rsLine, []) : null;
+    sizePanes();
+  } else if (!on && rsLine) {
+    chart.removeSeries(rsLine);
+    rsLine = null;
+    rsMarks = null;
+    state.rsVals = null;
+    sizePanes();
+  }
+  $('#rsLegend').hidden = !on;
+}
+async function drawRS({ live = false } = {}) {
+  const on = settings.rs !== false && !!state.provider && state.bars.length > 0 && state.code !== benchCode();
+  ensureRsSeries(on);
+  if (!on) return;
+  const seq = ++rsSeq;
+  const tf = TIMEFRAMES[state.tf];
+  const key = `${state.tf}|${settings.adj}`;
+  try {
+    if (!live && (!rsBench || rsBench.key !== key || Date.now() - rsBench.at > 60e3)) {
+      const rows = await state.provider.raw(benchCode(), tf.src);
+      if (seq !== rsSeq) return;
+      rsBench = { key, at: Date.now(), bars: buildBars(rows, tf, { kind: 'us', adjusted: settings.adj }) };
+    }
+  } catch { return; }
+  if (!rsBench || rsBench.key !== key) return;
+  const bars = state.bars;
+  const sb = rsBench.bars;
+  // SPY's close at or before each bar (coins and currencies trade when SPY doesn't)
+  const vals = new Array(bars.length).fill(null);
+  let j = 0;
+  for (let i = 0; i < bars.length; i++) {
+    while (j + 1 < sb.length && sb[j + 1].time <= bars[i].time) j++;
+    if (sb[j] && sb[j].time <= bars[i].time && sb[j].close > 0) vals[i] = (bars[i].close / sb[j].close) * 100;
+  }
+  state.rsVals = vals;
+  const tz = tzName();
+  const shift = tf.intraday ? (t) => t + tzOffset(t, tz) : (t) => t;
+  rsLine.setData(bars.map((b, i) => (vals[i] == null ? { time: shift(b.time) } : { time: shift(b.time), value: vals[i] })));
+  const span = state.tf === 'D' ? 252 : state.tf === 'W' ? 52 : state.tf === 'M' ? 12 : 0;
+  if (rsMarks) {
+    const dots = [];
+    if (span) {
+      for (let i = span; i < bars.length; i++) {
+        if (vals[i] == null) continue;
+        let hi = true;
+        for (let k = i - span; k < i; k++) if (vals[k] != null && vals[k] >= vals[i]) { hi = false; break; }
+        if (hi) dots.push({ time: shift(bars[i].time), position: 'inBar', shape: 'circle', size: 0.5, color: '#2962ff' });
+      }
+    }
+    rsMarks.setMarkers(dots);
+  }
+  renderRsLegend(state.hovering ? null : bars.length - 1);
+}
+let rsScores = null; // { asOf, dates, scores, sorted }
+let rsScoresLoading = false;
+async function loadRsScores() {
+  const prov = state.provider;
+  if (prov?.kind !== 'eodhd' || rsScoresLoading) return;
+  const kept = store.get('rsScores', null);
+  if (kept?.scores && Date.now() - kept.at < 6 * 3600e3) {
+    rsScores = { ...kept, sorted: Object.values(kept.scores).sort((a, b) => a - b) };
+    renderRsLegend(null);
+    return;
+  }
+  rsScoresLoading = true;
+  try {
+    const r = await prov.get('/rs');
+    store.set('rsScores', { at: Date.now(), asOf: r.asOf, dates: r.dates, universe: r.universe, scores: r.scores });
+    rsScores = { ...r, sorted: Object.values(r.scores).sort((a, b) => a - b) };
+  } catch (err) {
+    rsScores = kept?.scores ? { ...kept, sorted: Object.values(kept.scores).sort((a, b) => a - b) } : { error: err.message };
+  } finally {
+    rsScoresLoading = false;
+  }
+  renderRsLegend(null);
+}
+/** The open stock's RS Rating: its score (a member's from the relay, otherwise from its own daily closes) ranked. */
+function rsRating() {
+  if (!rsScores?.sorted?.length || rsScores.dates?.length !== 5) return null;
+  const t = ticker(state.code);
+  let score = state.code.endsWith('.US') ? rsScores.scores[t] : undefined;
+  if (score == null) {
+    const d = state.curDaily;
+    if (!d?.length) return null;
+    const byDate = new Map(d.map((r) => [new Date(r.time * 1000).toISOString().slice(0, 10), r]));
+    const c = rsScores.dates.map((day) => { const r = byDate.get(day); return r ? (settings.adj && r.adj ? r.adj : r.close) : null; });
+    if (c.some((v) => !(v > 0))) return null;
+    score = 0.4 * c[0] / c[1] + 0.2 * c[0] / c[2] + 0.2 * c[0] / c[3] + 0.2 * c[0] / c[4];
+  }
+  const s = rsScores.sorted;
+  let lo = 0;
+  let hi = s.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (s[m] < score) lo = m + 1; else hi = m; }
+  return { rating: Math.max(1, Math.min(99, Math.round(1 + (98 * lo) / Math.max(1, s.length - 1)))), score, member: rsScores.scores[t] != null };
+}
+function renderRsLegend(i) {
+  const el = $('#rsLegend');
+  try { // the top of the RS pane (panes can be dragged taller or shorter)
+    const ps = chart.panes();
+    if (ps[2]) el.style.top = `${ps[0].getHeight() + ps[1].getHeight() + 2 + 6}px`;
+  } catch { /* not laid out yet */ }
+  if (!rsLine || !state.rsVals) { el.innerHTML = ''; return; }
+  const k = i == null ? state.rsVals.length - 1 : i;
+  const v = state.rsVals[k];
+  const r = state.code === benchCode() ? null : rsRating();
+  const cls = r ? (r.rating >= 80 ? 'up' : r.rating < 40 ? 'down' : '') : '';
+  const title = r
+    ? `RS Rating ${r.rating}: the RS score (${r.score.toFixed(3)}) ranked among ${rsScores.sorted.length} S&P 500 and S&P 400 stocks, as of ${fmtDate(rsScores.asOf)}. Score = 0.4 x 3-month + 0.2 x 6-month + 0.2 x 9-month + 0.2 x 12-month performance.${r.member ? '' : ' This stock is not a member; its score is ranked against theirs.'}`
+    : rsScores?.error || 'RS Rating needs a year of daily prices.';
+  el.innerHTML = `<span class="k">RS vs ${esc(ticker(benchCode()))}</span><span class="v rsv">${v == null ? '—' : v.toFixed(2)}</span>`
+    + (r ? `<span class="rs-chip ${cls}" title="${esc(title)}">RS Rating <b>${r.rating}</b></span>` : `<span class="k" title="${esc(title)}">RS Rating —</span>`);
+}
+
 // ---------------------------------------------------------------- enhanced volume (after TraderLion's Enhanced Volume)
 const LIME = '#00E676';
 /**
@@ -377,19 +520,31 @@ function volumeColor(b, v) {
   return withAlpha(b.close >= b.open ? TH.up : TH.down, v.kind === 'low' ? 0.25 : 0.45);
 }
 /** Daily and weekly charts: high-volume bars labelled with the volume and % above average, HV, and an arrow on low-volume bars. */
+let volSpacing = 0;
 function drawVolumeMarks(times, vma) {
   if (!volMarks) return;
   const daily = state.tf === 'D' || state.tf === 'W';
   if (!settings.volLabels || !daily || !state.hasVol) { volMarks.setMarkers([]); return; }
+  state.volTimes = times;
+  // labels need about 84 px: the biggest high-volume bars get theirs first, and a bar too close to a labelled one
+  // keeps its color but no label (zoom in to see it)
+  const spacing = chart.timeScale().options().barSpacing || 7;
+  volSpacing = spacing;
+  const gap = Math.max(3, Math.ceil(84 / spacing));
+  const isHigh = (v) => v.kind === 'highUp' || v.kind === 'high' || v.hv;
+  const order = state.bars.map((b, i) => i).filter((i) => isHigh(state.volKinds[i])).sort((a, b) => state.bars[b].volume - state.bars[a].volume);
+  const labelled = [];
+  const keep = new Set();
+  for (const i of order) {
+    if (labelled.some((k) => Math.abs(k - i) < gap)) continue;
+    labelled.push(i);
+    keep.add(i);
+  }
   const list = [];
   state.bars.forEach((b, i) => {
     const v = state.volKinds[i];
-    if (v.kind === 'highUp' || v.kind === 'high' || v.hv) {
-      // one label among neighbours: only the biggest high-volume bar within 3 bars either side
-      for (let k = Math.max(0, i - 3); k <= Math.min(state.bars.length - 1, i + 3); k++) {
-        const o = state.volKinds[k];
-        if (k !== i && (o.kind === 'highUp' || o.kind === 'high' || o.hv) && state.bars[k].volume > b.volume) return;
-      }
+    if (isHigh(v)) {
+      if (!keep.has(i)) return;
       const pct = v.rv != null ? Math.round((v.rv - 1) * 100) : null;
       const text = `${v.hv ? 'HV ' : ''}${fmtVol(b.volume)}${pct != null && pct > 0 ? ` +${pct}%` : ''}`;
       list.push({ time: times[i], position: 'aboveBar', shape: 'circle', size: 0, color: v.kind === 'highUp' ? TH.up : TH.muted, text });
@@ -485,6 +640,7 @@ async function selectSymbol(code, { fromList = false } = {}) {
   if (!code) return;
   state.code = code;
   store.set('code.' + state.provider.kind, code);
+  store.set('recent.' + state.provider.kind, [code, ...store.get('recent.' + state.provider.kind, []).filter((c) => c !== code)].slice(0, 8));
   state.curRows = null;
   state.curDaily = null;
   drawings.setSymbol(code);
@@ -719,6 +875,7 @@ function flushLive() {
   renderWatchlist();
   if (Date.now() - lastPanels > 1000) {
     lastPanels = Date.now();
+    drawRS({ live: true });
     if (state.curDaily) state.daily = buildBars(state.curDaily, TIMEFRAMES.D, { kind: marketKind(metaOf(state.code)), adjusted: settings.adj });
     renderDetails();
     renderSourcePill();
@@ -1997,6 +2154,7 @@ let searchMode = 'open';
 let searchHits = [];
 let searchIdx = 0;
 let searchTimer = null;
+let searchType = '';
 function openSearch(mode, initial = '') {
   if (!state.provider) { openSettings('Connect a data source first.'); return; }
   searchMode = mode;
@@ -2004,37 +2162,73 @@ function openSearch(mode, initial = '') {
   const dlg = $('#searchDlg');
   $('#searchTitle').textContent = mode === 'add' ? `Add to ${activeList().name}` : 'Open a chart';
   $('#searchInput').value = initial;
-  $('#searchHint').textContent = state.provider.kind === 'sample'
-    ? 'Sample data has 8 symbols. Connect EODHD in Settings to search every US stock, ETF, currency pair and coin.'
-    : 'Type a ticker or company name. Press Enter to choose; for a code like SPY you can press Enter straight away.';
+  $('#searchAddHint').hidden = mode === 'add' || !!activeList().readonly;
+  $('#searchHint').textContent = state.provider.kind === 'sample' ? 'Sample data: 8 symbols' : '';
   if (!dlg.open) dlg.showModal();
   $('#searchInput').focus();
   runSearch();
 }
+/** EODHD's answers, with an exact ticker first and US listings ahead of the same company elsewhere. */
+function rankHits(hits, text) {
+  const q = text.trim().toUpperCase();
+  const score = (h) => (ticker(h.code).toUpperCase() === q ? 0 : 2) + (h.exchange === 'US' ? 0 : 1);
+  return hits.map((h, i) => [h, i]).sort((a, b) => score(a[0]) - score(b[0]) || a[1] - b[1]).map(([h]) => h);
+}
 function runSearch() {
   clearTimeout(searchTimer);
   const text = $('#searchInput').value;
+  $('#searchClear').hidden = !text;
+  if (!text.trim()) {
+    // nothing typed: your recent symbols
+    searchHits = store.get('recent.' + state.provider.kind, []).map((code) => ({ ...metaOf(code), code, recent: true }));
+    searchIdx = 0;
+    renderSearch();
+    return;
+  }
   searchTimer = setTimeout(async () => {
+    let hits;
     try {
-      searchHits = await state.provider.search(text);
+      const opts = searchType === 'forex' ? { exchange: 'FOREX' } : searchType === 'crypto' ? { exchange: 'CC' } : searchType ? { type: searchType } : {};
+      hits = await state.provider.search(text, opts);
+      if (searchType && state.provider.kind === 'sample') hits = hits.filter((h) => (h.type || '').toLowerCase().includes(searchType));
     } catch (err) {
       searchHits = [];
       $('#searchList').innerHTML = `<div class="s-empty">${esc(err.message)}</div>`;
       return;
     }
     if ($('#searchInput').value !== text) return;
+    searchHits = rankHits(hits, text);
     searchIdx = 0;
     renderSearch();
-  }, state.provider.kind === 'sample' ? 0 : 250);
+  }, state.provider.kind === 'sample' ? 0 : 220);
 }
+/** `text` with the typed part marked. */
+function marked(text, q) {
+  const t = String(text || '');
+  const i = q ? t.toLowerCase().indexOf(q.toLowerCase()) : -1;
+  if (i < 0) return esc(t);
+  return `${esc(t.slice(0, i))}<mark>${esc(t.slice(i, i + q.length))}</mark>${esc(t.slice(i + q.length))}`;
+}
+const EXCHANGE_LABEL = { US: 'US', CC: 'Crypto', FOREX: 'FX', INDX: 'Index', TO: 'Toronto', V: 'TSX-V', LSE: 'London', XETRA: 'Xetra', F: 'Frankfurt', PA: 'Paris', AS: 'Amsterdam', SW: 'Swiss', HK: 'Hong Kong', KO: 'Korea', NEO: 'Cboe CA', MX: 'Mexico', SA: 'São Paulo', AU: 'ASX', BE: 'Berlin', MU: 'Munich', STU: 'Stuttgart', DU: 'Düsseldorf', HM: 'Hamburg' };
 function renderSearch() {
   const list = activeList();
-  $('#searchList').innerHTML = searchHits.length ? searchHits.map((h, i) => `
-    <div class="s-row${i === searchIdx ? ' on' : ''}" data-i="${i}" role="option" aria-selected="${i === searchIdx}">
-      ${avatar(h.code)}<span class="s-tk">${esc(ticker(h.code))}</span><span class="s-name">${esc(h.name)}</span>
-      <span class="s-ex">${esc([h.type, h.exchange].filter(Boolean).join(' · '))}</span>
-      ${searchMode === 'open' && !list.codes.includes(h.code) ? `<button class="btn icon s-add" data-add="${i}" title="Add to ${esc(list.name)}">${icon('plus', 16)}</button>` : ''}
-    </div>`).join('') : `<div class="s-empty">${$('#searchInput').value.trim() ? 'No matches.' : ''}</div>`;
+  const q = $('#searchInput').value.trim();
+  const canAdd = searchMode === 'open' && !list.readonly;
+  const rows = searchHits.map((h, i) => {
+    const inList = list.codes.includes(h.code);
+    const ex = h.exchange || h.code.split('.').pop();
+    const type = (h.type || '').replace('Common Stock', 'Stock');
+    return `<div class="s-row${i === searchIdx ? ' on' : ''}" data-i="${i}" role="option" aria-selected="${i === searchIdx}">
+      ${avatar(h.code)}
+      <span class="s-id"><span class="s-tk">${marked(ticker(h.code), q)}</span><span class="s-name">${marked(h.name || '', q)}</span></span>
+      <span class="s-type">${esc(type)}</span>
+      <span class="s-ex${ex === 'US' ? ' us' : ''}" title="${esc(ex)}">${esc(EXCHANGE_LABEL[ex] || ex)}</span>
+      ${canAdd ? (inList ? `<span class="s-in" title="In ${esc(list.name)}">${icon('check', 15)}</span>` : `<button class="s-add" data-add="${i}" title="Add to ${esc(list.name)}" aria-label="Add ${esc(ticker(h.code))} to ${esc(list.name)}">${icon('plus', 15)}</button>`) : '<span></span>'}
+    </div>`;
+  }).join('');
+  const head = !q && searchHits.length ? '<div class="s-sec">Recent</div>' : '';
+  $('#searchList').innerHTML = searchHits.length ? head + rows
+    : `<div class="s-empty">${q ? `No matches for “${esc(q)}”${searchType ? ' in this type' : ''}.${searchType ? ' <button class="link" data-alltypes>Search all types</button>' : ''}` : 'Type a ticker like <b>NVDA</b> or a name like <b>Nvidia</b>. Codes such as <b>EURUSD.FOREX</b> or <b>BTC-USD.CC</b> open straight away with Enter.'}</div>`;
 }
 function chooseSearch(i, { add = searchMode === 'add' } = {}) {
   let hit = searchHits[i];
@@ -2043,12 +2237,21 @@ function chooseSearch(i, { add = searchMode === 'add' } = {}) {
     if (!code || state.provider.kind === 'sample') return;
     hit = { code };
   }
-  if (hit.name) { state.meta[hit.code] = hit; store.set('meta', state.meta); }
+  if (hit.name && !hit.recent) { state.meta[hit.code] = hit; store.set('meta', state.meta); }
   if (add) addToList(hit.code);
   $('#searchDlg').close();
   selectSymbol(hit.code);
 }
 $('#searchInput').addEventListener('input', runSearch);
+$('#searchClear').addEventListener('click', () => { $('#searchInput').value = ''; $('#searchInput').focus(); runSearch(); });
+$('#searchChips').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-type]');
+  if (!b) return;
+  searchType = b.dataset.type;
+  for (const x of $$('#searchChips [data-type]')) x.classList.toggle('on', x === b);
+  $('#searchInput').focus();
+  runSearch();
+});
 $('#searchInput').addEventListener('keydown', (e) => {
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
@@ -2058,14 +2261,21 @@ $('#searchInput').addEventListener('keydown', (e) => {
     $('.s-row.on')?.scrollIntoView({ block: 'nearest' });
   } else if (e.key === 'Enter') {
     e.preventDefault();
-    chooseSearch(searchIdx);
+    chooseSearch(searchIdx, e.shiftKey && !activeList().readonly ? { add: true } : undefined);
   }
 });
 $('#searchList').addEventListener('click', (e) => {
+  if (e.target.closest('[data-alltypes]')) { $('#searchChips [data-type=""]').click(); return; }
   const add = e.target.closest('[data-add]');
   if (add) { chooseSearch(Number(add.dataset.add), { add: true }); return; }
   const row = e.target.closest('.s-row');
   if (row) chooseSearch(Number(row.dataset.i));
+});
+$('#searchList').addEventListener('mousemove', (e) => {
+  const row = e.target.closest('.s-row');
+  if (!row || Number(row.dataset.i) === searchIdx) return;
+  searchIdx = Number(row.dataset.i);
+  for (const r of $$('#searchList .s-row')) r.classList.toggle('on', r === row);
 });
 $('#searchDlg').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 
@@ -2084,6 +2294,7 @@ function openSettings(message) {
   f.volHigh.value = settings.volHigh;
   f.volLow.value = settings.volLow;
   f.volLabels.checked = settings.volLabels !== false;
+  f.rs.checked = settings.rs !== false;
   $('#tzLocal').textContent = `This device (${localTz()})`;
   $('#settingsMsg').textContent = message || '';
   $('#settingsMsg').hidden = !message;
@@ -2130,6 +2341,7 @@ $('#settingsForm').addEventListener('submit', async (e) => {
   settings.volHigh = num(f.volHigh.value, 1, 10, settings.volHigh);
   settings.volLow = num(f.volLow.value, 0.05, 1, settings.volLow);
   settings.volLabels = f.volLabels.checked;
+  settings.rs = f.rs.checked;
   saveSettings();
   $('#settingsDlg').close();
   if (JSON.stringify([settings.source, settings.relayUrl, settings.accessKey, settings.live]) !== before) await startProvider();
@@ -2405,6 +2617,7 @@ async function startProvider() {
   loadBook();
   loadEarnings();
   loadIndexes();
+  loadRsScores();
 }
 
 /** The deployed site's config.json names its relay, so you only enter the access key. */

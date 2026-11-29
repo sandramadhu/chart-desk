@@ -78,6 +78,7 @@ export default {
     if (url.pathname === '/eps') return epsHistory(env, ctx, cors, url);
     if (url.pathname === '/results') return results(env, ctx, cors, url);
     if (url.pathname === '/index') return indexMembers(env, ctx, cors, url);
+    if (url.pathname === '/rs') return rsScores(env, ctx, cors, url);
 
     if (!ROUTES.some((r) => r.test(url.pathname))) return json({ error: 'Unknown route.' }, 404, cors);
     const kind = url.pathname.split('/')[2];
@@ -705,5 +706,72 @@ async function indexMembers(env, ctx, cors, url) {
     ctx?.waitUntil?.(cache.put(freshKey, out.clone()));
     ctx?.waitUntil?.(cache.put(keptKey, new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=5184000' } })));
   }
+  return withCors(out);
+}
+
+// ---------------------------------------------------------------- RS scores (S&P 500 and 400)
+/**
+ * The RS score of every S&P 500 and S&P 400 member (IBD's weighting, as in Fred6724's "RS Rating"):
+ * 0.4 x P3 + 0.2 x P6 + 0.2 x P9 + 0.2 x P12, where Pn is today's adjusted close over the one n x 21 trading days ago.
+ * The page ranks a stock's score among these (1 to 99). Worked out once a trading day, from five of EODHD's bulk
+ * end-of-day answers (one per date, only the members' rows); SPY's history gives the trading days.
+ */
+const RS_LAGS = [0, 63, 126, 189, 252];
+async function rsScores(env, ctx, cors, url) {
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  const withCors = (res) => { const r = new Response(res.body, res); for (const [k, v] of Object.entries(cors)) r.headers.set(k, v); return r; };
+  const token = encodeURIComponent(env.EODHD_API_TOKEN);
+  // the trading days, from SPY (cached an hour)
+  const from = new Date(Date.now() - 420 * 86400e3).toISOString().slice(0, 10);
+  const spyUrl = `https://eodhd.com/api/eod/SPY.US?from=${from}&fmt=json`;
+  const spyKey = new Request(`https://relay.cache/rs-spy/${from}`);
+  let spy = cache ? await cache.match(spyKey) : null;
+  let days;
+  if (spy) days = await spy.json();
+  else {
+    const r = await fetch(`${spyUrl}&api_token=${token}`);
+    if (!r.ok) return json({ error: `EODHD answered ${r.status} for SPY's history.` }, 502, cors);
+    days = (await r.json()).map((x) => x.date);
+    if (cache) ctx?.waitUntil?.(cache.put(spyKey, new Response(JSON.stringify(days), { headers: { 'Cache-Control': 'public, max-age=3600' } })));
+  }
+  if (days.length < 260) return json({ error: 'Not enough trading days.' }, 502, cors);
+  const dates = RS_LAGS.map((k) => days[days.length - 1 - k]);
+  const key = new Request(`https://relay.cache/rs/${dates[0]}`);
+  if (cache && !url.searchParams.has('fresh')) {
+    const hit = await cache.match(key);
+    if (hit) return withCors(hit);
+  }
+  // the members
+  const tickers = [];
+  for (const which of ['sp500', 'sp400']) {
+    const r = await indexMembers(env, ctx, {}, new URL(`https://relay/index?which=${which}`));
+    if (!r.ok) return json({ error: `The ${which} members can't be read.` }, 502, cors);
+    tickers.push(...Object.keys((await r.json()).members || {}));
+  }
+  const list = [...new Set(tickers)];
+  const closes = new Map(); // ticker -> [c0, c63, c126, c189, c252]
+  for (let k = 0; k < dates.length; k++) {
+    const r = await fetch(`https://eodhd.com/api/eod-bulk-last-day/US?date=${dates[k]}&symbols=${encodeURIComponent(list.join(','))}&fmt=json&api_token=${token}`);
+    if (!r.ok) {
+      const why = r.status === 402 || r.status === 403 ? "your EODHD plan doesn't include bulk end-of-day prices" : `EODHD answered ${r.status}`;
+      return json({ error: `RS scores can't be worked out: ${why}.` }, 502, cors);
+    }
+    for (const x of await r.json()) {
+      const c = Number(x.adjusted_close) || Number(x.close);
+      if (!x.code || !(c > 0)) continue;
+      if (!closes.has(x.code)) closes.set(x.code, new Array(dates.length).fill(null));
+      closes.get(x.code)[k] = c;
+    }
+  }
+  const scores = {};
+  for (const [t, c] of closes) {
+    if (c.some((v) => v == null)) continue; // listed under a year
+    scores[t] = Math.round((0.4 * c[0] / c[1] + 0.2 * c[0] / c[2] + 0.2 * c[0] / c[3] + 0.2 * c[0] / c[4]) * 1e4) / 1e4;
+  }
+  if (Object.keys(scores).length < 500) return json({ error: `Only ${Object.keys(scores).length} members had a year of prices.` }, 502, cors);
+  const out = new Response(JSON.stringify({ asOf: dates[0], dates, universe: 'S&P 500 and S&P 400', scores }), {
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=172800' },
+  });
+  if (cache) ctx?.waitUntil?.(cache.put(key, out.clone()));
   return withCors(out);
 }

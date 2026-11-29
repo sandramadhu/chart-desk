@@ -63,6 +63,7 @@
         <div class="lg-cmp" id="lgCmp" hidden></div>
       </div>
       <div class="vol-legend" id="volLegend"></div>
+      <div class="vol-legend rs-legend" id="rsLegend" hidden></div>
       <div class="sel-bar" id="selBar" hidden></div>
       <form class="level-box" id="levelBox" hidden>
         <label for="levelInput">Line at price</label>
@@ -114,9 +115,12 @@
 
 <dialog id="searchDlg" class="dlg dlg-search" aria-labelledby="searchTitle">
   <div class="s-head"><h2 id="searchTitle">Open a chart</h2><button class="btn icon" id="searchClose" title="Close" data-icon="x"></button></div>
-  <label class="s-input"><span data-icon="search"></span><input id="searchInput" placeholder="Ticker or name" autocomplete="off" spellcheck="false" aria-label="Ticker or name"></label>
+  <div class="s-input"><span class="s-glass" data-icon="search"></span><input id="searchInput" placeholder="Search a ticker or company" autocomplete="off" spellcheck="false" aria-label="Ticker or company"><button type="button" class="s-clear" id="searchClear" title="Clear" aria-label="Clear" data-icon="x" hidden></button></div>
+  <div class="s-chips" id="searchChips" role="tablist" aria-label="Type">
+    <button data-type="" class="on">All</button><button data-type="stock">Stocks</button><button data-type="etf">ETFs</button><button data-type="index">Indexes</button><button data-type="crypto">Crypto</button><button data-type="forex">Forex</button>
+  </div>
   <div class="s-list" id="searchList" role="listbox"></div>
-  <p class="s-hint" id="searchHint"></p>
+  <div class="s-foot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> open</span><span id="searchAddHint"><kbd>⇧</kbd><kbd>↵</kbd> add to list</span><span><kbd>esc</kbd> close</span><span class="s-note" id="searchHint"></span></div>
 </dialog>
 
 <dialog id="settingsDlg" class="dlg" aria-labelledby="settingsTitle">
@@ -149,6 +153,7 @@
       <div class="ma-row"><span class="ma-lbl">Volume average</span><input type="number" name="volMa" min="2" max="200" aria-label="Volume average length"><span>bars</span></div>
       <div class="ma-row"><span class="ma-lbl">High volume</span><input type="number" name="volHigh" min="1" max="10" step="0.1" aria-label="High volume, times the average"><span>× average (lime when it closes in the upper half of its range)</span></div>
       <div class="ma-row"><span class="ma-lbl">Low volume</span><input type="number" name="volLow" min="0.05" max="1" step="0.05" aria-label="Low volume, times the average"><span>× average</span></div>
+      <label class="check"><input type="checkbox" name="rs"><span>RS line vs SPY and RS Rating (1 to 99, ranked among the S&amp;P 500 and S&amp;P 400) below the volume</span></label>
       <label class="check"><input type="checkbox" name="volLabels"><span>Label high-volume bars (volume, % above average, HV for the year's highest) and mark low-volume bars, on daily and weekly charts</span></label>
     </fieldset>
     <fieldset>

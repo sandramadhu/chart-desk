@@ -86,7 +86,7 @@ export class SampleProvider {
     }
     return out;
   }
-  async search(text) {
+  async search(text, { type = '' } = {}) {
     const q = String(text || '').trim().toLowerCase();
     return this.manifest.symbols.filter((s) => !q || s.code.toLowerCase().includes(q) || s.name.toLowerCase().includes(q));
   }
@@ -194,10 +194,13 @@ export class EodhdProvider {
     }
     return out;
   }
-  async search(text) {
+  async search(text, { type = '', exchange = '' } = {}) {
     const q = String(text || '').trim();
     if (!q) return [];
-    const rows = await this.get(`/api/search/${encodeURIComponent(q)}`, { limit: 15 });
+    const params = { limit: 20 };
+    if (type) params.type = type;
+    if (exchange) params.exchange = exchange;
+    const rows = await this.get(`/api/search/${encodeURIComponent(q)}`, params);
     return rows.map((r) => ({
       code: `${r.Code}.${r.Exchange}`, name: r.Name, exchange: r.Exchange, type: r.Type, currency: r.Currency,
     }));
