@@ -176,7 +176,10 @@ function createChart() {
     updateLegend(p);
   });
   if (location.hostname === 'localhost') window.chartDesk = { state, chart, candles, earningsMarks, drawings, get volMarks() { return volMarks; } }; // for local testing only
-  new ResizeObserver(() => positionVolLegend()).observe(host);
+  new ResizeObserver(() => {
+    positionVolLegend();
+    if (state.resetPending && host.clientWidth) requestAnimationFrame(() => { if (state.resetPending) resetChart(); });
+  }).observe(host);
 }
 const isPhone = () => window.matchMedia('(max-width: 640px)').matches;
 function sizePanes() {
@@ -302,12 +305,16 @@ function candleColors() {
 }
 /** Back to the default view: the latest bars for this timeframe (or the chosen range) and both price scales fitted. */
 function resetChart() {
+  // a hidden chart (the phone's Watchlist tab is showing) has no width to fit to: reset once it's on screen
+  if (!$('#chart').clientWidth || !chart.timeScale().width()) { state.resetPending = true; return; }
+  state.resetPending = false;
   resetPriceScale();
   if (state.bars.length) applyVisibleRange();
 }
 function resetPriceScale() {
   chart.priceScale('right').applyOptions({ autoScale: true });
   try { vol.priceScale().applyOptions({ autoScale: true }); } catch { /* no volume pane */ }
+  try { rsLine?.priceScale().applyOptions({ autoScale: true }); } catch { /* no RS pane */ }
 }
 function applyVisibleRange() {
   const bars = state.bars;
@@ -749,6 +756,7 @@ async function loadChart() {
     if (seq !== state.loadSeq) return;
     state.curRows = rows;
     setBars(buildBars(rows, tf, { kind: marketKind(metaOf(code)), adjusted: settings.adj }));
+    resetChart(); // every stock or timeframe opens on the reset view: the latest bars, both scales fitted
     hideMsg();
     renderBookOverlay();
     applyCompare();
