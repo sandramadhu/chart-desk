@@ -13,6 +13,8 @@
 const ROUTES = [/^\/api\/eod\/[^/]+$/, /^\/api\/intraday\/[^/]+$/, /^\/api\/real-time\/[^/]+$/, /^\/api\/search\/[^/]+$/];
 const PARAMS = new Set(['from', 'to', 'period', 'interval', 's', 'limit', 'type', 'order', 'exchange']);
 const TTL = { eod: 300, intraday: 60, 'real-time': 15, search: 86400 };
+const FEEDS = new Set(['us', 'us-quote', 'forex', 'crypto']);
+const WS_HOST = 'https://ws.eodhistoricaldata.com';
 
 function sameKey(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || !b) return false;
@@ -46,11 +48,17 @@ export default {
     if (!env.EODHD_API_TOKEN || !env.ACCESS_KEY) {
       return json({ error: 'The relay is missing EODHD_API_TOKEN or ACCESS_KEY. Set both in the Worker settings.' }, 500, cors);
     }
+    const url = new URL(request.url);
+    // Live prices: a browser can't put headers on a WebSocket, so the access key comes in the address.
+    const feed = url.pathname.match(/^\/ws\/([a-z-]+)$/);
+    if (feed) {
+      if (!sameKey(url.searchParams.get('key') || '', env.ACCESS_KEY)) return json({ error: 'Wrong access key.' }, 401, cors);
+      return stream(request, env, feed[1]);
+    }
     if (!sameKey(request.headers.get('X-Access-Key') || '', env.ACCESS_KEY)) {
       return json({ error: 'Wrong access key.' }, 401, cors);
     }
 
-    const url = new URL(request.url);
     if (!ROUTES.some((r) => r.test(url.pathname))) return json({ error: 'Unknown route.' }, 404, cors);
     const kind = url.pathname.split('/')[2];
 
@@ -95,3 +103,49 @@ export default {
     return out;
   },
 };
+
+/**
+ * Pass a live feed through: the page subscribes to symbols, EODHD streams each
+ * trade (or bid/ask for currencies) back. Only subscribe and unsubscribe
+ * messages go upstream.
+ */
+async function stream(request, env, feed) {
+  if ((request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') {
+    return json({ error: 'This address only accepts WebSocket connections.' }, 426, {});
+  }
+  if (!FEEDS.has(feed)) return json({ error: 'Unknown feed.' }, 404, {});
+  let up;
+  try {
+    up = await fetch(`${WS_HOST}/ws/${feed}?api_token=${encodeURIComponent(env.EODHD_API_TOKEN)}`, { headers: { Upgrade: 'websocket' } });
+  } catch {
+    return json({ error: "The relay couldn't reach EODHD's live feed." }, 502, {});
+  }
+  const upstream = up.webSocket;
+  if (!upstream) {
+    return json({ error: `EODHD refused the live feed (${up.status}). Your plan may not include it.` }, 502, {});
+  }
+  upstream.accept();
+  const [client, server] = Object.values(new WebSocketPair());
+  server.accept();
+  let open = true;
+  const closeBoth = (code, reason) => {
+    if (!open) return;
+    open = false;
+    try { server.close(code, reason); } catch { /* already closed */ }
+    try { upstream.close(code, reason); } catch { /* already closed */ }
+  };
+  server.addEventListener('message', (e) => {
+    try {
+      const m = JSON.parse(e.data);
+      if ((m.action === 'subscribe' || m.action === 'unsubscribe') && typeof m.symbols === 'string' && m.symbols.length < 2000) {
+        upstream.send(JSON.stringify({ action: m.action, symbols: m.symbols }));
+      }
+    } catch { /* ignore anything else */ }
+  });
+  upstream.addEventListener('message', (e) => { try { server.send(e.data); } catch { closeBoth(1011, 'relay error'); } });
+  server.addEventListener('close', () => closeBoth(1000, 'page closed'));
+  upstream.addEventListener('close', (e) => closeBoth(1000, `EODHD closed the feed${e.reason ? ': ' + e.reason : ''}`.slice(0, 120)));
+  server.addEventListener('error', () => closeBoth(1011, 'page error'));
+  upstream.addEventListener('error', () => closeBoth(1011, 'EODHD feed error'));
+  return new Response(null, { status: 101, webSocket: client });
+}
