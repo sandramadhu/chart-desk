@@ -7,6 +7,7 @@
 #   CHARTS_ACCESS_KEY      a password you make up; you type it once in the page's Settings
 #   CLOUDFLARE_API_TOKEN   a Cloudflare token from the "Edit Cloudflare Workers" template
 #   CLOUDFLARE_ACCOUNT_ID  your Cloudflare account ID
+#   FINNHUB_API_KEY        optional: Finnhub API key, for live prices
 # And once: Settings > Pages > Build and deployment > Source: GitHub Actions.
 name: deploy
 
@@ -33,6 +34,7 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       EODHD_API_KEY: ${{ secrets.EODHD_API_KEY }}
       CHARTS_ACCESS_KEY: ${{ secrets.CHARTS_ACCESS_KEY }}
+      FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
     steps:
       - name: Check the secrets are set
         run: |
@@ -55,6 +57,11 @@ jobs:
           npx --yes wrangler@4.158.0 deploy --var "ALLOWED_ORIGINS:$origin"
           printf '%s' "$EODHD_API_KEY" | npx --yes wrangler@4.158.0 secret put EODHD_API_TOKEN
           printf '%s' "$CHARTS_ACCESS_KEY" | npx --yes wrangler@4.158.0 secret put ACCESS_KEY
+          if [ -n "$FINNHUB_API_KEY" ]; then
+            printf '%s' "$FINNHUB_API_KEY" | npx --yes wrangler@4.158.0 secret put FINNHUB_API_KEY
+          else
+            echo "::notice::No FINNHUB_API_KEY secret: the page shows EODHD's delayed prices only."
+          fi
       - name: Find the relay's address
         id: url
         run: |

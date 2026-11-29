@@ -107,10 +107,11 @@
     <fieldset>
       <legend>Price data</legend>
       <label class="radio"><input type="radio" name="source" value="sample"><span><b>Sample data</b><small>Real EODHD history for 8 symbols, bundled with the app. Prices don't update.</small></span></label>
-      <label class="radio"><input type="radio" name="source" value="eodhd"><span><b>EODHD through your relay</b><small>Any symbol EODHD covers. Quotes refresh every minute; how fresh they are depends on your plan.</small></span></label>
+      <label class="radio"><input type="radio" name="source" value="eodhd"><span><b>EODHD through your relay</b><small>Any symbol EODHD covers. History and delayed quotes from EODHD; live trades from Finnhub when the relay has a Finnhub key.</small></span></label>
       <fieldset class="sub" id="eodhdFields">
         <label>Relay address<input name="relayUrl" type="url" placeholder="https://chart-relay.your-name.workers.dev" autocomplete="off" spellcheck="false"></label>
         <label>Access key<input name="accessKey" type="password" autocomplete="off" placeholder="The ACCESS_KEY you set on the relay"></label>
+        <label class="check"><input type="checkbox" name="live"><span>Stream live prices from Finnhub (US stocks, currencies, crypto)</span></label>
         <div class="row"><button type="button" class="btn" id="testBtn">Test connection</button><span class="test-result" id="testResult" aria-live="polite"></span></div>
         <small class="note">Leave the address empty when the relay serves this page. The access key is saved only in this browser.</small>
       </fieldset>

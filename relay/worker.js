@@ -9,6 +9,7 @@
 //   EODHD_API_TOKEN  secret  your EODHD API key
 //   ACCESS_KEY       secret  a password of your choosing; the page sends it with each request
 //   ALLOWED_ORIGINS  text    the page's origin, e.g. https://your-name.github.io (comma-separated for several)
+//   FINNHUB_API_KEY  secret, optional: Finnhub key for live prices
 
 const ROUTES = [/^\/api\/eod\/[^/]+$/, /^\/api\/intraday\/[^/]+$/, /^\/api\/real-time\/[^/]+$/, /^\/api\/search\/[^/]+$/];
 const PARAMS = new Set(['from', 'to', 'period', 'interval', 's', 'limit', 'type', 'order', 'exchange']);
@@ -50,6 +51,11 @@ export default {
     }
     const url = new URL(request.url);
     // Live prices: a browser can't put headers on a WebSocket, so the access key comes in the address.
+    const live = url.pathname === '/live' ? [url.pathname] : null;
+    if (live) {
+      if (!sameKey(url.searchParams.get('key') || '', env.ACCESS_KEY)) return json({ error: 'Wrong access key.' }, 401, cors);
+      return finnhub(request, env);
+    }
     const feed = url.pathname.match(/^\/ws\/([a-z-]+)$/);
     if (feed) {
       if (!sameKey(url.searchParams.get('key') || '', env.ACCESS_KEY)) return json({ error: 'Wrong access key.' }, 401, cors);
@@ -147,5 +153,54 @@ async function stream(request, env, feed) {
   upstream.addEventListener('close', (e) => closeBoth(1000, `EODHD closed the feed${e.reason ? ': ' + e.reason : ''}`.slice(0, 120)));
   server.addEventListener('error', () => closeBoth(1011, 'page error'));
   upstream.addEventListener('error', () => closeBoth(1011, 'EODHD feed error'));
+  return new Response(null, { status: 101, webSocket: client });
+}
+
+/**
+ * Finnhub's live trades. The relay connects with FINNHUB_API_KEY, so the page
+ * never sees it; the page only subscribes and unsubscribes symbols.
+ * Problems reach the page as Finnhub-style error messages, because a browser
+ * can't read the body of a refused WebSocket.
+ */
+async function finnhub(request, env) {
+  if ((request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') {
+    return json({ error: 'This address only accepts WebSocket connections.' }, 426, {});
+  }
+  const [client, server] = Object.values(new WebSocketPair());
+  server.accept();
+  const fail = (msg) => {
+    try { server.send(JSON.stringify({ type: 'error', msg })); server.close(1000, msg.slice(0, 120)); } catch { /* closed */ }
+    return new Response(null, { status: 101, webSocket: client });
+  };
+  if (!env.FINNHUB_API_KEY) return fail('relay-no-key');
+  let up;
+  try {
+    up = await fetch(`https://ws.finnhub.io/?token=${encodeURIComponent(env.FINNHUB_API_KEY)}`, { headers: { Upgrade: 'websocket' } });
+  } catch {
+    return fail("The relay couldn't reach Finnhub.");
+  }
+  const upstream = up.webSocket;
+  if (!upstream) return fail(up.status === 401 || up.status === 403 ? 'finnhub-refused' : `Finnhub refused the connection (${up.status}).`);
+  upstream.accept();
+  let open = true;
+  const closeBoth = (code, reason) => {
+    if (!open) return;
+    open = false;
+    try { server.close(code, reason); } catch { /* closed */ }
+    try { upstream.close(code, reason); } catch { /* closed */ }
+  };
+  server.addEventListener('message', (e) => {
+    try {
+      const m = JSON.parse(e.data);
+      if ((m.type === 'subscribe' || m.type === 'unsubscribe') && typeof m.symbol === 'string' && /^[A-Za-z0-9:._\-^/]{1,40}$/.test(m.symbol)) {
+        upstream.send(JSON.stringify({ type: m.type, symbol: m.symbol }));
+      }
+    } catch { /* ignore anything else */ }
+  });
+  upstream.addEventListener('message', (e) => { try { server.send(e.data); } catch { closeBoth(1011, 'relay error'); } });
+  server.addEventListener('close', () => closeBoth(1000, 'page closed'));
+  upstream.addEventListener('close', (e) => closeBoth(1000, `Finnhub closed the feed${e.reason ? ': ' + e.reason : ''}`.slice(0, 120)));
+  server.addEventListener('error', () => closeBoth(1011, 'page error'));
+  upstream.addEventListener('error', () => closeBoth(1011, 'Finnhub feed error'));
   return new Response(null, { status: 101, webSocket: client });
 }

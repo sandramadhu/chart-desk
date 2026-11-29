@@ -24,11 +24,14 @@ the chart), loaded from jsDelivr. Text uses TradingView's font stack: SF Pro on 
 
 ## Data
 
-The page reads EODHD through the relay: US stocks and ETFs (`SPY`), currencies (`EURUSD.FOREX`), coins
-(`BTC-USD.CC`) and anything else EODHD covers. The watchlist and the open chart refresh every minute from EODHD's
-real-time endpoint, one request per symbol; EODHD describes its US stock prices there as delayed (about 15 minutes).
-Intraday history is 45 days of 5-minute bars and two years of hourly bars. The relay caches answers briefly to save
-requests.
+- **History and delayed quotes: EODHD**, through the relay: US stocks and ETFs (`SPY`), currencies (`EURUSD.FOREX`),
+  coins (`BTC-USD.CC`) and anything else EODHD covers. The watchlist and the open chart refresh every minute from
+  EODHD's real-time endpoint, which EODHD describes as delayed (about 15 minutes) for US stocks. Intraday history is
+  45 days of 5-minute bars and two years of hourly bars.
+- **Live trades: Finnhub** (optional, free tier), through the relay. Each trade updates the open chart's last candle,
+  the watchlist and the details panel as it arrives, for up to 50 symbols: US stocks, currencies (OANDA) and coins
+  (Coinbase). US trades count only during the regular session (9:30 to 16:00 ET). Volume for the newest bars fills in
+  when EODHD's history catches up. Symbols Finnhub doesn't carry stay on EODHD's delayed quotes.
 
 Without a relay the page uses sample data in `sample/` (git-ignored), made by `node tools/fetch-sample.mjs` with
 EODHD's public demo key.
@@ -39,7 +42,8 @@ EODHD's public demo key.
    Under **My Profile → API Tokens**, create a token from the **Edit Cloudflare Workers** template. Note the token and
    your **Account ID** (on the Workers & Pages overview).
 2. **This repository's secrets** (Settings → Secrets and variables → Actions → New repository secret):
-   `EODHD_API_KEY`, `CHARTS_ACCESS_KEY` (a password you make up), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`.
+   `EODHD_API_KEY`, `CHARTS_ACCESS_KEY` (a password you make up), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`,
+   and optionally `FINNHUB_API_KEY` for live trades.
 3. **Pages.** Settings → Pages → Build and deployment → Source: **GitHub Actions**.
 4. **Run it.** Actions → deploy → Run workflow (or push to `main`). The relay deploys first, then the page, at
    `https://<your-name>.github.io/<repository>/`.
@@ -48,6 +52,9 @@ EODHD's public demo key.
 The page is public, like every GitHub Pages site on the free plan. The EODHD key never reaches it: it lives in the
 repository's secrets and the Worker, and the Worker answers only requests that carry your access key and come from
 your `github.io` address.
+
+To check the live feeds, run Actions → check → Run workflow: it connects to Finnhub directly and through the relay
+and prints what comes back (never the keys).
 
 ## Run it on your computer
 

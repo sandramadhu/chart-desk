@@ -4,6 +4,7 @@ import { buildBars, sma, ema, atr, tzOffset, localTz } from './bars.js';
 import { marketKind, marketStatus } from './market.js';
 import { Drawings, COLOR_KEYS, withAlpha } from './drawings.js';
 import { icon, hydrateIcons } from './icons.js';
+import { LiveFeed } from './live.js';
 
 const LC = window.LightweightCharts;
 const $ = (s, r = document) => r.querySelector(s);
@@ -14,7 +15,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 // ---------------------------------------------------------------- settings
 const DEFAULTS = {
   source: 'sample', relayUrl: '', accessKey: '', tz: 'local', adj: true, theme: 'auto', tf: 'D',
-  ma1: { on: true, type: 'EMA', len: 20 }, ma2: { on: true, type: 'SMA', len: 50 }, volMa: 20, panel: true,
+  ma1: { on: true, type: 'EMA', len: 20 }, ma2: { on: true, type: 'SMA', len: 50 }, volMa: 20, panel: true, live: true,
 };
 const saved = store.get('settings', {});
 const settings = { ...DEFAULTS, ...saved, ma1: { ...DEFAULTS.ma1, ...saved.ma1 }, ma2: { ...DEFAULTS.ma2, ...saved.ma2 } };
@@ -35,6 +36,7 @@ const state = {
   provider: null, code: null, tf: TIMEFRAMES[settings.tf] ? settings.tf : 'D', bars: [], daily: null,
   meta: store.get('meta', {}), quotes: new Map(), lastVol: new Map(), lists: null, sort: { key: null, dir: -1 },
   range: null, loadSeq: 0, detailSeq: 0, srcError: null, quoteAt: null,
+  live: null, liveAt: new Map(), curRows: null, curDaily: null, hovering: false, hasVol: false,
 };
 
 // ---------------------------------------------------------------- formatting
@@ -142,7 +144,7 @@ function createChart() {
     onSelect: renderSelBar, onMode: renderTools, onChange: () => { $('#undoBtn').disabled = !drawings.canUndo(); },
   });
 
-  chart.subscribeCrosshairMove((p) => updateLegend(p));
+  chart.subscribeCrosshairMove((p) => { state.hovering = !!p.point; updateLegend(p); });
   new ResizeObserver(() => positionVolLegend()).observe(host);
 }
 function sizePanes() {
@@ -188,6 +190,7 @@ function setBars(bars, { keepRange = false } = {}) {
   const volDown = withAlpha(TH.down, 0.45);
   candles.setData(bars.map((b, i) => ({ time: times[i], open: b.open, high: b.high, low: b.low, close: b.close })));
   const hasVol = bars.some((b) => b.volume > 0);
+  state.hasVol = hasVol;
   vol.setData(hasVol ? bars.map((b, i) => ({ time: times[i], value: b.volume, color: b.close >= b.open ? volUp : volDown })) : []);
   const vma = sma(bars.map((b) => b.volume), settings.volMa);
   volMa.setData(hasVol ? bars.map((b, i) => (vma[i] == null ? { time: times[i] } : { time: times[i], value: vma[i] })) : []);
@@ -269,11 +272,18 @@ function renderSourcePill() {
     el.textContent = 'EODHD offline';
     el.className = 'pill pill-err';
     el.title = state.srcError;
+  } else if (state.live?.carries(state.code) && state.live.state.status === 'live') {
+    el.textContent = 'Live';
+    el.className = 'pill pill-live';
+    el.title = isLive(state.code)
+      ? 'Trades stream from Finnhub. Volume and history come from EODHD.'
+      : 'Connected to Finnhub; no trades right now (the market may be closed).';
   } else {
     const q = state.quotes.get(state.code);
-    el.textContent = q?.time ? `EODHD, as of ${fmtWhen(q.time).split(', ')[1]}` : 'EODHD';
+    const err = state.live?.carries(state.code) && state.live.state.status === 'error' ? state.live.state.message + ' ' : '';
+    el.textContent = q?.time ? `Delayed, as of ${fmtWhen(q.time).split(', ')[1]}` : 'Delayed';
     el.className = 'pill pill-src';
-    el.title = 'Quotes refresh every minute. Delay depends on your EODHD plan.';
+    el.title = `${err}EODHD quotes, refreshed every minute.`;
   }
 }
 
@@ -286,6 +296,7 @@ async function loadChart() {
   try {
     const rows = await state.provider.raw(code, tf.src);
     if (seq !== state.loadSeq) return;
+    state.curRows = rows;
     setBars(buildBars(rows, tf, { kind: marketKind(metaOf(code)), adjusted: settings.adj }));
     hideMsg();
   } catch (err) {
@@ -302,6 +313,7 @@ async function loadDetails() {
   try {
     const rows = await state.provider.raw(code, 'd');
     if (seq !== state.detailSeq) return;
+    state.curDaily = rows;
     state.daily = buildBars(rows, TIMEFRAMES.D, { kind: marketKind(metaOf(code)), adjusted: settings.adj });
   } catch {
     state.daily = [];
@@ -320,7 +332,10 @@ async function selectSymbol(code, { fromList = false } = {}) {
   if (!code) return;
   state.code = code;
   store.set('code.' + state.provider.kind, code);
+  state.curRows = null;
+  state.curDaily = null;
   drawings.setSymbol(code);
+  updateLiveCodes();
   renderWatchlist();
   if (!fromList) scrollRowIntoView();
   await Promise.all([loadChart(), loadDetails(), ensureMeta(code)]);
@@ -346,14 +361,26 @@ async function pollQuotes() {
   const prov = state.provider;
   if (!prov) return;
   const codes = [...new Set([...activeList().codes, state.code].filter(Boolean))];
+  updateLiveCodes();
   try {
     const qs = await prov.quotes(codes);
     if (prov !== state.provider) return;
     state.srcError = null;
     for (const q of qs) {
+      const cur = state.quotes.get(q.code);
+      if (cur && isLive(q.code)) {
+        // A live trade is newer than EODHD's delayed quote: keep its price, take the day's figures.
+        Object.assign(cur, { prevClose: q.prevClose, open: q.open, volume: q.volume });
+        if (Number.isFinite(q.high)) cur.high = Math.max(cur.high, q.high);
+        if (Number.isFinite(q.low)) cur.low = Math.min(cur.low, q.low);
+        cur.change = cur.price - cur.prevClose;
+        cur.changeP = (cur.change / cur.prevClose) * 100;
+        continue;
+      }
       state.quotes.set(q.code, q);
       if (q.code === state.code && prov.live) await applyLive(q);
     }
+    if (isLive(state.code)) await refreshHistory();
   } catch (err) {
     if (prov !== state.provider) return;
     if (!state.srcError) toast(err.message || String(err));
@@ -421,6 +448,132 @@ async function applyLive(q) {
   } catch { /* the next poll tries again */ }
 }
 
+// ---------------------------------------------------------------- live trades (Finnhub)
+const isLive = (code) => Date.now() - (state.liveAt.get(code) || 0) < 120e3;
+function updateLiveCodes() {
+  if (state.live && state.lists) state.live.setCodes([state.code, ...activeList().codes].filter(Boolean));
+}
+const liveDirty = new Set();
+let flushTimer = null;
+let lastPanels = 0;
+const shownLiveErrors = new Set();
+function onLiveStatus(st) {
+  renderSourcePill();
+  if (st.status === 'error' && !shownLiveErrors.has(st.message)) {
+    shownLiveErrors.add(st.message);
+    toast(st.message);
+  }
+}
+function onTrade(code, price, volume, t) {
+  const kind = marketKind(metaOf(code));
+  if (kind === 'us' && !marketStatus('us').open) return; // bars and changes cover the regular session
+  state.liveAt.set(code, Date.now());
+  let q = state.quotes.get(code);
+  if (!q) {
+    q = { code, price, prevClose: NaN, change: NaN, changeP: NaN, open: price, high: price, low: price, volume: 0, time: t };
+    state.quotes.set(code, q);
+  }
+  q.price = price;
+  q.time = t;
+  q.high = Number.isFinite(q.high) ? Math.max(q.high, price) : price;
+  q.low = Number.isFinite(q.low) ? Math.min(q.low, price) : price;
+  if (Number.isFinite(q.prevClose)) {
+    q.change = price - q.prevClose;
+    q.changeP = (q.change / q.prevClose) * 100;
+  }
+  if (code === state.code) foldTrade(code, price, t);
+  liveDirty.add(code);
+  if (!flushTimer) flushTimer = setTimeout(flushLive, 250);
+}
+/** Put a trade into the open chart's cached rows: today's daily bar and the current intraday bar. */
+function foldTrade(code, price, t) {
+  const kind = marketKind(metaOf(code));
+  const d = state.curDaily;
+  if (d?.length) {
+    const dayT = kind === 'us'
+      ? Math.floor((t + tzOffset(t, 'America/New_York')) / 86400) * 86400
+      : Math.floor(t / 86400) * 86400;
+    const last = d[d.length - 1];
+    if (last.time === dayT) {
+      last.high = Math.max(last.high, price);
+      last.low = Math.min(last.low, price);
+      last.close = price;
+      last.adj = price;
+    } else if (dayT > last.time) {
+      d.push({ time: dayT, open: price, high: price, low: price, close: price, volume: 0, adj: price });
+    }
+  }
+  const tf = TIMEFRAMES[state.tf];
+  const rows = state.curRows;
+  if (tf.intraday && rows?.length) {
+    const sec = tf.src === '5m' ? 300 : 3600;
+    const lastR = rows[rows.length - 1];
+    const off = lastR.time % sec;
+    const bucket = Math.floor((t - off) / sec) * sec + off;
+    if (bucket === lastR.time) {
+      lastR.high = Math.max(lastR.high, price);
+      lastR.low = Math.min(lastR.low, price);
+      lastR.close = price;
+    } else if (bucket > lastR.time) {
+      rows.push({ time: bucket, open: price, high: price, low: price, close: price, volume: 0 });
+    }
+  }
+}
+function flushLive() {
+  flushTimer = null;
+  if (liveDirty.has(state.code)) redrawLastBar();
+  liveDirty.clear();
+  renderWatchlist();
+  if (Date.now() - lastPanels > 1000) {
+    lastPanels = Date.now();
+    if (state.curDaily) state.daily = buildBars(state.curDaily, TIMEFRAMES.D, { kind: marketKind(metaOf(state.code)), adjusted: settings.adj });
+    renderDetails();
+    renderSourcePill();
+  }
+}
+/** Redraw only the newest bar (and its averages) when that's all a trade changed. */
+function redrawLastBar() {
+  const tf = TIMEFRAMES[state.tf];
+  const rows = tf.src === 'd' ? state.curDaily || state.curRows : state.curRows;
+  if (!rows?.length) return;
+  const bars = buildBars(rows, tf, { kind: marketKind(metaOf(state.code)), adjusted: settings.adj });
+  const n = state.bars.length;
+  if (!n || bars.length < n || bars.length > n + 1 || bars[n - 1].time !== state.bars[n - 1].time) {
+    const range = chart.timeScale().getVisibleLogicalRange();
+    setBars(bars, { keepRange: true });
+    if (range) chart.timeScale().setVisibleLogicalRange(range);
+    return;
+  }
+  state.bars = bars;
+  const b = bars[bars.length - 1];
+  const time = tf.intraday ? b.time + tzOffset(b.time, tzName()) : b.time;
+  candles.update({ time, open: b.open, high: b.high, low: b.low, close: b.close });
+  if (state.hasVol) vol.update({ time, value: b.volume, color: withAlpha(b.close >= b.open ? TH.up : TH.down, 0.45) });
+  const closes = bars.map((x) => x.close);
+  state.maVals = [settings.ma1, settings.ma2].map((cfg) => (cfg.on ? avg(cfg.type)(closes, cfg.len) : []));
+  [ma1, ma2].forEach((s, j) => {
+    const v = state.maVals[j][bars.length - 1];
+    if (v != null) s.update({ time, value: v });
+  });
+  drawings.refresh();
+  if (!state.hovering) updateLegend(null);
+}
+/** Every minute while streaming, pick up EODHD's newer history (fuller volume); live bars past it are kept. */
+async function refreshHistory() {
+  const prov = state.provider;
+  const code = state.code;
+  const tf = TIMEFRAMES[state.tf];
+  try {
+    const [rows, d] = await Promise.all([prov.raw(code, tf.src), prov.raw(code, 'd')]);
+    if (code !== state.code || (rows === state.curRows && d === state.curDaily)) return;
+    state.curRows = rows;
+    state.curDaily = d;
+    const range = chart.timeScale().getVisibleLogicalRange();
+    setBars(buildBars(tf.src === 'd' ? d : rows, tf, { kind: marketKind(metaOf(code)), adjusted: settings.adj }), { keepRange: true });
+    if (range) chart.timeScale().setVisibleLogicalRange(range);
+  } catch { /* next minute */ }
+}
+
 // ---------------------------------------------------------------- watchlists
 function loadLists() {
   const key = 'lists.' + state.provider.kind;
@@ -473,7 +626,7 @@ function renderWatchlist() {
     if (q) prevPrice.set(code, q.price);
     const st = marketStatus(marketKind(metaOf(code)));
     return `<div class="wl-row${code === state.code ? ' sel' : ''}${flash}" role="option" aria-selected="${code === state.code}" data-code="${esc(code)}" tabindex="-1" title="${esc(metaOf(code).name)}">
-      <span class="wl-sym">${avatar(code)}<span class="wl-tk">${esc(ticker(code))}</span><i class="mkt-dot ${st.open ? 'open' : ''}" title="${st.open ? 'Market open' : 'Market closed'}"></i></span>
+      <span class="wl-sym">${avatar(code)}<span class="wl-tk">${esc(ticker(code))}</span><i class="mkt-dot ${st.open ? 'open' : ''}${isLive(code) ? ' live' : ''}" title="${isLive(code) ? 'Live' : st.open ? 'Market open' : 'Market closed'}"></i></span>
       <span class="num">${q ? fmtNum(q.price, p) : '—'}</span>
       <span class="num ${dirClass(q?.change)}">${q ? fmtSigned(q.change, p) : ''}</span>
       <span class="num ${dirClass(q?.change)}">${q ? fmtPct(q.changeP) : ''}</span>
@@ -834,6 +987,7 @@ function openSettings(message) {
   f.source.value = settings.source;
   f.relayUrl.value = settings.relayUrl;
   f.accessKey.value = settings.accessKey;
+  f.live.checked = settings.live !== false;
   f.tz.value = ['local', 'America/Los_Angeles', 'America/New_York', 'UTC'].includes(settings.tz) ? settings.tz : 'local';
   for (const k of ['ma1', 'ma2']) {
     f[k + 'on'].checked = settings[k].on;
@@ -873,10 +1027,11 @@ $('#testBtn').addEventListener('click', async () => {
 $('#settingsForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.currentTarget;
-  const before = JSON.stringify([settings.source, settings.relayUrl, settings.accessKey]);
+  const before = JSON.stringify([settings.source, settings.relayUrl, settings.accessKey, settings.live]);
   settings.source = f.source.value;
   settings.relayUrl = f.relayUrl.value.trim();
   settings.accessKey = f.accessKey.value.trim();
+  settings.live = f.live.checked;
   settings.tz = f.tz.value;
   for (const k of ['ma1', 'ma2']) {
     settings[k] = { on: f[k + 'on'].checked, type: f[k + 'type'].value, len: clampInt(f[k + 'len'].value, 2, 400, settings[k].len) };
@@ -884,7 +1039,7 @@ $('#settingsForm').addEventListener('submit', async (e) => {
   settings.volMa = clampInt(f.volMa.value, 2, 200, settings.volMa);
   saveSettings();
   $('#settingsDlg').close();
-  if (JSON.stringify([settings.source, settings.relayUrl, settings.accessKey]) !== before) await startProvider();
+  if (JSON.stringify([settings.source, settings.relayUrl, settings.accessKey, settings.live]) !== before) await startProvider();
   else { setBars(state.bars, { keepRange: true }); renderDetails(); renderWatchlist(); }
 });
 $('#settingsCancel').addEventListener('click', () => $('#settingsDlg').close());
@@ -1026,6 +1181,8 @@ function onKey(e) {
 // ---------------------------------------------------------------- start
 async function startProvider() {
   clearTimeout(pollTimer);
+  state.live?.stop();
+  state.live = null;
   if (settings.source === 'eodhd' && !settings.accessKey) {
     showMsg('Enter your relay access key in Settings to load prices.', 'error');
     openSettings('Enter the access key you set for the relay (CHARTS_ACCESS_KEY) to load prices.');
@@ -1046,6 +1203,9 @@ async function startProvider() {
   state.provider = prov;
   state.providerMeta = prov.meta();
   loadLists();
+  if (prov.kind === 'eodhd' && settings.live) {
+    state.live = new LiveFeed({ base: prov.base, key: settings.accessKey, onTrade, onStatus: onLiveStatus });
+  }
   const remembered = store.get('code.' + prov.kind, null);
   const codes = activeList().codes;
   renderWatchlist();

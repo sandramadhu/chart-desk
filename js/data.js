@@ -140,6 +140,7 @@ export class EodhdProvider {
     const hit = this.cache.get(key);
     const ttl = res === 'd' ? 15 * 60e3 : 3 * 60e3;
     if (hit && Date.now() - hit.at < ttl) return hit.p;
+    const previous = hit?.p;
     const now = Math.floor(Date.now() / 1000);
     const p = (res === 'd'
       ? this.get(`/api/eod/${encodeURIComponent(code)}`, { period: 'd', from: '1995-01-01' }).then((rows) =>
@@ -154,8 +155,12 @@ export class EodhdProvider {
           time: num(r.timestamp), open: num(r.open), high: num(r.high), low: num(r.low),
           close: num(r.close), volume: num(r.volume) || 0,
         })).filter(validRow)))
-      .then((rows) => {
+      .then(async (rows) => {
         if (!rows.length) throw new Error(`EODHD has no ${res === 'd' ? 'daily' : res} prices for ${code}.`);
+        // Bars built from live trades after EODHD's latest stay until EODHD catches up.
+        const old = previous ? await previous.catch(() => null) : null;
+        const lastT = rows[rows.length - 1].time;
+        if (old) for (const r of old) if (r.time > lastT) rows.push(r);
         return rows;
       });
     p.catch(() => this.cache.delete(key));

@@ -1,4 +1,4 @@
-# Checks that your EODHD plan streams live prices, directly and through the relay.
+# Checks the live price feeds (Finnhub, and EODHD's if your plan has it), directly and through the relay.
 # Actions > check > Run workflow. The log shows what each feed sends, never your keys.
 name: check
 
@@ -17,6 +17,7 @@ jobs:
       CHARTS_ACCESS_KEY: ${{ secrets.CHARTS_ACCESS_KEY }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

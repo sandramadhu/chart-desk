@@ -233,6 +233,8 @@ button { cursor: pointer; }
 .pill-open { background: color-mix(in srgb, var(--up) 14%, transparent); color: var(--up); }
 .pill-closed { background: var(--surface-3); color: var(--muted); }
 .pill-src { background: var(--accent-soft); color: var(--accent); }
+.pill-live { background: color-mix(in srgb, var(--up) 14%, transparent); color: var(--up); gap: 6px; }
+.pill-live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: pulse 1.6s ease-in-out infinite; }
 .pill-err { background: color-mix(in srgb, var(--down) 14%, transparent); color: var(--down); }
 .lg-ohlc, .vol-legend {
   display: flex;
@@ -381,6 +383,8 @@ button { cursor: pointer; }
 .wl-tk { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mkt-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; display: inline-block; }
 .mkt-dot.open { background: var(--up); }
+.mkt-dot.live { background: var(--up); animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
 .wl-x {
   position: absolute;
   right: 2px;
@@ -534,6 +538,8 @@ input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 
 .dlg .radio small { color: var(--muted); font-size: 12px; }
 .dlg .sub { padding: 12px; margin-left: 24px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
 .dlg .sub.dim { opacity: .5; }
+.dlg .check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); font-size: 13px; }
+.dlg .check input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
 .dlg .row { justify-content: flex-start; }
 .note { color: var(--faint); font-size: 12px; }
 .test-result { font-size: 12px; color: var(--muted); }
