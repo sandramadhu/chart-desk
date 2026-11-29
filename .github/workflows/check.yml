@@ -4,6 +4,11 @@ name: check
 
 on:
   workflow_dispatch:
+    inputs:
+      soak:
+        description: Hold BTC open on the live feed for 4 minutes and report how long it lasted and why it closed
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -11,7 +16,7 @@ permissions:
 jobs:
   stream:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     env:
       EODHD_API_KEY: ${{ secrets.EODHD_API_KEY }}
       CHARTS_ACCESS_KEY: ${{ secrets.CHARTS_ACCESS_KEY }}
@@ -29,9 +34,23 @@ jobs:
             "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain' || true)
           name=$(sed -n 's/^name = "\(.*\)"/\1/p' relay/wrangler.toml)
           if [ -n "$sub" ] && [ "$sub" != "null" ]; then echo "RELAY_URL=https://$name.$sub.workers.dev" >> "$GITHUB_ENV"; fi
+      - name: Soak the live feed (BTC for 4 minutes) with the relay's Cloudflare log
+        if: inputs.soak
+        working-directory: relay
+        run: |
+          # Cloudflare's log for the relay: only each request's outcome (ok, exceededCpu, canceled...), path and exceptions.
+          npx --yes wrangler@4.158.0 tail --format json > ../tail.json 2>/dev/null &
+          tail_pid=$!
+          sleep 8
+          (cd .. && node tools/soak-stream.mjs)
+          sleep 5; kill $tail_pid 2>/dev/null || true
+          jq -c 'select(.event.request.url? // "" | contains("/live")) | {outcome, cpuTime, wallTime, exceptions: [.exceptions[]?.message], at: (.eventTimestamp/1000 | todate)}' ../tail.json 2>/dev/null | tail -20 || true
+          rm -f ../tail.json
       - name: Check the live feeds
+        if: ${{ !inputs.soak }}
         run: node tools/check-stream.mjs
       - name: Check the books
+        if: ${{ !inputs.soak }}
         # Prints only whether the relay read your books and how many; never their contents.
         run: |
           [ -n "$RELAY_URL" ] || { echo "No relay address."; exit 0; }
@@ -43,6 +62,7 @@ jobs:
           fi
           rm -f book.json
       - name: Check earnings dates and the next-up data
+        if: ${{ !inputs.soak }}
         # Earnings dates are public; prints one example. The next-up check prints only sizes and dates.
         run: |
           [ -n "$RELAY_URL" ] || exit 0
