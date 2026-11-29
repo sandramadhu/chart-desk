@@ -15,9 +15,9 @@
 //   BOOK_CONFIG      text, optional: its sigrunner config file (default config.github.toml), for strategy names
 
 const ROUTES = [/^\/api\/eod\/[^/]+$/, /^\/api\/intraday\/[^/]+$/, /^\/api\/real-time\/[^/]+$/, /^\/api\/search\/[^/]+$/,
-  /^\/api\/calendar\/earnings$/];
-const PARAMS = new Set(['from', 'to', 'period', 'interval', 's', 'limit', 'type', 'order', 'exchange', 'symbols']);
-const TTL = { eod: 300, intraday: 60, 'real-time': 15, search: 86400, calendar: 21600 };
+  /^\/api\/calendar\/earnings$/, /^\/api\/fundamentals\/[^/]+$/];
+const PARAMS = new Set(['from', 'to', 'period', 'interval', 's', 'limit', 'type', 'order', 'exchange', 'symbols', 'filter']);
+const TTL = { eod: 300, intraday: 60, 'real-time': 15, search: 86400, calendar: 21600, fundamentals: 43200 };
 const FEEDS = new Set(['us', 'us-quote', 'forex', 'crypto']);
 const WS_HOST = 'https://ws.eodhistoricaldata.com';
 
