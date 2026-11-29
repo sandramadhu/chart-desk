@@ -156,7 +156,8 @@ function createChart() {
     onSelect: renderSelBar, onMode: renderTools, onChange: () => { $('#undoBtn').disabled = !drawings.canUndo(); },
   });
 
-  chart.subscribeCrosshairMove((p) => { state.hovering = !!p.point; updateLegend(p); });
+  chart.subscribeCrosshairMove((p) => { state.hovering = !!p.point; updateLegend(p); renderFillTip(p); });
+  if (location.hostname === 'localhost') window.chartDesk = { state, chart, candles }; // for local testing only
   new ResizeObserver(() => positionVolLegend()).observe(host);
 }
 function sizePanes() {
@@ -839,6 +840,7 @@ function renderBookOverlay() {
   const tz = tzName();
   const shift = tf.intraday ? (t) => t + tzOffset(t, tz) : (t) => t;
   const list = [];
+  state.fillsAt = new Map(); // bar index -> the fills on that bar, for the hover card
   for (const f of fillsOf(state.book, state.code)) {
     const day = etDay(f.t);
     let i;
@@ -849,16 +851,80 @@ function renderBookOverlay() {
       for (let k = bars.length - 1; k >= 0; k--) if (bars[k].time <= day) { i = k; break; }
     }
     if (i < 0) continue;
-    const buy = f.side === 'buy';
-    const word = { buy: 'Buy', add: 'Add', trim: 'Trim', sell: 'Sell' }[f.act] || (buy ? 'Buy' : 'Sell');
-    const part = f.act === 'trim' || f.act === 'add' ? ` ${Math.round((f.shares / f.before) * 100)}%` : '';
-    list.push({
-      time: shift(bars[i].time), position: buy ? 'belowBar' : 'aboveBar', shape: buy ? 'arrowUp' : 'arrowDown',
-      color: buy ? TH.up : TH.down, text: `${word}${part} ${fmtNum(f.price, 2)}${state.book.books.length > 1 ? ` \u00b7 ${f.book}` : ''}`,
-    });
+    if (!state.fillsAt.has(i)) state.fillsAt.set(i, []);
+    state.fillsAt.get(i).push(f);
+  }
+  // One marker a side a bar: B buy, + add, T trim, S sell. Hovering one shows the details.
+  const symbol = (g) => (g.some((f) => f.act === 'buy') ? 'B' : g.some((f) => f.act === 'sell') ? 'S' : g[0].side === 'buy' ? '+' : 'T');
+  for (const [i, fs] of state.fillsAt) {
+    const time = shift(bars[i].time);
+    const buys = fs.filter((f) => f.side === 'buy');
+    const sells = fs.filter((f) => f.side !== 'buy');
+    if (buys.length) list.push({ time, position: 'belowBar', shape: 'arrowUp', color: TH.up, text: symbol(buys) });
+    if (sells.length) {
+      const trimOnly = sells.every((f) => f.act === 'trim');
+      list.push({ time, position: 'aboveBar', shape: 'arrowDown', color: trimOnly ? TH.amber : TH.down, text: symbol(sells) });
+    }
   }
   list.sort((a, b) => a.time - b.time);
   markers.setMarkers(list);
+}
+const ACT = { buy: 'Buy', add: 'Add', trim: 'Trim', sell: 'Sell' };
+const ACT_SYMBOL = { buy: 'B', add: '+', trim: 'T', sell: 'S' };
+/** The hover card for a fill marker: the fills on that bar, then the stock as your books hold it now. */
+function fillTipHtml(fs) {
+  const code = state.code;
+  const q = state.quotes.get(code);
+  const price = q?.price ?? state.daily?.[state.daily.length - 1]?.close ?? state.bars[state.bars.length - 1]?.close;
+  const p = precisionOf(code, price || 1);
+  const sh = (v) => v.toLocaleString('en-US', { maximumFractionDigits: 3 });
+  let h = `<div class="ft-h"><b>${esc(ticker(code))}</b><span>${esc(fmtWhen(etDay(fs[0].t), { withTime: false }))}</span></div>`;
+  for (const f of fs) {
+    const part = f.act === 'trim' || f.act === 'add' ? ` ${Math.round((f.shares / f.before) * 100)}%` : '';
+    h += `<div class="ft-row"><i class="ft-ic ${f.act}">${ACT_SYMBOL[f.act] || '•'}</i>
+      <span>${ACT[f.act] || f.side}${part}: ${sh(f.shares)} sh @ ${fmtNum(f.price, p)}</span><small>${esc(f.book)}</small></div>`;
+  }
+  const holds = holdingsOf(state.book, code);
+  h += '<div class="ft-sub">Now</div>';
+  if (!holds.length) return h + '<div class="ft-none">Not in your books</div>';
+  for (const { book, lot } of holds) {
+    const gainP = lot.avg && price ? (price / lot.avg - 1) * 100 : NaN;
+    const avgText = lot.avg ? ` · avg ${fmtNum(lot.avg, p)}` : '';
+    const valueText = price ? ` · ` + '$' + fmtNum(lot.shares * price, 2) : '';
+    h += `<div class="ft-now"><b>${esc(book.label)}</b><span>${sh(lot.shares)} sh${avgText}${valueText}</span>
+      <em class="${dirClass(gainP)}">${fmtPct(gainP)}</em></div>`;
+    if (book.kind === 'weekly') {
+      const x = weeklyFor(code);
+      if (x && price) {
+        h += `<div class="ft-stop">Stop ${fmtNum(x.stop, p)} <span>${fmtPct((x.stop / price - 1) * 100)}</span> · ${x.k}×ATR40</div>`;
+      }
+    }
+  }
+  return h;
+}
+function renderFillTip(param) {
+  const tip = $('#fillTip');
+  const hide = () => { if (!tip.hidden) tip.hidden = true; };
+  if (!param?.point || param.logical == null || !state.fillsAt?.size || !settings.bookLines) return hide();
+  const i = Math.round(param.logical);
+  const fs = state.fillsAt.get(i);
+  const bar = state.bars[i];
+  if (!fs || !bar) return hide();
+  const y = param.point.y;
+  const yLow = candles.priceToCoordinate(bar.low);
+  const yHigh = candles.priceToCoordinate(bar.high);
+  const nearBuy = fs.some((f) => f.side === 'buy') && yLow != null && y > yLow - 6 && y < yLow + 40;
+  const nearSell = fs.some((f) => f.side !== 'buy') && yHigh != null && y < yHigh + 6 && y > yHigh - 40;
+  if (!nearBuy && !nearSell) return hide();
+  tip.innerHTML = fillTipHtml(fs);
+  tip.hidden = false;
+  const wrap = $('.chart-wrap');
+  let left = param.point.x + 16;
+  if (left + tip.offsetWidth > wrap.clientWidth - 72) left = param.point.x - tip.offsetWidth - 16;
+  let top = y + 16;
+  if (top + tip.offsetHeight > wrap.clientHeight - 8) top = y - tip.offsetHeight - 16;
+  tip.style.left = `${Math.max(8, left)}px`;
+  tip.style.top = `${Math.max(8, top)}px`;
 }
 /** The "In your books" block of the details panel. */
 function bookHtml(price, p) {

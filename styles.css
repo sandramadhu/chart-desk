@@ -636,3 +636,29 @@ input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 
 .wl-sync .link { font-size: 12px; }
 .wl-sync .link:disabled { color: var(--faint); cursor: default; }
 .bk-note.warn { color: var(--amber); }
+
+/* ---------- fill marker hover card ---------- */
+.fill-tip {
+  position: absolute; z-index: 6; width: max-content; max-width: min(300px, calc(100% - 24px));
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 5px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow);
+  font-size: 12px; pointer-events: none;
+}
+.ft-h { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.ft-h b { font-size: 13px; }
+.ft-h span, .ft-row small { color: var(--faint); }
+.ft-row { display: flex; align-items: center; gap: 8px; }
+.ft-row span { flex: 1; }
+.ft-ic {
+  width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; flex: none;
+  font-style: normal; font-weight: 600; font-size: 11px; color: var(--on-accent); background: var(--up);
+}
+.ft-ic.trim { background: var(--amber); }
+.ft-ic.sell { background: var(--down); }
+.ft-sub { margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 11px; color: var(--faint); letter-spacing: .04em; text-transform: uppercase; }
+.ft-now { display: flex; gap: 8px; align-items: baseline; }
+.ft-now span { flex: 1; color: var(--muted); }
+.ft-now em { font-style: normal; font-weight: 500; }
+.ft-stop { color: var(--down); padding-left: 2px; }
+.ft-stop span { color: var(--faint); }
+.ft-none { color: var(--muted); }
