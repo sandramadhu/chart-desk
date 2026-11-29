@@ -14,9 +14,10 @@
 //   BOOK_REPO        text, optional: owner/name of the repository whose `book` branch holds them
 //   BOOK_CONFIG      text, optional: its sigrunner config file (default config.github.toml), for strategy names
 
-const ROUTES = [/^\/api\/eod\/[^/]+$/, /^\/api\/intraday\/[^/]+$/, /^\/api\/real-time\/[^/]+$/, /^\/api\/search\/[^/]+$/];
-const PARAMS = new Set(['from', 'to', 'period', 'interval', 's', 'limit', 'type', 'order', 'exchange']);
-const TTL = { eod: 300, intraday: 60, 'real-time': 15, search: 86400 };
+const ROUTES = [/^\/api\/eod\/[^/]+$/, /^\/api\/intraday\/[^/]+$/, /^\/api\/real-time\/[^/]+$/, /^\/api\/search\/[^/]+$/,
+  /^\/api\/calendar\/earnings$/];
+const PARAMS = new Set(['from', 'to', 'period', 'interval', 's', 'limit', 'type', 'order', 'exchange', 'symbols']);
+const TTL = { eod: 300, intraday: 60, 'real-time': 15, search: 86400, calendar: 21600 };
 const FEEDS = new Set(['us', 'us-quote', 'forex', 'crypto']);
 const WS_HOST = 'https://ws.eodhistoricaldata.com';
 
@@ -68,6 +69,7 @@ export default {
       return json({ error: 'Wrong access key.' }, 401, cors);
     }
     if (url.pathname === '/book') return book(env, ctx, cors, url.searchParams.has('fresh'));
+    if (url.pathname === '/next') return next(env, ctx, cors, url.searchParams.has('fresh'));
 
     if (!ROUTES.some((r) => r.test(url.pathname))) return json({ error: 'Unknown route.' }, 404, cors);
     const kind = url.pathname.split('/')[2];
@@ -278,5 +280,81 @@ function strategies(toml) {
     const kv = line.match(/^(design|design_sleeve|design_from)\s*=\s*"([^"]*)"$/);
     if (kv && (section === 'weekly' || section === 'monthly')) (out[section] ||= {})[kv[1]] = kv[2];
   }
+  return out;
+}
+
+/** GitHub's contents API for the book repository: a file's text, or a directory's listing. */
+function github(env, path, ref) {
+  const q = ref ? `?ref=${encodeURIComponent(ref)}` : '';
+  return fetch(`https://api.github.com/repos/${env.BOOK_REPO}/contents/${path}${q}`, {
+    headers: {
+      Authorization: `Bearer ${env.BOOK_GITHUB_TOKEN}`, Accept: 'application/vnd.github.raw+json',
+      'User-Agent': 'chart-desk-relay', 'X-GitHub-Api-Version': '2022-11-28',
+    },
+  });
+}
+
+/**
+ * What's coming next: the two latest weekly signal reports' explanations (the engine's ranking), the latest weekly
+ * decision (the design's rank limit and pending takeovers), the sectors, and the two latest screener files. The big
+ * files pass through as text, unparsed, to keep the relay's work small. Cached for 30 minutes (?fresh skips it).
+ */
+async function next(env, ctx, cors, fresh = false) {
+  if (!env.BOOK_GITHUB_TOKEN || !env.BOOK_REPO) return json({ error: 'book-not-configured' }, 404, cors);
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  const cacheKey = new Request('https://relay.cache/next');
+  if (cache && !fresh) {
+    const hit = await cache.match(cacheKey);
+    if (hit) {
+      const res = new Response(hit.body, hit);
+      for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
+      return res;
+    }
+  }
+  const branch = env.BOOK_BRANCH || 'book';
+  const list = async (dir) => {
+    const r = await github(env, dir, branch);
+    return r.ok ? (await r.json()).filter((f) => f.type === 'file').map((f) => f.name).sort() : [];
+  };
+  const text = async (path) => {
+    const r = await github(env, path, branch);
+    return r.ok ? r.text() : null;
+  };
+  let reports;
+  try {
+    reports = await list('reports');
+  } catch {
+    return json({ error: "The relay couldn't reach GitHub." }, 502, cors);
+  }
+  // report_weekly_<signal>_<made>.explain.json: the last one made for each of the two latest signals
+  const bySignal = new Map();
+  for (const f of reports) {
+    const m = f.match(/^report_weekly_(\d{4}-\d{2}-\d{2})_.*\.explain\.json$/);
+    if (m) bySignal.set(m[1], f);
+  }
+  const signals = [...bySignal.keys()].sort();
+  const latestSignal = signals[signals.length - 1] || null;
+  const prevSignal = signals[signals.length - 2] || null;
+  const [latest, prev, sectors, decisions, screens] = await Promise.all([
+    latestSignal ? text(`reports/${bySignal.get(latestSignal)}`) : null,
+    prevSignal ? text(`reports/${bySignal.get(prevSignal)}`) : null,
+    text('sectors.json'),
+    list('weekly/decisions'),
+    list('screener'),
+  ]);
+  const decision = decisions.length ? await text(`weekly/decisions/${decisions[decisions.length - 1]}`) : null;
+  const mds = screens.filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f));
+  const [screener, screenerPrev] = await Promise.all([
+    mds.length ? text(`screener/${mds[mds.length - 1]}`) : null,
+    mds.length > 1 ? text(`screener/${mds[mds.length - 2]}`) : null,
+  ]);
+  const raw = (t) => (t && /^\s*[{[]/.test(t) ? t : 'null');
+  const body = `{"signal":${JSON.stringify(latestSignal)},"prevSignal":${JSON.stringify(prevSignal)},`
+    + `"latest":${raw(latest)},"prev":${raw(prev)},"sectors":${raw(sectors)},"decision":${raw(decision)},`
+    + `"screenerDate":${JSON.stringify(mds.length ? mds[mds.length - 1].slice(0, 10) : null)},`
+    + `"screener":${JSON.stringify(screener)},"screenerPrev":${JSON.stringify(screenerPrev)},"at":${JSON.stringify(new Date().toISOString())}}`;
+  const out = new Response(body, { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, max-age=1800' } });
+  if (cache) ctx?.waitUntil?.(cache.put(cacheKey, new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=1800' } })));
+  for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
   return out;
 }
