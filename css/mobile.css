@@ -4,7 +4,7 @@
 .m-tabbar, .m-fab, .m-hint { display: none; }
 
 @media (max-width: 640px) {
-  :root { --tabbar-h: 56px; --m-gutter: 16px; }
+  :root { --tabbar-h: 50px; --m-gutter: 16px; }
   html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
   body {
     padding: 0;
@@ -76,9 +76,9 @@
   .rs-legend { flex-wrap: nowrap; overflow: hidden; left: var(--m-gutter); right: 64px; white-space: nowrap; font-size: 11px; }
   .rs-legend .k:not(.rs-name), .rs-legend .rs-sep { display: none; }
 
-  .rangebar { padding: 0 var(--m-gutter); gap: 6px; }
-  .rangebar .seg-flat button { height: 32px; min-width: 40px; font-size: 13px; }
-  .btn.adj { height: 32px; }
+  .rangebar { height: 34px; min-height: 34px; padding: 0 var(--m-gutter); gap: 4px; }
+  .rangebar .seg-flat button { height: 26px; min-width: 34px; padding: 0 6px; font-size: 12px; }
+  .btn.adj { height: 26px; font-size: 11.5px; }
 
   /* the drawing tools button, at the end of the top bar */
   .m-fab {
@@ -206,7 +206,7 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
+    gap: 2px;
     min-height: 44px;
     border: 0;
     background: none;
@@ -348,4 +348,10 @@
   .mkt-health { height: 30px; padding: 0 10px; margin: 0; gap: 6px; font-size: 12px; flex: none; }
   .mkt-health .mh-idx, .mkt-health .mh-b { display: none; }
   .mh-menu { width: calc(100vw - 24px); left: 12px !important; }
+}
+
+/* slimmer chrome around the chart on a phone */
+@media (max-width: 640px) {
+  .m-tabbar svg { width: 23px; height: 23px; }
+  .rs-legend { font-size: 10.5px; }
 }

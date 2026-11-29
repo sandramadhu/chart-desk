@@ -178,17 +178,15 @@ function createChart() {
   if (location.hostname === 'localhost') window.chartDesk = { state, chart, candles, earningsMarks, drawings, get volMarks() { return volMarks; } }; // for local testing only
   new ResizeObserver(() => positionVolLegend()).observe(host);
 }
+const isPhone = () => window.matchMedia('(max-width: 640px)').matches;
 function sizePanes() {
   try {
     const panes = chart.panes();
-    if (panes[1]) {
-      const h = $('#chart').clientHeight || 600;
-      panes[1].setHeight(Math.round(Math.max(90, Math.min(170, h * 0.22))));
-    }
-    if (panes[2]) {
-      const h = $('#chart').clientHeight || 600;
-      panes[2].setHeight(Math.round(Math.max(64, Math.min(110, h * 0.13))));
-    }
+    const h = $('#chart').clientHeight || 600;
+    // on a phone the price chart gets most of the height: slim volume and RS panes
+    const [v, r] = isPhone() ? [[52, 80, 0.12], [44, 64, 0.09]] : [[90, 170, 0.22], [64, 110, 0.13]];
+    if (panes[1]) panes[1].setHeight(Math.round(Math.max(v[0], Math.min(v[1], h * v[2]))));
+    if (panes[2]) panes[2].setHeight(Math.round(Math.max(r[0], Math.min(r[1], h * r[2]))));
   } catch { /* pane API unavailable */ }
   positionVolLegend();
 }
@@ -604,11 +602,11 @@ function renderRsLegend(i) {
     if (bars[k].time - bars[j1].time > 300 * 86400 && Number.isFinite(mx)) {
       const off = (v / mx - 1) * 100;
       high = off > -0.05
-        ? '<span class="rs-hi" title="The RS line is at its highest in 52 weeks: the stock\'s best showing against the market in a year">● RS at 52-wk high</span>'
+        ? `<span class="rs-hi" title="The RS line is at its highest in 52 weeks: the stock's best showing against the market in a year">● ${isPhone() ? '52w high' : 'RS at 52-wk high'}</span>`
         : `<span class="k" title="How far the RS line is below its 52-week high">${Math.abs(off).toFixed(1)}% below RS high</span>`;
     }
   }
-  let head = `<span class="k rs-name">RS line</span>${rel}${high}`;
+  let head = `<span class="k rs-name">${isPhone() ? 'RS' : 'RS line'}</span>${rel}${high}`;
   const mv = state.mansVals;
   if (mv) {
     const unit = { D: 'day', W: 'week', M: 'month' }[state.tf] || 'bar';
@@ -625,8 +623,8 @@ function renderRsLegend(i) {
     head = rsKind === 'mansfield' ? mans : `${head}<span class="rs-sep"></span>${mans}`;
   }
   el.innerHTML = head
-    + (r && rsFading(state.code, r) != null ? `<span class="rs-chip fade" title="${esc(`${title} Fading: ${rsFading(state.code, r).toFixed(1)}% against SPY over the last 3 months; the rating looks back a year, so it stays high after a leader breaks down.`)}">RS Rating <b>${r.rating}↓</b> fading</span>`
-      : r ? `<span class="rs-chip ${cls}" title="${esc(title)}">RS Rating <b>${r.rating}</b></span>` : `<span class="k" title="${esc(title)}">RS Rating —</span>`);
+    + (r && rsFading(state.code, r) != null ? `<span class="rs-chip fade" title="${esc(`${title} Fading: ${rsFading(state.code, r).toFixed(1)}% against SPY over the last 3 months; the rating looks back a year, so it stays high after a leader breaks down.`)}>${isPhone() ? 'RS' : 'RS Rating'} <b>${r.rating}↓</b>${isPhone() ? '' : ' fading'}</span>`
+      : r ? `<span class="rs-chip ${cls}" title="${esc(title)}">${isPhone() ? 'Rating' : 'RS Rating'} <b>${r.rating}</b></span>` : `<span class="k" title="${esc(title)}">RS Rating —</span>`);
 }
 
 // ---------------------------------------------------------------- enhanced volume (after TraderLion's Enhanced Volume)
@@ -662,7 +660,8 @@ let volSpacing = 0;
 function drawVolumeMarks(times, vma) {
   if (!volMarks) return;
   const daily = state.tf === 'D' || state.tf === 'W';
-  if (!settings.volLabels || !daily || !state.hasVol) { volMarks.setMarkers([]); return; }
+  // no labels on a phone: the volume pane is too short for them (the lime and solid bars still show)
+  if (!settings.volLabels || !daily || !state.hasVol || isPhone()) { volMarks.setMarkers([]); return; }
   state.volTimes = times;
   // labels need about 84 px: the biggest high-volume bars get theirs first, and a bar too close to a labelled one
   // keeps its color but no label (zoom in to see it)
