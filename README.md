@@ -17,6 +17,10 @@ the chart), loaded from jsDelivr. Text uses TradingView's font stack: SF Pro on 
   its color or style, extend a trend line to the right, or press Del. Ctrl+Z undoes. The magnet snaps to the bar's
   open, high, low or close. Lines are saved per symbol in this browser and show on every timeframe.
 - **Measure.** Shift+click two points, or Alt+M. Shows the change, percent, bars, days and volume between them.
+- **Averages.** The chart opens on weekly bars with the 10-week and 40-week simple averages (lengths in Settings,
+  in weeks). Daily charts show the same span in days: SMA 50 and 200 (70 and 280 for crypto, which trades 7 days a
+  week). Monthly and intraday charts show the weekly averages themselves, held through each week. A legend chip hides
+  an average until the page reloads.
 - **Ranges.** 1D to All pick a sensible timeframe and zoom to that period. ADJ adjusts daily prices for dividends
   and splits.
 - **Details.** Day and 52-week ranges, volume against its 30-day average, returns, ATR(14) and ATR(40), distance from

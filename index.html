@@ -124,12 +124,11 @@
     </fieldset>
     <fieldset>
       <legend>Moving averages</legend>
-      <div class="ma-row"><input type="checkbox" name="ma1on" id="ma1on" aria-label="Show the first average"><i class="sw-dot ma1"></i>
-        <select name="ma1type" aria-label="First average type"><option>SMA</option><option>EMA</option></select>
-        <input type="number" name="ma1len" min="2" max="400" aria-label="First average length"><span>bars</span></div>
-      <div class="ma-row"><input type="checkbox" name="ma2on" id="ma2on" aria-label="Show the second average"><i class="sw-dot ma2"></i>
-        <select name="ma2type" aria-label="Second average type"><option>SMA</option><option>EMA</option></select>
-        <input type="number" name="ma2len" min="2" max="400" aria-label="Second average length"><span>bars</span></div>
+      <div class="ma-row"><i class="sw-dot ma1"></i><span class="ma-lbl">Short average</span>
+        <input type="number" name="ma1w" min="2" max="104" aria-label="Short average, in weeks"><span>weeks</span></div>
+      <div class="ma-row"><i class="sw-dot ma2"></i><span class="ma-lbl">Long average</span>
+        <input type="number" name="ma2w" min="2" max="104" aria-label="Long average, in weeks"><span>weeks</span></div>
+      <small class="note">Simple averages. Weekly charts use these lengths; daily charts the same span in days (5 a week, 7 for crypto); monthly and intraday charts show the weekly averages themselves.</small>
       <div class="ma-row"><span class="ma-lbl">Volume average</span><input type="number" name="volMa" min="2" max="200" aria-label="Volume average length"><span>bars</span></div>
     </fieldset>
     <fieldset>

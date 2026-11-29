@@ -1,6 +1,6 @@
 import { store } from './store.js';
 import { TIMEFRAMES, SampleProvider, EodhdProvider, ticker, normalizeCode } from './data.js';
-import { buildBars, sma, ema, atr, tzOffset, localTz } from './bars.js';
+import { buildBars, sma, atr, tzOffset, localTz } from './bars.js';
 import { marketKind, marketStatus } from './market.js';
 import { Drawings, COLOR_KEYS, withAlpha } from './drawings.js';
 import { icon, hydrateIcons } from './icons.js';
@@ -16,11 +16,14 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 // ---------------------------------------------------------------- settings
 const DEFAULTS = {
   source: 'sample', relayUrl: '', accessKey: '', tz: 'local', adj: true, theme: 'auto', tf: 'D',
-  ma1: { on: true, type: 'EMA', len: 20 }, ma2: { on: true, type: 'SMA', len: 50 }, volMa: 20, panel: true, live: true,
+  maWeeks: [10, 40], volMa: 20, panel: true, live: true,
   compare: false, bookLines: true,
 };
 const saved = store.get('settings', {});
-const settings = { ...DEFAULTS, ...saved, ma1: { ...DEFAULTS.ma1, ...saved.ma1 }, ma2: { ...DEFAULTS.ma2, ...saved.ma2 } };
+const settings = { ...DEFAULTS, ...saved };
+delete settings.ma1; // the old per-bar averages (EMA 20 / SMA 50): replaced by averages in weeks
+delete settings.ma2;
+if (!Array.isArray(settings.maWeeks) || settings.maWeeks.length !== 2) settings.maWeeks = [...DEFAULTS.maWeeks];
 const saveSettings = () => store.set('settings', settings);
 
 // Names for the starter lists, so they read well before any search has run.
@@ -35,7 +38,7 @@ const KNOWN = {
 };
 
 const state = {
-  provider: null, code: null, tf: TIMEFRAMES[settings.tf] ? settings.tf : 'D', bars: [], daily: null,
+  provider: null, code: null, tf: 'W', bars: [], daily: null, maHidden: [false, false],
   meta: store.get('meta', {}), quotes: new Map(), lastVol: new Map(), lists: null, sort: { key: null, dir: -1 },
   range: null, loadSeq: 0, detailSeq: 0, srcError: null, quoteAt: null,
   live: null, liveAt: new Map(), curRows: null, curDaily: null, hovering: false, hasVol: false,
@@ -190,7 +193,50 @@ function themeChart() {
   setBars(state.bars, { keepRange: true });
 }
 
-const avg = (kind) => (kind === 'EMA' ? ema : sma);
+/**
+ * The two averages, defined in weeks (10 and 40 by default): on weekly bars an SMA of that many weeks; on daily bars
+ * the same span in sessions (5 a week, 7 for crypto); on monthly and intraday bars the weekly average itself, held
+ * through each week (from the daily rows, so it needs them loaded).
+ */
+function maMode() {
+  const tf = state.tf;
+  if (tf === 'W') return 'weeks';
+  if (tf === 'D') return 'days';
+  return 'weekly-line';
+}
+const perWeek = () => (marketKind(metaOf(state.code)) === 'crypto' ? 7 : 5);
+function maLabel(j) {
+  const w = settings.maWeeks[j];
+  return maMode() === 'days' ? `SMA ${w * perWeek()} (${w}W)` : `SMA ${w}W`;
+}
+function computeMAs(bars) {
+  const mode = maMode();
+  const closes = bars.map((b) => b.close);
+  if (mode === 'weeks') return settings.maWeeks.map((w) => sma(closes, w));
+  if (mode === 'days') return settings.maWeeks.map((w) => sma(closes, w * perWeek()));
+  if (!state.curDaily?.length) return [[], []];
+  const weeks = buildBars(state.curDaily, TIMEFRAMES.W, { kind: marketKind(metaOf(state.code)), adjusted: settings.adj });
+  const wCloses = weeks.map((b) => b.close);
+  return settings.maWeeks.map((w) => {
+    const wv = sma(wCloses, w);
+    const out = new Array(bars.length).fill(null);
+    let k = -1;
+    for (let i = 0; i < bars.length; i++) {
+      // the latest week that starts before this bar ends (the next bar's start)
+      const end = i + 1 < bars.length ? bars[i + 1].time : Infinity;
+      while (k + 1 < weeks.length && weeks[k + 1].time < end) k++;
+      out[i] = k >= 0 ? wv[k] : null;
+    }
+    return out;
+  });
+}
+function drawMAs(times) {
+  state.maVals = computeMAs(state.bars);
+  [ma1, ma2].forEach((series, j) => {
+    const vals = state.maVals[j];
+    series.setData(state.maHidden[j] ? [] : state.bars.map((b, i) => (vals[i] == null ? { time: times[i] } : { time: times[i], value: vals[i] })));
+  });
+}
 function setBars(bars, { keepRange = false } = {}) {
   state.bars = bars;
   const tf = TIMEFRAMES[state.tf];
@@ -205,12 +251,7 @@ function setBars(bars, { keepRange = false } = {}) {
   vol.setData(hasVol ? bars.map((b, i) => ({ time: times[i], value: b.volume, color: b.close >= b.open ? volUp : volDown })) : []);
   const vma = sma(bars.map((b) => b.volume), settings.volMa);
   volMa.setData(hasVol ? bars.map((b, i) => (vma[i] == null ? { time: times[i] } : { time: times[i], value: vma[i] })) : []);
-  const closes = bars.map((b) => b.close);
-  for (const [series, cfg] of [[ma1, settings.ma1], [ma2, settings.ma2]]) {
-    const vals = cfg.on ? avg(cfg.type)(closes, cfg.len) : [];
-    series.setData(cfg.on ? bars.map((b, i) => (vals[i] == null ? { time: times[i] } : { time: times[i], value: vals[i] })) : []);
-  }
-  state.maVals = [settings.ma1, settings.ma2].map((cfg) => (cfg.on ? avg(cfg.type)(closes, cfg.len) : []));
+  drawMAs(times);
   state.volMaVals = vma;
   const last = bars[bars.length - 1];
   const p = last ? precisionOf(state.code, last.close) : 2;
@@ -266,9 +307,9 @@ function updateLegend(param) {
   $('#lgOhlc').innerHTML =
     ['O', 'H', 'L', 'C'].map((k, j) => `<span class="k">${k}</span><span class="v ${cls}">${fmtNum([b.open, b.high, b.low, b.close][j], p)}</span>`).join('') +
     `<span class="v ${dirClass(chg)}">${fmtSigned(chg, p)} (${fmtPct((chg / prev.close) * 100)})</span>`;
-  $('#lgMas').innerHTML = [settings.ma1, settings.ma2].map((cfg, j) =>
-    `<button class="ma-chip${cfg.on ? '' : ' off'}" data-ma="${j}" title="${cfg.on ? 'Hide' : 'Show'} ${cfg.type} ${cfg.len}">` +
-    `<i style="background:${j ? TH.ma2 : TH.ma1}"></i>${cfg.type} ${cfg.len}` +
+  $('#lgMas').innerHTML = [0, 1].map((j) => ({ on: !state.maHidden[j], label: maLabel(j) })).map((cfg, j) =>
+    `<button class="ma-chip${cfg.on ? '' : ' off'}" data-ma="${j}" title="${cfg.on ? 'Hide' : 'Show'} the ${settings.maWeeks[j]}-week average until the page reloads">` +
+    `<i style="background:${j ? TH.ma2 : TH.ma1}"></i>${cfg.label}` +
     (cfg.on ? `<span class="v">${fmtNum(state.maVals?.[j]?.[i], p)}</span>` : '') + '</button>').join('') +
     (holdingsOf(state.book, code).length
       ? `<button class="ma-chip${settings.bookLines ? '' : ' off'}" data-booklines title="${settings.bookLines ? 'Hide' : 'Show'} your cost, stop and fills">` +
@@ -344,6 +385,7 @@ async function loadDetails() {
   }
   renderDetails();
   renderBookOverlay();
+  if (maMode() === 'weekly-line' && state.bars.length) setBars(state.bars, { keepRange: true });
 }
 function showMsg(text, kind) {
   const el = $('#chartMsg');
@@ -602,11 +644,10 @@ function redrawLastBar() {
   const time = tf.intraday ? b.time + tzOffset(b.time, tzName()) : b.time;
   candles.update({ time, open: b.open, high: b.high, low: b.low, close: b.close });
   if (state.hasVol) vol.update({ time, value: b.volume, color: withAlpha(b.close >= b.open ? TH.up : TH.down, 0.45) });
-  const closes = bars.map((x) => x.close);
-  state.maVals = [settings.ma1, settings.ma2].map((cfg) => (cfg.on ? avg(cfg.type)(closes, cfg.len) : []));
+  state.maVals = computeMAs(bars);
   [ma1, ma2].forEach((s, j) => {
     const v = state.maVals[j][bars.length - 1];
-    if (v != null) s.update({ time, value: v });
+    if (v != null && !state.maHidden[j]) s.update({ time, value: v });
   });
   drawings.refresh();
   if (!state.hovering) updateLegend(null);
@@ -1308,11 +1349,8 @@ function openSettings(message) {
   f.accessKey.value = settings.accessKey;
   f.live.checked = settings.live !== false;
   f.tz.value = ['local', 'America/Los_Angeles', 'America/New_York', 'UTC'].includes(settings.tz) ? settings.tz : 'local';
-  for (const k of ['ma1', 'ma2']) {
-    f[k + 'on'].checked = settings[k].on;
-    f[k + 'type'].value = settings[k].type;
-    f[k + 'len'].value = settings[k].len;
-  }
+  f.ma1w.value = settings.maWeeks[0];
+  f.ma2w.value = settings.maWeeks[1];
   f.volMa.value = settings.volMa;
   $('#tzLocal').textContent = `This device (${localTz()})`;
   $('#settingsMsg').textContent = message || '';
@@ -1352,9 +1390,7 @@ $('#settingsForm').addEventListener('submit', async (e) => {
   settings.accessKey = f.accessKey.value.trim();
   settings.live = f.live.checked;
   settings.tz = f.tz.value;
-  for (const k of ['ma1', 'ma2']) {
-    settings[k] = { on: f[k + 'on'].checked, type: f[k + 'type'].value, len: clampInt(f[k + 'len'].value, 2, 400, settings[k].len) };
-  }
+  settings.maWeeks = [clampInt(f.ma1w.value, 2, 104, settings.maWeeks[0]), clampInt(f.ma2w.value, 2, 104, settings.maWeeks[1])];
   settings.volMa = clampInt(f.volMa.value, 2, 200, settings.volMa);
   saveSettings();
   $('#settingsDlg').close();
@@ -1439,9 +1475,8 @@ function bindUI() {
     }
     const b = e.target.closest('[data-ma]');
     if (!b) return;
-    const cfg = settings[b.dataset.ma === '0' ? 'ma1' : 'ma2'];
-    cfg.on = !cfg.on;
-    saveSettings();
+    const j = Number(b.dataset.ma);
+    state.maHidden[j] = !state.maHidden[j];
     setBars(state.bars, { keepRange: true });
   });
   $('#undoBtn').addEventListener('click', () => drawings.undo());
