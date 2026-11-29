@@ -736,7 +736,7 @@ async function rsScores(env, ctx, cors, url) {
   }
   if (days.length < 260) return json({ error: 'Not enough trading days.' }, 502, cors);
   const dates = RS_LAGS.map((k) => days[days.length - 1 - k]);
-  const key = new Request(`https://relay.cache/rs3/${dates[0]}`);
+  const key = new Request(`https://relay.cache/rs4/${dates[0]}`);
   if (cache && !url.searchParams.has('fresh')) {
     const hit = await cache.match(key);
     if (hit) return withCors(hit);
@@ -748,7 +748,7 @@ async function rsScores(env, ctx, cors, url) {
     if (!r.ok) return json({ error: `The ${which} members can't be read.` }, 502, cors);
     tickers.push(...Object.keys((await r.json()).members || {}));
   }
-  const list = [...new Set(tickers)];
+  const list = [...new Set([...tickers, 'SPY'])]; // SPY for each member's 3-month performance against it
   const closes = new Map(); // ticker -> [c0, c63, c126, c189, c252]
   const stats = {}; // ticker -> [close, 250-day high, 50-day EMA, 200-day EMA] (the latest day's extended answer)
   const adjRatio = new Map(); // ticker -> adjusted/raw close on each date: a jump means a split in the year
@@ -774,7 +774,11 @@ async function rsScores(env, ctx, cors, url) {
     }
   }
   const scores = {};
+  const rel3 = {}; // 3-month performance against SPY, in %: a high rating with a big drop here is fading
+  const spyC = closes.get('SPY');
   for (const [t, c] of closes) {
+    if (t === 'SPY') continue;
+    if (spyC && c[0] && c[1] && spyC[0] && spyC[1]) rel3[t] = Math.round(((c[0] / c[1]) / (spyC[0] / spyC[1]) - 1) * 1000) / 10;
     if (c.some((v) => v == null)) continue; // listed under a year
     scores[t] = Math.round((0.4 * c[0] / c[1] + 0.2 * c[0] / c[2] + 0.2 * c[0] / c[3] + 0.2 * c[0] / c[4]) * 1e4) / 1e4;
   }
@@ -785,10 +789,11 @@ async function rsScores(env, ctx, cors, url) {
     if (stats[t] && r.length > 1 && Math.max(...r) / Math.min(...r) > 1.25) stats[t] = [stats[t][0], null, null, null];
   }
   // breadth: how many members closed above their 50-day and 200-day averages
+  delete stats.SPY;
   const st = Object.values(stats);
   const above = (j) => st.filter((v) => v[0] && v[j] && v[0] > v[j]).length;
   const breadth = { n: st.filter((v) => v[0] && v[2]).length, above50: above(2), above200: above(3) };
-  const out = new Response(JSON.stringify({ asOf: dates[0], dates, universe: 'S&P 500 and S&P 400', scores, stats, breadth }), {
+  const out = new Response(JSON.stringify({ asOf: dates[0], dates, universe: 'S&P 500 and S&P 400', scores, rel3, stats, breadth }), {
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=172800' },
   });
   if (cache) ctx?.waitUntil?.(cache.put(key, out.clone()));

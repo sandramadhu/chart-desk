@@ -32,6 +32,8 @@ the chart), loaded from jsDelivr. Text uses TradingView's font stack: SF Pro on 
   against the members' actual scores. A stock outside the two indexes is ranked against them too. Turn it off in
   Settings.
   The watchlist's **RS** column shows the same rating for every row (sortable; green from 80, red under 40).
+  A rating of 80+ whose stock is 15% or more behind SPY over the last 3 months shows **amber with ↓** (e.g. `93↓`):
+  the rating looks back a year, so a leader that broke down keeps a high number for months.
   **Both** (the default, Settings → *Show it as*): one line, the RS line, drawn green while Mansfield RS is above 0
   and red below, with the blue dots at its 52-week highs. Color says leading or lagging, a dot says a new RS high,
   the slope says the trend; a green line making blue dots is the strongest picture.

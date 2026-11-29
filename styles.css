@@ -880,3 +880,11 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
 .mh-breadth small { color: var(--faint); font-size: 11px; }
 .mh-note { margin: 12px 0 0; color: var(--faint); font-size: 11.5px; line-height: 1.5; }
 .wl-cols.scan, .wl-rows.scan .wl-row { grid-template-columns: minmax(78px, 1.25fr) minmax(64px, .95fr) minmax(46px, .7fr) minmax(40px, .6fr) 26px; }
+
+/* a high RS Rating that is going stale (well behind SPY over 3 months) */
+.wl-rs.fade { color: var(--amber, #c98a1b); background: color-mix(in srgb, var(--amber, #c98a1b) 14%, transparent); }
+.wl-rs.fade i { font-style: normal; font-size: 10px; margin-left: 1px; }
+.wl-cols, .wl-row { grid-template-columns: minmax(84px, 1.4fr) 44px minmax(60px, .95fr) minmax(46px, .75fr) 32px; }
+.wl-cols.scan, .wl-rows.scan .wl-row { grid-template-columns: minmax(78px, 1.25fr) minmax(64px, .95fr) minmax(46px, .7fr) minmax(40px, .6fr) 32px; }
+.rs-chip.fade { background: color-mix(in srgb, var(--amber, #c98a1b) 12%, transparent); border-color: color-mix(in srgb, var(--amber, #c98a1b) 35%, transparent); }
+.rs-chip.fade b { color: var(--amber, #c98a1b); }

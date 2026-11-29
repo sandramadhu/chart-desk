@@ -498,7 +498,7 @@ async function loadRsScores() {
   const prov = state.provider;
   if (prov?.kind !== 'eodhd' || rsScoresLoading) return;
   const kept = store.get('rsScores', null);
-  if (kept?.scores && kept.stats && Date.now() - kept.at < 6 * 3600e3) {
+  if (kept?.scores && kept.stats && kept.rel3 && Date.now() - kept.at < 6 * 3600e3) {
     rsScores = { ...kept, sorted: Object.values(kept.scores).sort((a, b) => a - b) };
     renderRsLegend(null);
     return;
@@ -506,7 +506,7 @@ async function loadRsScores() {
   rsScoresLoading = true;
   try {
     const r = await prov.get('/rs');
-    store.set('rsScores', { at: Date.now(), asOf: r.asOf, dates: r.dates, universe: r.universe, scores: r.scores, stats: r.stats, breadth: r.breadth });
+    store.set('rsScores', { at: Date.now(), asOf: r.asOf, dates: r.dates, universe: r.universe, scores: r.scores, rel3: r.rel3, stats: r.stats, breadth: r.breadth });
     rsScores = { ...r, sorted: Object.values(r.scores).sort((a, b) => a - b) };
     rsOwn.clear();
   } catch (err) {
@@ -541,9 +541,23 @@ function rsRating(code = state.code, rows = code === state.code ? state.curDaily
   while (lo < hi) { const m = (lo + hi) >> 1; if (s[m] < score) lo = m + 1; else hi = m; }
   return { rating: Math.max(1, Math.min(99, Math.round(1 + (98 * lo) / Math.max(1, s.length - 1)))), score, member: code.endsWith('.US') && rsScores.scores[t] != null };
 }
-/** The watchlist's RS column: the rating, green from 80, red under 40. */
+/**
+ * A high rating that is going stale: 80 or more, but 15% or more behind SPY over the last 3 months (the rating looks
+ * back a year, so a leader that broke down keeps a high number for months).
+ */
+const FADE = -15;
+function rsFading(code, r) {
+  if (!r || r.rating < 80) return null;
+  const rel = code.endsWith('.US') ? rsScores?.rel3?.[ticker(code)] : null;
+  return rel != null && rel <= FADE ? rel : null;
+}
+/** The watchlist's RS column: the rating, green from 80, red under 40, amber with an arrow when fading. */
 function rsCell(code) {
   const r = rsRating(code, null);
+  const fade = rsFading(code, r);
+  if (fade != null) {
+    return `<span class="wl-rs fade" title="RS Rating ${r.rating}, but fading: ${fade.toFixed(1)}% against SPY over the last 3 months. The rating looks back a year, so it stays high after a leader breaks down.">${r.rating}<i>↓</i></span>`;
+  }
   if (!r) return `<span class="wl-rs" title="${rsScores?.sorted ? 'RS Rating needs a year of daily prices' : 'RS Rating loading'}">·</span>`;
   const cls = r.rating >= 80 ? ' up' : r.rating < 40 ? ' down' : '';
   return `<span class="wl-rs${cls}" title="RS Rating ${r.rating} (score ${r.score.toFixed(3)}, ranked among the S&amp;P 500 and S&amp;P 400, ${esc(fmtDate(rsScores.asOf))})">${r.rating}</span>`;
@@ -610,7 +624,8 @@ function renderRsLegend(i) {
     head = rsKind === 'mansfield' ? mans : `${head}<span class="rs-sep"></span>${mans}`;
   }
   el.innerHTML = head
-    + (r ? `<span class="rs-chip ${cls}" title="${esc(title)}">RS Rating <b>${r.rating}</b></span>` : `<span class="k" title="${esc(title)}">RS Rating —</span>`);
+    + (r && rsFading(state.code, r) != null ? `<span class="rs-chip fade" title="${esc(`${title} Fading: ${rsFading(state.code, r).toFixed(1)}% against SPY over the last 3 months; the rating looks back a year, so it stays high after a leader breaks down.`)}">RS Rating <b>${r.rating}↓</b> fading</span>`
+      : r ? `<span class="rs-chip ${cls}" title="${esc(title)}">RS Rating <b>${r.rating}</b></span>` : `<span class="k" title="${esc(title)}">RS Rating —</span>`);
 }
 
 // ---------------------------------------------------------------- enhanced volume (after TraderLion's Enhanced Volume)
