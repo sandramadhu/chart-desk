@@ -162,7 +162,7 @@ function createChart() {
   chart.subscribeCrosshairMove((p) => {
     state.hovering = !!p.point;
     if (!renderEarnTip(p)) renderFillTip(p);
-    updateLegend(p); // after the cards: the data panel stands aside when one is open
+    updateLegend(p);
   });
   if (location.hostname === 'localhost') window.chartDesk = { state, chart, candles, earningsMarks, drawings }; // for local testing only
   new ResizeObserver(() => positionVolLegend()).observe(host);
@@ -329,17 +329,14 @@ function updateLegend(param) {
   const p = precisionOf(code, b.close);
   const chg = b.close - prev.close;
   const cls = b.close >= b.open ? 'up' : 'down';
-  // the legend keeps to the latest bar; the hovered bar goes in the floating panel
-  const lb = bars[bars.length - 1];
-  const lp = bars[bars.length - 2] || lb;
-  const lchg = lb.close - lp.close;
-  $('#lgOhlc').innerHTML = `<span class="lg-price">${fmtNum(lb.close, p)}</span>`
-    + `<span class="v ${dirClass(lchg)}">${fmtSigned(lchg, p)} (${fmtPct((lchg / lp.close) * 100)})</span>`;
-  renderDataPanel(param, i, p);
+  // the hovered bar (the latest when not hovering), on one line as on TradingView
+  $('#lgOhlc').innerHTML =
+    ['O', 'H', 'L', 'C'].map((k, j) => `<span class="k">${k}</span><span class="v ${cls}">${fmtNum([b.open, b.high, b.low, b.close][j], p)}</span>`).join('') +
+    `<span class="v ${dirClass(chg)}">${fmtSigned(chg, p)} (${fmtPct((chg / prev.close) * 100)})</span>`;
   $('#lgMas').innerHTML = [0, 1].map((j) => ({ on: !state.maHidden[j], label: maLabel(j) })).map((cfg, j) =>
     `<button class="ma-chip${cfg.on ? '' : ' off'}" data-ma="${j}" title="${cfg.on ? 'Hide' : 'Show'} the ${settings.maWeeks[j]}-week average until the page reloads">` +
     `<i style="background:${j ? TH.ma2 : TH.ma1}"></i>${cfg.label}` +
-    (cfg.on ? `<span class="v">${fmtNum(state.maVals?.[j]?.[bars.length - 1], p)}</span>` : '') + '</button>').join('') +
+    (cfg.on ? `<span class="v">${fmtNum(state.maVals?.[j]?.[i], p)}</span>` : '') + '</button>').join('') +
     (holdingsOf(state.book, code).length
       ? `<button class="ma-chip${settings.bookLines ? '' : ' off'}" data-booklines title="${settings.bookLines ? 'Hide' : 'Show'} your cost, stop and fills">` +
         `<i style="background:${TH.down}"></i>In your books</button>`
@@ -347,41 +344,6 @@ function updateLegend(param) {
   $('#volLegend').innerHTML = `<span class="k">Vol</span><span class="v ${cls}">${fmtVol(b.volume)}</span>` +
     `<span class="k">SMA ${settings.volMa}</span><span class="v vma">${fmtVol(state.volMaVals?.[i])}</span>`;
 }
-/** The hovered bar's figures, in a translucent card beside the cursor; hidden when not hovering. */
-function renderDataPanel(param, i, p) {
-  const el = $('#dataPanel');
-  const tipOpen = !$('#fillTip').hidden;
-  if (!param?.point || tipOpen || !state.bars[i]) { if (!el.hidden) el.hidden = true; return; }
-  const b = state.bars[i];
-  const prev = state.bars[i - 1] || b;
-  const chg = b.close - prev.close;
-  const cls = b.close >= b.open ? 'up' : 'down';
-  const tf = TIMEFRAMES[state.tf];
-  const when = tf.intraday
-    ? fmtWhen(b.time).replace(/,\s*/, ' · ')
-    : tf.id === 'M' ? fmtMonth(new Date(b.time * 1000).toISOString().slice(0, 10))
-    : (tf.id === 'W' ? 'Week of ' : '') + fmtDay(new Date(b.time * 1000).toISOString().slice(0, 10));
-  const row = (k, v, c = '') => `<div class="dp-row"><span>${k}</span><b class="${c}">${v}</b></div>`;
-  const mas = [0, 1].filter((j) => !state.maHidden[j]).map((j) => {
-    const v = state.maVals?.[j]?.[i];
-    return `<div class="dp-row"><span><i style="background:${j ? TH.ma2 : TH.ma1}"></i>${esc(maLabel(j))}</span><b>${fmtNum(v, p)}</b></div>`;
-  }).join('');
-  el.innerHTML = `<div class="dp-h">${esc(when)}</div>
-    ${row('Open', fmtNum(b.open, p), cls)}${row('High', fmtNum(b.high, p), cls)}${row('Low', fmtNum(b.low, p), cls)}${row('Close', fmtNum(b.close, p), cls)}
-    ${row('Change', `${fmtSigned(chg, p)} <small>${fmtPct((chg / prev.close) * 100)}</small>`, dirClass(chg))}
-    ${b.volume > 0 ? row('Volume', fmtVol(b.volume)) : ''}
-    ${mas ? `<div class="dp-sep"></div>${mas}` : ''}`;
-  el.hidden = false;
-  const wrap = $('.chart-wrap');
-  const paneH = chart.panes()[0].getHeight();
-  const w = el.offsetWidth;
-  const h = el.offsetHeight;
-  let left = param.point.x + 20;
-  if (left + w > wrap.clientWidth - 76) left = param.point.x - w - 20;
-  const top = Math.max(8, Math.min(paneH - h - 8, param.point.y - h / 2));
-  el.style.transform = `translate(${Math.max(8, left)}px, ${top}px)`;
-}
-
 function renderSourcePill() {
   const el = $('#lgSrc');
   if (!state.provider) { el.hidden = true; return; }
@@ -2015,7 +1977,6 @@ function bindUI() {
     drawings.addLevel(v);
   });
   $('#levelInput').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); drawings.cancel(); } });
-  $('#chart').addEventListener('pointerleave', () => { $('#dataPanel').hidden = true; });
   $('#chart').addEventListener('contextmenu', (e) => {
     e.preventDefault();
     const el = $('#ctxMenu');
