@@ -100,6 +100,6 @@ jobs:
         # Public market data: prints the date, how many members were scored, and the spread of scores.
         run: |
           [ -n "$RELAY_URL" ] || exit 0
-          code=$(curl -s -o rs.json -w '%{http_code}' -H "X-Access-Key: $CHARTS_ACCESS_KEY" "$RELAY_URL/rs")
-          echo "RS scores: $code $(jq -c 'if .scores then {asOf, dates, scored: (.scores | length), low: (.scores | [.[]] | min), median: (.scores | [.[]] | sort | .[length/2|floor]), high: (.scores | [.[]] | max), AAPL: .scores.AAPL, NVDA: .scores.NVDA} else . end' rs.json 2>/dev/null | head -c 600)"
+          code=$(curl -s -o rs.json -w '%{http_code}' -H "X-Access-Key: $CHARTS_ACCESS_KEY" "$RELAY_URL/rs?fresh=1")
+          echo "RS scores: $code $(jq -c 'if .scores then {asOf, dates, scored: (.scores | length), low: (.scores | [.[]] | min), median: (.scores | [.[]] | sort | .[length/2|floor]), high: (.scores | [.[]] | max), AAPL: .scores.AAPL, NVDA: .scores.NVDA, statsN: (.stats | length), AAPLstats: .stats.AAPL, TTMIstats: .stats.TTMI, breadth} else . end' rs.json 2>/dev/null | head -c 600)"
           rm -f rs.json

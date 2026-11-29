@@ -736,7 +736,7 @@ async function rsScores(env, ctx, cors, url) {
   }
   if (days.length < 260) return json({ error: 'Not enough trading days.' }, 502, cors);
   const dates = RS_LAGS.map((k) => days[days.length - 1 - k]);
-  const key = new Request(`https://relay.cache/rs/${dates[0]}`);
+  const key = new Request(`https://relay.cache/rs2/${dates[0]}`);
   if (cache && !url.searchParams.has('fresh')) {
     const hit = await cache.match(key);
     if (hit) return withCors(hit);
@@ -750,13 +750,18 @@ async function rsScores(env, ctx, cors, url) {
   }
   const list = [...new Set(tickers)];
   const closes = new Map(); // ticker -> [c0, c63, c126, c189, c252]
+  const stats = {}; // ticker -> [close, 250-day high, 50-day EMA, 200-day EMA] (the latest day's extended answer)
   for (let k = 0; k < dates.length; k++) {
-    const r = await fetch(`https://eodhd.com/api/eod-bulk-last-day/US?date=${dates[k]}&symbols=${encodeURIComponent(list.join(','))}&fmt=json&api_token=${token}`);
+    const r = await fetch(`https://eodhd.com/api/eod-bulk-last-day/US?date=${dates[k]}&symbols=${encodeURIComponent(list.join(','))}${k === 0 ? '&filter=extended' : ''}&fmt=json&api_token=${token}`);
     if (!r.ok) {
       const why = r.status === 402 || r.status === 403 ? "your EODHD plan doesn't include bulk end-of-day prices" : `EODHD answered ${r.status}`;
       return json({ error: `RS scores can't be worked out: ${why}.` }, 502, cors);
     }
     for (const x of await r.json()) {
+      if (k === 0 && x.code) {
+        const n = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v) * 1e4) / 1e4 : null);
+        stats[x.code] = [n(x.close), n(x.hi_250d), n(x.ema_50d), n(x.ema_200d)];
+      }
       const c = Number(x.adjusted_close) || Number(x.close);
       if (!x.code || !(c > 0)) continue;
       if (!closes.has(x.code)) closes.set(x.code, new Array(dates.length).fill(null));
@@ -769,7 +774,11 @@ async function rsScores(env, ctx, cors, url) {
     scores[t] = Math.round((0.4 * c[0] / c[1] + 0.2 * c[0] / c[2] + 0.2 * c[0] / c[3] + 0.2 * c[0] / c[4]) * 1e4) / 1e4;
   }
   if (Object.keys(scores).length < 500) return json({ error: `Only ${Object.keys(scores).length} members had a year of prices.` }, 502, cors);
-  const out = new Response(JSON.stringify({ asOf: dates[0], dates, universe: 'S&P 500 and S&P 400', scores }), {
+  // breadth: how many members closed above their 50-day and 200-day averages
+  const st = Object.values(stats);
+  const above = (j) => st.filter((v) => v[0] && v[j] && v[0] > v[j]).length;
+  const breadth = { n: st.filter((v) => v[0] && v[2]).length, above50: above(2), above200: above(3) };
+  const out = new Response(JSON.stringify({ asOf: dates[0], dates, universe: 'S&P 500 and S&P 400', scores, stats, breadth }), {
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=172800' },
   });
   if (cache) ctx?.waitUntil?.(cache.put(key, out.clone()));
