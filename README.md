@@ -32,7 +32,10 @@ the chart), loaded from jsDelivr. Text uses TradingView's font stack: SF Pro on 
   against the members' actual scores. A stock outside the two indexes is ranked against them too. Turn it off in
   Settings.
   The watchlist's **RS** column shows the same rating for every row (sortable; green from 80, red under 40).
-  **Mansfield RS** (Settings → *Show it as*): Stan Weinstein's version of the line, the RS line against its own
+  **Both** (the default, Settings → *Show it as*): one line, the RS line, drawn green while Mansfield RS is above 0
+  and red below, with the blue dots at its 52-week highs. Color says leading or lagging, a dot says a new RS high,
+  the slope says the trend; a green line making blue dots is the strongest picture.
+  **Mansfield RS** on its own (Settings → *Show it as*): Stan Weinstein's version of the line, the RS line against its own
   52-week average in % (252 days, 52 weeks or 12 months), drawn green above 0 and red below. Above 0 the stock is
   beating its usual trend against SPY; a cross above 0 is the classic sign of a new leader. The legend says how long
   it has been above or below 0. Intraday charts show the RS line, as a year-long average doesn't fit them.

@@ -18,7 +18,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 // ---------------------------------------------------------------- settings
 const DEFAULTS = {
   source: 'sample', relayUrl: '', accessKey: '', tz: 'local', adj: true, theme: 'auto', tf: 'D',
-  maWeeks: [10, 40], volMa: 50, volHigh: 1.5, volLow: 0.5, volLabels: true, rs: true, rsMode: 'ibd', panel: true, live: true,
+  maWeeks: [10, 40], volMa: 50, volHigh: 1.5, volLow: 0.5, volLabels: true, rs: true, rsMode: 'both', panel: true, live: true,
   compare: false, bookLines: true, perfMode: 'price', hollow: true, panelW: 344,
 };
 const saved = store.get('settings', {});
@@ -27,6 +27,7 @@ delete settings.ma1; // the old per-bar averages (EMA 20 / SMA 50): replaced by 
 delete settings.ma2;
 if (!Array.isArray(settings.maWeeks) || settings.maWeeks.length !== 2) settings.maWeeks = [...DEFAULTS.maWeeks];
 if (!settings.volV2) { settings.volMa = 50; settings.volV2 = true; }
+if (!settings.rsBothV1) { settings.rsMode = 'both'; settings.rsBothV1 = true; }
 if (!settings.rsColV1) { if (!settings.panelW || settings.panelW === 316) settings.panelW = 344; settings.rsColV1 = true; }
 const saveSettings = () => store.set('settings', settings);
 
@@ -397,7 +398,7 @@ function ensureRsSeries(on, kind = 'line') {
   } else if (on && !rsLine) {
     rsKind = kind;
     rsLine = chart.addSeries(LC.LineSeries, {
-      color: TH.accent, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+      color: TH.accent, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
       priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
     }, 2);
     // the line's level means nothing (a price over SPY's), only its shape: no numbers on its scale
@@ -449,9 +450,9 @@ async function drawRS({ live = false } = {}) {
   const tz = tzName();
   const shift = tf.intraday ? (t) => t + tzOffset(t, tz) : (t) => t;
   const span = state.tf === 'D' ? 252 : state.tf === 'W' ? 52 : state.tf === 'M' ? 12 : 0;
-  if (rsKind === 'mansfield') {
-    // (RS line / its 52-week simple average - 1) x 100: 0 is the line's own year-long trend
-    const m = new Array(bars.length).fill(null);
+  // Mansfield RS: (RS line / its 52-week simple average - 1) x 100; 0 is the line's own year-long trend
+  const m = new Array(bars.length).fill(null);
+  if (span && settings.rsMode !== 'ibd') {
     let sum = 0;
     let n = 0;
     for (let i = 0; i < bars.length; i++) {
@@ -459,13 +460,21 @@ async function drawRS({ live = false } = {}) {
       if (i >= span && vals[i - span] != null) { sum -= vals[i - span]; n--; }
       if (i >= span - 1 && n === span && vals[i] != null) m[i] = (vals[i] / (sum / n) - 1) * 100;
     }
-    state.mansVals = m;
+  }
+  state.mansVals = settings.rsMode === 'ibd' || !span ? null : m;
+  if (rsKind === 'mansfield') {
     rsLine.setData(bars.map((b, i) => (m[i] == null ? { time: shift(b.time) } : { time: shift(b.time), value: m[i] })));
     renderRsLegend(state.hovering ? null : bars.length - 1);
     return;
   }
-  state.mansVals = null;
-  rsLine.setData(bars.map((b, i) => (vals[i] == null ? { time: shift(b.time) } : { time: shift(b.time), value: vals[i] })));
+  // both: the RS line drawn green while Mansfield is above 0 (leading), red below (lagging)
+  const both = settings.rsMode === 'both';
+  rsLine.setData(bars.map((b, i) => {
+    if (vals[i] == null) return { time: shift(b.time) };
+    const pt = { time: shift(b.time), value: vals[i] };
+    if (both && m[i] != null) pt.color = m[i] > 0 ? TH.up : TH.down;
+    return pt;
+  }));
   if (rsMarks) {
     const dots = [];
     if (span) {
@@ -582,7 +591,7 @@ function renderRsLegend(i) {
   }
   let head = `<span class="k rs-name">RS line</span>${rel}${high}`;
   const mv = state.mansVals;
-  if (rsKind === 'mansfield') {
+  if (mv) {
     const unit = { D: 'day', W: 'week', M: 'month' }[state.tf] || 'bar';
     const m = mv?.[k];
     let since = '';
@@ -592,8 +601,9 @@ function renderRsLegend(i) {
       const nBars = k - x + 1;
       since = mv[x - 1] == null ? '' : `<span class="k" title="Since it crossed ${m > 0 ? 'above' : 'below'} zero on ${esc(fmtWhen(bars[x].time, { withTime: false, tz: 'UTC' }))}">${m > 0 ? 'above' : 'below'} 0 for ${nBars} ${unit}${nBars === 1 ? '' : 's'}</span>`;
     }
-    head = `<span class="k rs-name" title="Mansfield RS (Stan Weinstein): the RS line against its own 52-week average, in %. Above 0, the stock is beating its usual trend against ${bench}; below 0, lagging it. A cross above 0 is the classic sign of a new leader.">Mansfield RS</span>`
+    const mans = `<span class="k rs-name${rsKind === 'mansfield' ? '' : ' rs-sub'}" title="Mansfield RS (Stan Weinstein): the RS line against its own 52-week average, in %. Above 0, the stock is beating its usual trend against ${bench}; below 0, lagging it. A cross above 0 is the classic sign of a new leader.${rsKind === 'mansfield' ? '' : ' It colors the RS line: green above 0, red below.'}">Mansfield</span>`
       + `<span class="v ${dirClass(m)}">${m == null ? '— (needs a year)' : (m > 0 ? '+' : '') + m.toFixed(1)}</span>${since}`;
+    head = rsKind === 'mansfield' ? mans : `${head}<span class="rs-sep"></span>${mans}`;
   }
   el.innerHTML = head
     + (r ? `<span class="rs-chip ${cls}" title="${esc(title)}">RS Rating <b>${r.rating}</b></span>` : `<span class="k" title="${esc(title)}">RS Rating —</span>`);
@@ -2424,7 +2434,7 @@ function openSettings(message) {
   f.volLow.value = settings.volLow;
   f.volLabels.checked = settings.volLabels !== false;
   f.rs.checked = settings.rs !== false;
-  f.rsMode.value = settings.rsMode === 'mansfield' ? 'mansfield' : 'ibd';
+  f.rsMode.value = ['both', 'ibd', 'mansfield'].includes(settings.rsMode) ? settings.rsMode : 'both';
   $('#tzLocal').textContent = `This device (${localTz()})`;
   $('#settingsMsg').textContent = message || '';
   $('#settingsMsg').hidden = !message;
