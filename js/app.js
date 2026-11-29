@@ -1588,6 +1588,13 @@ function renderDetails() {
   const change = q ? q.change : last && d.length > 1 ? last.close - d[d.length - 2].close : NaN;
   const changeP = q ? q.changeP : last && d.length > 1 ? (change / d[d.length - 2].close) * 100 : NaN;
   const st = marketStatus(kind);
+  // the browser tab: ticker, price and the day's change, e.g. "AAPL 358.54 ▲0.83% · Chart Desk"
+  if (Number.isFinite(price)) {
+    const arrow = changeP > 0 ? '\u25B2' : changeP < 0 ? '\u25BC' : '';
+    document.title = `${ticker(code)} ${fmtNum(price, p)}${Number.isFinite(changeP) ? ` ${arrow}${Math.abs(changeP).toFixed(2)}%` : ''} \u00b7 Chart Desk`;
+  } else {
+    document.title = `${ticker(code)} \u00b7 Chart Desk`;
+  }
   const statusText = st.open
     ? (kind === 'crypto' ? 'Trades around the clock' : `Market open${st.closes ? ` · closes ${fmtWhen(st.closes).split(', ')[1]}` : ''}`)
     : `Market closed${st.next ? ` · opens ${fmtWhen(st.next)}` : ''}`;
