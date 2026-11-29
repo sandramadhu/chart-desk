@@ -75,15 +75,52 @@ const usSession4hKey = (t) => {
 };
 
 /**
+ * Each daily row's split factor: what its prices are multiplied by to be on today's share basis. EODHD's close is
+ * unadjusted and its adjusted close takes out splits and dividends, so a split shows as a jump of their ratio by
+ * the split's size (a dividend moves it by well under 1%). Rows without an adjusted close are taken as unsplit.
+ */
+export function splitFactors(rows) {
+  const n = rows.length;
+  const s = new Array(n).fill(1);
+  for (let i = n - 1; i > 0; i--) {
+    const a = rows[i];
+    const b = rows[i - 1];
+    let g = 1;
+    if (a.adj && a.close && b.adj && b.close) {
+      const r = (b.adj / b.close) / (a.adj / a.close);
+      if (r < 0.8 || r > 1.25) g = r;
+    }
+    s[i - 1] = s[i] * g;
+  }
+  return s;
+}
+
+const splitMemo = new WeakMap();
+/** Daily rows on today's share basis (prices times the split factor, volume divided by it); memoised. */
+export function splitAdjusted(rows) {
+  if (!rows?.length) return rows;
+  const hit = splitMemo.get(rows);
+  if (hit && hit.n === rows.length && hit.last === rows[rows.length - 1].close) return hit.out;
+  const s = splitFactors(rows);
+  const out = rows.map((r, i) => (s[i] === 1 ? r : {
+    ...r, open: r.open * s[i], high: r.high * s[i], low: r.low * s[i], close: r.close * s[i], volume: r.volume / s[i],
+  }));
+  splitMemo.set(rows, { n: rows.length, last: rows[rows.length - 1].close, out });
+  return out;
+}
+
+/**
  * Bars for a timeframe from the source rows. Daily rows carry `adj` (the
- * dividend- and split-adjusted close); with `adjusted` on, OHLC are scaled by it.
+ * dividend- and split-adjusted close). Daily prices are always on today's share
+ * basis (split-adjusted); with `adjusted` on, dividends are taken out too.
  */
 export function buildBars(rows, tf, { kind, adjusted }) {
   let bars = rows;
   if (tf.src === 'd') {
-    bars = rows.map((r) => {
-      const f = adjusted && r.adj && r.close ? r.adj / r.close : 1;
-      return { time: r.time, open: r.open * f, high: r.high * f, low: r.low * f, close: r.close * f, volume: r.volume };
+    const s = splitFactors(rows);
+    bars = rows.map((r, i) => {
+      const f = adjusted && r.adj && r.close ? r.adj / r.close : s[i];
+      return { time: r.time, open: r.open * f, high: r.high * f, low: r.low * f, close: r.close * f, volume: r.volume / s[i] };
     });
   } else {
     bars = rows.map((r) => ({ time: r.time, open: r.open, high: r.high, low: r.low, close: r.close, volume: r.volume }));

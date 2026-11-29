@@ -448,7 +448,7 @@ button { cursor: pointer; }
 .dt-vol { display: flex; justify-content: space-between; gap: 8px; }
 .vbar { height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--volma) 30%, transparent); overflow: hidden; }
 .vbar span { display: block; height: 100%; background: var(--volma); }
-.perf { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.perf { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .perf-cell {
   display: flex;
   flex-direction: column;
@@ -624,7 +624,7 @@ input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 
 .lg-cmp i { width: 10px; height: 2px; border-radius: 1px; flex: none; }
 .lg-cmp b { font-weight: 500; }
 .lbl-note { text-transform: none; letter-spacing: 0; color: var(--faint); }
-.perf-b { font-size: 10px !important; opacity: .9; }
+.perf-b { font-size: 10px !important; opacity: .9; white-space: nowrap; }
 .perf-cell .perf-b.up { color: var(--up); }
 .perf-cell .perf-b.down { color: var(--down); }
 .bk { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); }
@@ -662,3 +662,10 @@ input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 
 .ft-stop { color: var(--down); padding-left: 2px; }
 .ft-stop span { color: var(--faint); }
 .ft-none { color: var(--muted); }
+
+/* ---------- returns: Price / Total ---------- */
+.perf-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.perf-mode { display: inline-flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--surface-2); }
+.perf-mode button { border: 0; background: none; padding: 2px 8px; border-radius: 5px; font-size: 11px; color: var(--muted); }
+.perf-mode button[aria-pressed="true"] { background: var(--surface); color: var(--accent); box-shadow: 0 0 0 1px var(--line); }
+.perf-cell { padding: 6px 2px; }

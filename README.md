@@ -22,8 +22,9 @@ the chart), loaded from jsDelivr. Text uses TradingView's font stack: SF Pro on 
   week). Monthly and intraday charts show the weekly averages themselves, held through each week. A legend chip hides
   an average until the page reloads.
 - **Ranges.** 1D to All pick a sensible timeframe and zoom to that period. ADJ adjusts daily prices for dividends
-  and splits.
-- **Details.** Day and 52-week ranges, volume against its 30-day average, returns, ATR(14) and ATR(40), distance from
+  (splits are always taken out, as on TradingView).
+- **Details.** Day and 52-week ranges, volume against its 30-day average, returns (1W to 5Y over calendar periods,
+  as TradingView counts them; Price or Total, with SPY's under each), ATR(14) and ATR(40), distance from
   the 50- and 200-day averages, and the 63–21 return (63 trading days ago to 21 days ago).
 
 ## Your books and SPY

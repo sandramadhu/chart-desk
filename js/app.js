@@ -1,6 +1,6 @@
 import { store } from './store.js';
 import { TIMEFRAMES, SampleProvider, EodhdProvider, ticker, normalizeCode } from './data.js';
-import { buildBars, sma, atr, tzOffset, localTz } from './bars.js';
+import { buildBars, sma, atr, tzOffset, localTz, splitAdjusted } from './bars.js';
 import { marketKind, marketStatus } from './market.js';
 import { Drawings, COLOR_KEYS, withAlpha } from './drawings.js';
 import { icon, hydrateIcons } from './icons.js';
@@ -17,7 +17,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const DEFAULTS = {
   source: 'sample', relayUrl: '', accessKey: '', tz: 'local', adj: true, theme: 'auto', tf: 'D',
   maWeeks: [10, 40], volMa: 20, panel: true, live: true,
-  compare: false, bookLines: true,
+  compare: false, bookLines: true, perfMode: 'price',
 };
 const saved = store.get('settings', {});
 const settings = { ...DEFAULTS, ...saved };
@@ -807,7 +807,7 @@ function weeklyFor(code) {
   if (!held) return null;
   const signal = state.book.entries[t]?.signal
     || (held.lot.since ? new Date((held.lot.since - 86400) * 1000).toISOString().slice(0, 10) : null);
-  return weeklyExit(state.curDaily, signal, state.benchDailyRaw);
+  return weeklyExit(splitAdjusted(state.curDaily), signal, splitAdjusted(state.benchDailyRaw));
 }
 /** Cost lines, the weekly stop and buy/sell markers for the open symbol. */
 function renderBookOverlay() {
@@ -1073,7 +1073,50 @@ function removeFromList(code) {
 }
 
 // ---------------------------------------------------------------- details
-const RET = [['1W', 5], ['1M', 21], ['3M', 63], ['6M', 126], ['YTD', 'ytd'], ['1Y', 252]];
+const PERIODS = [
+  ['1W', { days: 7 }], ['1M', { months: 1 }], ['3M', { months: 3 }], ['6M', { months: 6 }],
+  ['YTD', 'ytd'], ['1Y', { months: 12 }], ['3Y', { months: 36 }], ['5Y', { months: 60 }],
+];
+/**
+ * The row a period's return starts from, counted as TradingView counts: the close on the same calendar date that
+ * long before the latest one (or the last session before it); YTD from last year's final close.
+ */
+function periodStart(rows, period) {
+  const last = rows[rows.length - 1];
+  const d = new Date(last.time * 1000);
+  let target;
+  if (period === 'ytd') {
+    target = Date.UTC(d.getUTCFullYear(), 0, 1) / 1000 - 1;
+  } else if (period.days) {
+    target = last.time - period.days * 86400;
+  } else {
+    const y = d.getUTCFullYear();
+    const m = d.getUTCMonth() - period.months;
+    const lastDay = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    target = Date.UTC(y, m, Math.min(d.getUTCDate(), lastDay)) / 1000;
+  }
+  if (rows[0].time > target) return null;
+  let lo = 0;
+  let hi = rows.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (rows[mid].time <= target) lo = mid; else hi = mid - 1;
+  }
+  return lo;
+}
+/** Percent return over a period from unadjusted daily rows: 'price' takes out splits only, 'total' dividends too. */
+function periodReturn(rows, period, mode, now) {
+  if (!rows?.length || !Number.isFinite(now)) return NaN;
+  const i = periodStart(rows, period);
+  if (i == null) return NaN;
+  const n = rows.length - 1;
+  if (mode === 'total') {
+    const f = (r) => (r.adj && r.close ? r.adj / r.close : 1);
+    return ((now * f(rows[n])) / (rows[i].close * f(rows[i])) - 1) * 100;
+  }
+  const s = splitAdjusted(rows);
+  return (now / s[i].close - 1) * 100;
+}
 function renderDetails() {
   const el = $('#details');
   const code = state.code;
@@ -1114,14 +1157,6 @@ function renderDetails() {
     const dayHi = q?.high ?? last.high;
     const avgVol = d.slice(-31, -1).reduce((s, b) => s + b.volume, 0) / Math.min(30, n - 1);
     const todayVol = q?.volume ?? last.volume;
-    const ret = (k) => {
-      if (k === 'ytd') {
-        const y = new Date(last.time * 1000).getUTCFullYear();
-        const j = d.findIndex((b) => new Date(b.time * 1000).getUTCFullYear() === y);
-        return j > 0 ? (price / d[j - 1].close - 1) * 100 : NaN;
-      }
-      return n > k ? (price / closes[n - 1 - k] - 1) * 100 : NaN;
-    };
     const sma50 = sma(closes, 50)[n - 1];
     const sma200 = sma(closes, 200)[n - 1];
     const a14 = atr(d, 14);
@@ -1141,23 +1176,21 @@ function renderDetails() {
         <div class="ta-r"><div class="dt-lbl">Avg. volume (30D)</div><div class="dt-num">${fmtVol(avgVol)}</div></div></div>
         <div class="vbar"><span style="width:${(share * 100).toFixed(1)}%"></span></div></div>`;
     }
-    const bd = code !== benchCode() ? state.benchDaily : null;
-    const benchRet = (k) => {
-      if (!bd?.length) return NaN;
-      const bn = bd.length;
-      const now = state.quotes.get(benchCode())?.price ?? bd[bn - 1].close;
-      if (k === 'ytd') {
-        const y = new Date(bd[bn - 1].time * 1000).getUTCFullYear();
-        const j = bd.findIndex((b) => new Date(b.time * 1000).getUTCFullYear() === y);
-        return j > 0 ? (now / bd[j - 1].close - 1) * 100 : NaN;
-      }
-      return bn > k ? (now / bd[bn - 1 - k].close - 1) * 100 : NaN;
-    };
+    // Returns: from the unadjusted rows, Price (splits taken out) or Total (dividends too), as TradingView shows them.
+    const mode = settings.perfMode === 'total' ? 'total' : 'price';
+    const rows = state.curDaily;
+    const benchRows = code !== benchCode() ? state.benchDailyRaw : null;
+    const benchNow = benchRows?.length ? state.quotes.get(benchCode())?.price ?? benchRows[benchRows.length - 1].close : NaN;
+    const bt = esc(ticker(benchCode()));
     html += bookHtml(price, p);
-    html += `<div class="dt-block"><div class="dt-lbl">Performance${bd ? ` <span class="lbl-note">vs ${esc(ticker(benchCode()))}</span>` : ''}</div><div class="perf">${RET.map(([lbl, k]) => {
-      const v = ret(k);
-      const b = benchRet(k);
-      return `<div class="perf-cell ${dirClass(v)}"><span>${fmtPct(v)}</span><small>${lbl}</small>${bd ? `<small class="perf-b ${dirClass(v - b)}">${esc(ticker(benchCode()))} ${fmtPct(b)}</small>` : ''}</div>`;
+    html += `<div class="dt-block"><div class="perf-h"><div class="dt-lbl">Returns${benchRows ? ` <span class="lbl-note">\u00b7 ${bt} below</span>` : ''}</div>
+      <div class="perf-mode" role="group" aria-label="Returns">
+        <button data-perf="price" aria-pressed="${mode === 'price'}" title="Price change, adjusted for splits">Price</button>
+        <button data-perf="total" aria-pressed="${mode === 'total'}" title="With dividends reinvested">Total</button>
+      </div></div><div class="perf">${PERIODS.map(([lbl, period]) => {
+      const v = periodReturn(rows, period, mode, price);
+      const b = benchRows ? periodReturn(benchRows, period, mode, benchNow) : NaN;
+      return `<div class="perf-cell ${dirClass(v)}"><span>${fmtPct(v)}</span><small>${lbl}</small>${benchRows ? `<small class="perf-b ${dirClass(v - b)}" title="${bt} over the same period">${fmtPct(b)}</small>` : ''}</div>`;
     }).join('')}</div></div>`;
     const stat = (k, v, cls = '', title = '') => `<div class="st"${title ? ` title="${esc(title)}"` : ''}><dt>${k}</dt><dd class="${cls}">${v}</dd></div>`;
     html += `<div class="dt-block"><div class="dt-lbl">Key stats</div><dl class="stats">
@@ -1547,6 +1580,13 @@ function bindUI() {
   });
   $('#undoBtn').addEventListener('click', () => drawings.undo());
   $('#syncBtn').addEventListener('click', () => loadBook({ fresh: true }));
+  $('#details').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-perf]');
+    if (!b) return;
+    settings.perfMode = b.dataset.perf;
+    saveSettings();
+    renderDetails();
+  });
   $('#cmpBtn').addEventListener('click', () => {
     settings.compare = !settings.compare;
     saveSettings();
