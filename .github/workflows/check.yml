@@ -32,7 +32,7 @@ jobs:
         run: |
           sub=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain' || true)
-          name=$(sed -n 's/^name = "\(.*\)"/\1/p' relay/wrangler.toml)
+          name=$(sed -n 's/^name = "\(.*\)"/\1/p' relay/wrangler.toml | head -1)
           if [ -n "$sub" ] && [ "$sub" != "null" ]; then echo "RELAY_URL=https://$name.$sub.workers.dev" >> "$GITHUB_ENV"; fi
       - name: Soak the live feed (two pages at once on the relay, 2 minutes) with the relay's Cloudflare log
         if: inputs.soak

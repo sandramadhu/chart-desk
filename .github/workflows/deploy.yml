@@ -80,7 +80,7 @@ jobs:
             echo "::error::Your Cloudflare account has no workers.dev subdomain yet. Open Workers & Pages in the Cloudflare dashboard once to choose one, then run this again."
             exit 1
           fi
-          name=$(sed -n 's/^name = "\(.*\)"/\1/p' relay/wrangler.toml)
+          name=$(sed -n 's/^name = "\(.*\)"/\1/p' relay/wrangler.toml | head -1)
           echo "url=https://$name.$sub.workers.dev" >> "$GITHUB_OUTPUT"
           echo "Relay: https://$name.$sub.workers.dev"
 
