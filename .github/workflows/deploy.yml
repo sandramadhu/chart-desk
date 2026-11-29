@@ -1,0 +1,94 @@
+# Deploys Chart Desk: the relay to Cloudflare Workers, then the page to GitHub Pages
+# with the relay's address in config.json. Runs on every push to the default branch,
+# or from the Actions tab (Run workflow).
+#
+# Repository secrets (Settings > Secrets and variables > Actions):
+#   EODHD_API_KEY          your EODHD API key
+#   CHARTS_ACCESS_KEY      a password you make up; you type it once in the page's Settings
+#   CLOUDFLARE_API_TOKEN   a Cloudflare token from the "Edit Cloudflare Workers" template
+#   CLOUDFLARE_ACCOUNT_ID  your Cloudflare account ID
+# And once: Settings > Pages > Build and deployment > Source: GitHub Actions.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  relay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      url: ${{ steps.url.outputs.url }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      EODHD_API_KEY: ${{ secrets.EODHD_API_KEY }}
+      CHARTS_ACCESS_KEY: ${{ secrets.CHARTS_ACCESS_KEY }}
+    steps:
+      - name: Check the secrets are set
+        run: |
+          missing=""
+          for v in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID EODHD_API_KEY CHARTS_ACCESS_KEY; do
+            [ -n "${!v}" ] || missing="$missing $v"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Add these repository secrets (Settings > Secrets and variables > Actions):$missing"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Deploy the relay
+        working-directory: relay
+        run: |
+          origin="https://$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]').github.io"
+          npx --yes wrangler@4.158.0 deploy --var "ALLOWED_ORIGINS:$origin"
+          printf '%s' "$EODHD_API_KEY" | npx --yes wrangler@4.158.0 secret put EODHD_API_TOKEN
+          printf '%s' "$CHARTS_ACCESS_KEY" | npx --yes wrangler@4.158.0 secret put ACCESS_KEY
+      - name: Find the relay's address
+        id: url
+        run: |
+          sub=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain')
+          if [ -z "$sub" ] || [ "$sub" = "null" ]; then
+            echo "::error::Your Cloudflare account has no workers.dev subdomain yet. Open Workers & Pages in the Cloudflare dashboard once to choose one, then run this again."
+            exit 1
+          fi
+          name=$(sed -n 's/^name = "\(.*\)"/\1/p' relay/wrangler.toml)
+          echo "url=https://$name.$sub.workers.dev" >> "$GITHUB_OUTPUT"
+          echo "Relay: https://$name.$sub.workers.dev"
+
+  pages:
+    needs: relay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the site
+        run: |
+          mkdir _site
+          cp -r index.html styles.css js _site/
+          printf '{"relayUrl": "%s"}\n' '${{ needs.relay.outputs.url }}' > _site/config.json
+          cat _site/config.json
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4

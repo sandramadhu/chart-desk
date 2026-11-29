@@ -1,0 +1,189 @@
+// Data sources. Each provider answers the same four questions:
+//   raw(code, res)  -> source rows for res 'd' | '1h' | '5m', oldest first
+//   quotes(codes)   -> latest price per symbol
+//   search(text)    -> symbols matching the text
+//   live            -> whether quotes change (and should be polled)
+// Symbols are EODHD codes: AAPL.US, EURUSD.FOREX, BTC-USD.CC.
+
+export const TIMEFRAMES = {
+  '5m': { id: '5m', src: '5m', intraday: true, sec: 300 },
+  '15m': { id: '15m', src: '5m', intraday: true, sec: 900, agg: 'fixed' },
+  '1h': { id: '1h', src: '1h', intraday: true, sec: 3600 },
+  '4h': { id: '4h', src: '1h', intraday: true, sec: 14400, agg: '4h' },
+  D: { id: 'D', src: 'd', sec: 86400 },
+  W: { id: 'W', src: 'd', sec: 604800, agg: 'w' },
+  M: { id: 'M', src: 'd', sec: 2629800, agg: 'm' },
+};
+
+export const ticker = (code) => {
+  const i = code.lastIndexOf('.');
+  return i > 0 ? code.slice(0, i) : code;
+};
+
+/** What a person types ("spy", "eurusd.forex") as an EODHD code. */
+export function normalizeCode(text) {
+  const s = String(text || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!s) return '';
+  return s.includes('.') ? s : `${s}.US`;
+}
+
+const num = (v) => (typeof v === 'number' ? v : v == null || v === 'NA' ? NaN : Number(v));
+const validRow = (r) => [r.open, r.high, r.low, r.close].every(Number.isFinite);
+
+function fromArrays(rows) {
+  return rows.map((r) => ({ time: r[0], open: r[1], high: r[2], low: r[3], close: r[4], volume: r[5] || 0, adj: r[6] }));
+}
+
+/** Bundled history (for the preview, or for trying the app without a key). */
+export class SampleProvider {
+  constructor(base = './sample/') {
+    this.base = base;
+    this.kind = 'sample';
+    this.live = false;
+    this.cache = new Map();
+  }
+  async init() {
+    const r = await fetch(this.base + 'manifest.json');
+    if (!r.ok) throw new Error('No sample data is bundled with this copy. Connect EODHD in Settings.');
+    this.manifest = await r.json();
+    this.asOf = this.manifest.asOf;
+    return this;
+  }
+  meta() {
+    return Object.fromEntries(this.manifest.symbols.map((s) => [s.code, s]));
+  }
+  defaultLists() {
+    return this.manifest.lists;
+  }
+  raw(code, res) {
+    const key = code + '|' + res;
+    if (!this.cache.has(key)) {
+      const p = fetch(`${this.base}${encodeURIComponent(code)}_${res}.json`)
+        .then((r) => {
+          if (!r.ok) throw new Error(`${ticker(code)} isn't in the sample data. Connect EODHD in Settings for any symbol.`);
+          return r.json();
+        })
+        .then(fromArrays);
+      p.catch(() => this.cache.delete(key));
+      this.cache.set(key, p);
+    }
+    return this.cache.get(key);
+  }
+  async quotes(codes) {
+    const out = [];
+    for (const code of codes) {
+      try {
+        const d = await this.raw(code, 'd');
+        const last = d[d.length - 1];
+        const prev = d[d.length - 2] || last;
+        out.push({
+          code, price: last.close, prevClose: prev.close, change: last.close - prev.close,
+          changeP: ((last.close - prev.close) / prev.close) * 100,
+          open: last.open, high: last.high, low: last.low, volume: last.volume, time: last.time,
+          sessionClose: true,
+        });
+      } catch { /* not bundled */ }
+    }
+    return out;
+  }
+  async search(text) {
+    const q = String(text || '').trim().toLowerCase();
+    return this.manifest.symbols.filter((s) => !q || s.code.toLowerCase().includes(q) || s.name.toLowerCase().includes(q));
+  }
+}
+
+/** EODHD, through your relay (relay/worker.js), which holds the API key. */
+export class EodhdProvider {
+  constructor({ url, key }) {
+    this.base = (url || '').trim().replace(/\/+$/, '') || location.origin;
+    this.key = key || '';
+    this.kind = 'eodhd';
+    this.live = true;
+    this.cache = new Map();
+  }
+  async init() {
+    return this;
+  }
+  meta() {
+    return {};
+  }
+  defaultLists() {
+    return [
+      { id: 'core', name: 'Core', codes: ['SPY.US', 'QQQ.US', 'IWM.US', 'DIA.US', 'AAPL.US', 'MSFT.US', 'NVDA.US', 'AMZN.US', 'GLD.US', 'TLT.US'] },
+      { id: 'macro', name: 'Macro', codes: ['SPY.US', 'TLT.US', 'GLD.US', 'USO.US', 'EURUSD.FOREX', 'USDJPY.FOREX', 'BTC-USD.CC'] },
+    ];
+  }
+  async get(path, params = {}) {
+    let url;
+    try {
+      url = new URL(this.base + path);
+    } catch {
+      throw new Error('The relay address isn\'t a valid URL. Check it in Settings.');
+    }
+    for (const [k, v] of Object.entries(params)) if (v != null && v !== '') url.searchParams.set(k, v);
+    let r;
+    try {
+      r = await fetch(url, { headers: { 'X-Access-Key': this.key } });
+    } catch {
+      throw new Error(`Couldn't reach the relay at ${url.host}. Check the address in Settings, and that the relay is running.`);
+    }
+    if (!r.ok) {
+      let msg = '';
+      try { msg = (await r.json()).error; } catch { /* not JSON */ }
+      if (r.status === 401) msg = 'The relay refused the access key. Check it in Settings.';
+      throw new Error(msg || `The relay answered ${r.status}.`);
+    }
+    return r.json();
+  }
+  raw(code, res) {
+    const key = code + '|' + res;
+    const hit = this.cache.get(key);
+    const ttl = res === 'd' ? 15 * 60e3 : 3 * 60e3;
+    if (hit && Date.now() - hit.at < ttl) return hit.p;
+    const now = Math.floor(Date.now() / 1000);
+    const p = (res === 'd'
+      ? this.get(`/api/eod/${encodeURIComponent(code)}`, { period: 'd', from: '1995-01-01' }).then((rows) =>
+        rows.map((r) => ({
+          time: Date.parse(r.date + 'T00:00:00Z') / 1000, open: num(r.open), high: num(r.high), low: num(r.low),
+          close: num(r.close), volume: num(r.volume) || 0, adj: num(r.adjusted_close),
+        })).filter(validRow))
+      : this.get(`/api/intraday/${encodeURIComponent(code)}`, {
+        interval: res, from: now - (res === '5m' ? 45 : 730) * 86400,
+      }).then((rows) =>
+        rows.map((r) => ({
+          time: num(r.timestamp), open: num(r.open), high: num(r.high), low: num(r.low),
+          close: num(r.close), volume: num(r.volume) || 0,
+        })).filter(validRow)))
+      .then((rows) => {
+        if (!rows.length) throw new Error(`EODHD has no ${res === 'd' ? 'daily' : res} prices for ${code}.`);
+        return rows;
+      });
+    p.catch(() => this.cache.delete(key));
+    this.cache.set(key, { at: Date.now(), p });
+    return p;
+  }
+  async quotes(codes) {
+    const out = [];
+    for (let i = 0; i < codes.length; i += 15) {
+      const chunk = codes.slice(i, i + 15);
+      const data = await this.get(`/api/real-time/${encodeURIComponent(chunk[0])}`, { s: chunk.slice(1).join(',') });
+      for (const q of Array.isArray(data) ? data : [data]) {
+        const price = num(q.close);
+        if (!q || !Number.isFinite(price)) continue;
+        out.push({
+          code: q.code, price, prevClose: num(q.previousClose), change: num(q.change), changeP: num(q.change_p),
+          open: num(q.open), high: num(q.high), low: num(q.low), volume: num(q.volume) || 0, time: num(q.timestamp),
+        });
+      }
+    }
+    return out;
+  }
+  async search(text) {
+    const q = String(text || '').trim();
+    if (!q) return [];
+    const rows = await this.get(`/api/search/${encodeURIComponent(q)}`, { limit: 15 });
+    return rows.map((r) => ({
+      code: `${r.Code}.${r.Exchange}`, name: r.Name, exchange: r.Exchange, type: r.Type, currency: r.Currency,
+    }));
+  }
+}

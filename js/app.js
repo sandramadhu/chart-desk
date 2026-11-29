@@ -1,0 +1,1082 @@
+import { store } from './store.js';
+import { TIMEFRAMES, SampleProvider, EodhdProvider, ticker, normalizeCode } from './data.js';
+import { buildBars, sma, ema, atr, tzOffset, localTz } from './bars.js';
+import { marketKind, marketStatus } from './market.js';
+import { Drawings, COLOR_KEYS, withAlpha } from './drawings.js';
+import { icon, hydrateIcons } from './icons.js';
+
+const LC = window.LightweightCharts;
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const MINUS = '−';
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+// ---------------------------------------------------------------- settings
+const DEFAULTS = {
+  source: 'sample', relayUrl: '', accessKey: '', tz: 'local', adj: true, theme: 'auto', tf: 'D',
+  ma1: { on: true, type: 'EMA', len: 20 }, ma2: { on: true, type: 'SMA', len: 50 }, volMa: 20, panel: true,
+};
+const saved = store.get('settings', {});
+const settings = { ...DEFAULTS, ...saved, ma1: { ...DEFAULTS.ma1, ...saved.ma1 }, ma2: { ...DEFAULTS.ma2, ...saved.ma2 } };
+const saveSettings = () => store.set('settings', settings);
+
+// Names for the starter lists, so they read well before any search has run.
+const KNOWN = {
+  'SPY.US': ['SPDR S&P 500 ETF Trust', 'ETF'], 'QQQ.US': ['Invesco QQQ Trust', 'ETF'],
+  'IWM.US': ['iShares Russell 2000 ETF', 'ETF'], 'DIA.US': ['SPDR Dow Jones Industrial Average ETF', 'ETF'],
+  'AAPL.US': ['Apple Inc', 'Common Stock'], 'MSFT.US': ['Microsoft Corporation', 'Common Stock'],
+  'NVDA.US': ['NVIDIA Corporation', 'Common Stock'], 'AMZN.US': ['Amazon.com Inc', 'Common Stock'],
+  'GLD.US': ['SPDR Gold Shares', 'ETF'], 'TLT.US': ['iShares 20+ Year Treasury Bond ETF', 'ETF'],
+  'USO.US': ['United States Oil Fund', 'ETF'], 'EURUSD.FOREX': ['Euro / US Dollar', 'Currency'],
+  'USDJPY.FOREX': ['US Dollar / Japanese Yen', 'Currency'], 'BTC-USD.CC': ['Bitcoin / US Dollar', 'Crypto'],
+};
+
+const state = {
+  provider: null, code: null, tf: TIMEFRAMES[settings.tf] ? settings.tf : 'D', bars: [], daily: null,
+  meta: store.get('meta', {}), quotes: new Map(), lastVol: new Map(), lists: null, sort: { key: null, dir: -1 },
+  range: null, loadSeq: 0, detailSeq: 0, srcError: null, quoteAt: null,
+};
+
+// ---------------------------------------------------------------- formatting
+const tzName = () => (settings.tz === 'local' ? localTz() : settings.tz);
+function metaOf(code) {
+  const m = state.meta[code] || state.providerMeta?.[code];
+  if (m) return m;
+  const k = KNOWN[code];
+  return { code, name: k ? k[0] : ticker(code), exchange: code.split('.').pop(), type: k ? k[1] : '', currency: code.startsWith('USDJPY') ? 'JPY' : 'USD' };
+}
+function precisionOf(code, price) {
+  if (marketKind(metaOf(code)) === 'fx') return price >= 20 ? 3 : 5;
+  if (Math.abs(price) < 1) return 4;
+  return 2;
+}
+const fmtNum = (v, p) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: p, maximumFractionDigits: p }) : '—');
+const fmtSigned = (v, p) => (Number.isFinite(v) ? (v > 0 ? '+' : v < 0 ? MINUS : '') + fmtNum(Math.abs(v), p) : '—');
+const fmtPct = (v) => (Number.isFinite(v) ? (v > 0 ? '+' : v < 0 ? MINUS : '') + Math.abs(v).toFixed(2) + '%' : '—');
+function fmtVol(v) {
+  if (!Number.isFinite(v)) return '—';
+  const a = Math.abs(v);
+  if (a >= 1e9) return (v / 1e9).toFixed(2) + 'B';
+  if (a >= 1e6) return (v / 1e6).toFixed(2) + 'M';
+  if (a >= 1e3) return (v / 1e3).toFixed(2) + 'K';
+  return String(Math.round(v));
+}
+const dirClass = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
+const fmtPrice = (v) => fmtNum(v, precisionOf(state.code || '', v));
+
+function fmtWhen(t, { withTime = true, tz = null } = {}) {
+  const f = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz || (withTime ? tzName() : 'UTC'), weekday: 'short', month: 'short', day: 'numeric',
+    ...(withTime ? { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' } : {}),
+  });
+  const p = {};
+  for (const x of f.formatToParts(new Date(t * 1000))) p[x.type] = x.value;
+  const date = `${p.weekday} ${p.month} ${p.day}`;
+  return withTime ? `${date}, ${p.hour}:${p.minute} ${String(p.dayPeriod).toLowerCase()} ${p.timeZoneName}` : date;
+}
+function hue(code) {
+  let h = 0;
+  for (const c of ticker(code)) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return h;
+}
+const avatar = (code) => `<span class="av" style="--h:${hue(code)}">${esc(ticker(code).replace(/[^A-Z0-9]/gi, '').slice(0, 1))}</span>`;
+
+// ---------------------------------------------------------------- theme
+let TH = {};
+function readTheme() {
+  const cs = getComputedStyle(document.documentElement);
+  const v = (n) => cs.getPropertyValue(n).trim();
+  TH = {
+    surface: v('--surface'), text: v('--text'), muted: v('--muted'), faint: v('--faint'), line: v('--line'),
+    lineStrong: v('--line-strong'), grid: v('--grid'), crosshair: v('--crosshair'), accent: v('--accent'),
+    up: v('--up'), down: v('--down'), amber: v('--amber'), onAccent: v('--on-accent'), ma1: v('--ma1'),
+    ma2: v('--ma2'), volma: v('--volma'), fontNum: v('--font-num') || 'monospace',
+  };
+  TH.muted2 = TH.muted;
+  return TH;
+}
+function applyThemeSetting() {
+  const root = document.documentElement;
+  if (settings.theme === 'auto') delete root.dataset.theme;
+  else root.dataset.theme = settings.theme;
+  $('#themeBtn').innerHTML = icon(settings.theme === 'dark' ? 'moon' : settings.theme === 'light' ? 'sun' : 'auto');
+  $('#themeBtn').title = `Theme: ${settings.theme === 'auto' ? 'match system' : settings.theme}`;
+}
+
+// ---------------------------------------------------------------- chart
+let chart, candles, vol, ma1, ma2, volMa, drawings;
+function createChart() {
+  readTheme();
+  const host = $('#chart');
+  chart = LC.createChart(host, {
+    autoSize: true,
+    layout: {
+      background: { type: LC.ColorType.Solid, color: TH.surface }, textColor: TH.muted, fontSize: 12,
+      fontFamily: TH.fontNum, attributionLogo: true,
+      panes: { separatorColor: TH.line, separatorHoverColor: withAlpha(TH.accent, 0.25), enableResize: true },
+    },
+    grid: { vertLines: { color: TH.grid }, horzLines: { color: TH.grid } },
+    crosshair: {
+      mode: LC.CrosshairMode.Normal,
+      vertLine: { color: TH.crosshair, labelBackgroundColor: TH.text, style: LC.LineStyle.Dashed },
+      horzLine: { color: TH.crosshair, labelBackgroundColor: TH.text, style: LC.LineStyle.Dashed },
+    },
+    rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.16, bottom: 0.06 } },
+    timeScale: { borderVisible: false, rightOffset: 6, barSpacing: 7, minBarSpacing: 0.5 },
+    kineticScroll: { mouse: false, touch: true },
+  });
+  candles = chart.addSeries(LC.CandlestickSeries, {
+    upColor: TH.up, downColor: TH.down, wickUpColor: TH.up, wickDownColor: TH.down, borderVisible: false,
+    priceLineStyle: LC.LineStyle.Dotted,
+  }, 0);
+  const lineOpts = { lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false };
+  ma1 = chart.addSeries(LC.LineSeries, { ...lineOpts, color: TH.ma1 }, 0);
+  ma2 = chart.addSeries(LC.LineSeries, { ...lineOpts, color: TH.ma2 }, 0);
+  vol = chart.addSeries(LC.HistogramSeries, { priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: true }, 1);
+  volMa = chart.addSeries(LC.LineSeries, { ...lineOpts, lineWidth: 1.5, color: TH.volma, priceFormat: { type: 'volume' } }, 1);
+  vol.priceScale().applyOptions({ scaleMargins: { top: 0.22, bottom: 0 } });
+  sizePanes();
+
+  drawings = new Drawings({
+    chart, series: candles, host, getBars: () => state.bars, theme: () => TH, fmtPrice, fmtVol,
+    onSelect: renderSelBar, onMode: renderTools, onChange: () => { $('#undoBtn').disabled = !drawings.canUndo(); },
+  });
+
+  chart.subscribeCrosshairMove((p) => updateLegend(p));
+  new ResizeObserver(() => positionVolLegend()).observe(host);
+}
+function sizePanes() {
+  try {
+    const panes = chart.panes();
+    if (panes[1]) {
+      const h = $('#chart').clientHeight || 600;
+      panes[1].setHeight(Math.round(Math.max(90, Math.min(170, h * 0.22))));
+    }
+  } catch { /* pane API unavailable */ }
+  positionVolLegend();
+}
+function positionVolLegend() {
+  try {
+    const top = chart.panes()[0].getHeight();
+    $('#volLegend').style.top = `${top + 6}px`;
+    $('#selBar').style.top = `${Math.max(64, top - 50)}px`;
+  } catch { /* not laid out yet */ }
+}
+function themeChart() {
+  readTheme();
+  chart.applyOptions({
+    layout: { background: { type: LC.ColorType.Solid, color: TH.surface }, textColor: TH.muted, fontFamily: TH.fontNum,
+      panes: { separatorColor: TH.line, separatorHoverColor: withAlpha(TH.accent, 0.25) } },
+    grid: { vertLines: { color: TH.grid }, horzLines: { color: TH.grid } },
+    crosshair: { vertLine: { color: TH.crosshair, labelBackgroundColor: TH.text }, horzLine: { color: TH.crosshair, labelBackgroundColor: TH.text } },
+  });
+  candles.applyOptions({ upColor: TH.up, downColor: TH.down, wickUpColor: TH.up, wickDownColor: TH.down });
+  ma1.applyOptions({ color: TH.ma1 });
+  ma2.applyOptions({ color: TH.ma2 });
+  volMa.applyOptions({ color: TH.volma });
+  setBars(state.bars, { keepRange: true });
+}
+
+const avg = (kind) => (kind === 'EMA' ? ema : sma);
+function setBars(bars, { keepRange = false } = {}) {
+  state.bars = bars;
+  const tf = TIMEFRAMES[state.tf];
+  const tz = tzName();
+  const shift = tf.intraday ? (t) => t + tzOffset(t, tz) : (t) => t;
+  const times = bars.map((b) => shift(b.time));
+  const volUp = withAlpha(TH.up, 0.45);
+  const volDown = withAlpha(TH.down, 0.45);
+  candles.setData(bars.map((b, i) => ({ time: times[i], open: b.open, high: b.high, low: b.low, close: b.close })));
+  const hasVol = bars.some((b) => b.volume > 0);
+  vol.setData(hasVol ? bars.map((b, i) => ({ time: times[i], value: b.volume, color: b.close >= b.open ? volUp : volDown })) : []);
+  const vma = sma(bars.map((b) => b.volume), settings.volMa);
+  volMa.setData(hasVol ? bars.map((b, i) => (vma[i] == null ? { time: times[i] } : { time: times[i], value: vma[i] })) : []);
+  const closes = bars.map((b) => b.close);
+  for (const [series, cfg] of [[ma1, settings.ma1], [ma2, settings.ma2]]) {
+    const vals = cfg.on ? avg(cfg.type)(closes, cfg.len) : [];
+    series.setData(cfg.on ? bars.map((b, i) => (vals[i] == null ? { time: times[i] } : { time: times[i], value: vals[i] })) : []);
+  }
+  state.maVals = [settings.ma1, settings.ma2].map((cfg) => (cfg.on ? avg(cfg.type)(closes, cfg.len) : []));
+  state.volMaVals = vma;
+  const last = bars[bars.length - 1];
+  const p = last ? precisionOf(state.code, last.close) : 2;
+  candles.applyOptions({ priceFormat: { type: 'price', precision: p, minMove: 1 / 10 ** p } });
+  ma1.applyOptions({ priceFormat: { type: 'price', precision: p, minMove: 1 / 10 ** p } });
+  ma2.applyOptions({ priceFormat: { type: 'price', precision: p, minMove: 1 / 10 ** p } });
+  chart.applyOptions({ timeScale: { timeVisible: !!tf.intraday, secondsVisible: false } });
+  if (!keepRange && bars.length) applyVisibleRange();
+  drawings.refresh();
+  updateLegend(null);
+  $('#volLegend').hidden = !hasVol;
+}
+function applyVisibleRange() {
+  const bars = state.bars;
+  const n = bars.length;
+  const ts = chart.timeScale();
+  if (state.range) {
+    const from = RANGES.find((r) => r.id === state.range).from(bars);
+    let i = bars.findIndex((b) => b.time >= from);
+    if (i < 0) i = 0;
+    ts.setVisibleLogicalRange({ from: i - 0.5, to: n - 1 + Math.max(2, Math.round((n - i) * 0.04)) });
+  } else {
+    const count = Math.max(40, Math.min(220, Math.round(ts.width() / 7)));
+    ts.setVisibleLogicalRange({ from: n - count, to: n + 6 });
+  }
+}
+
+// ---------------------------------------------------------------- legend
+function updateLegend(param) {
+  const bars = state.bars;
+  const code = state.code;
+  const m = metaOf(code);
+  $('#lgSym').textContent = ticker(code);
+  $('#symBtnText').textContent = ticker(code);
+  $('#lgName').textContent = m.name || '';
+  $('#lgTf').textContent = { D: '1D', W: '1W', M: '1M' }[state.tf] || state.tf;
+  const st = marketStatus(marketKind(m));
+  const pill = $('#lgStatus');
+  pill.textContent = st.open ? (marketKind(m) === 'crypto' ? '24/7' : 'Open') : 'Closed';
+  pill.className = 'pill ' + (st.open ? 'pill-open' : 'pill-closed');
+  renderSourcePill();
+
+  if (!bars.length) { $('#lgOhlc').innerHTML = ''; $('#lgMas').innerHTML = ''; $('#volLegend').innerHTML = ''; return; }
+  let i = bars.length - 1;
+  if (param && param.logical != null && param.point) i = Math.max(0, Math.min(bars.length - 1, Math.round(param.logical)));
+  const b = bars[i];
+  const prev = bars[i - 1] || b;
+  const p = precisionOf(code, b.close);
+  const chg = b.close - prev.close;
+  const cls = b.close >= b.open ? 'up' : 'down';
+  $('#lgOhlc').innerHTML =
+    ['O', 'H', 'L', 'C'].map((k, j) => `<span class="k">${k}</span><span class="v ${cls}">${fmtNum([b.open, b.high, b.low, b.close][j], p)}</span>`).join('') +
+    `<span class="v ${dirClass(chg)}">${fmtSigned(chg, p)} (${fmtPct((chg / prev.close) * 100)})</span>`;
+  $('#lgMas').innerHTML = [settings.ma1, settings.ma2].map((cfg, j) =>
+    `<button class="ma-chip${cfg.on ? '' : ' off'}" data-ma="${j}" title="${cfg.on ? 'Hide' : 'Show'} ${cfg.type} ${cfg.len}">` +
+    `<i style="background:${j ? TH.ma2 : TH.ma1}"></i>${cfg.type} ${cfg.len}` +
+    (cfg.on ? `<span class="v">${fmtNum(state.maVals?.[j]?.[i], p)}</span>` : '') + '</button>').join('');
+  $('#volLegend').innerHTML = `<span class="k">Vol</span><span class="v ${cls}">${fmtVol(b.volume)}</span>` +
+    `<span class="k">SMA ${settings.volMa}</span><span class="v vma">${fmtVol(state.volMaVals?.[i])}</span>`;
+}
+function renderSourcePill() {
+  const el = $('#lgSrc');
+  if (!state.provider) { el.hidden = true; return; }
+  el.hidden = false;
+  if (state.provider.kind === 'sample') {
+    el.textContent = `Sample data to ${fmtWhen(Date.parse(state.provider.asOf + 'T12:00:00Z') / 1000, { withTime: false })}`;
+    el.className = 'pill pill-src';
+    el.title = 'Bundled sample prices. Connect EODHD in Settings for live data.';
+  } else if (state.srcError) {
+    el.textContent = 'EODHD offline';
+    el.className = 'pill pill-err';
+    el.title = state.srcError;
+  } else {
+    const q = state.quotes.get(state.code);
+    el.textContent = q?.time ? `EODHD, as of ${fmtWhen(q.time).split(', ')[1]}` : 'EODHD';
+    el.className = 'pill pill-src';
+    el.title = 'Quotes refresh every minute. Delay depends on your EODHD plan.';
+  }
+}
+
+// ---------------------------------------------------------------- loading
+async function loadChart() {
+  const seq = ++state.loadSeq;
+  const code = state.code;
+  const tf = TIMEFRAMES[state.tf];
+  showMsg(`Loading ${ticker(code)}…`, 'loading');
+  try {
+    const rows = await state.provider.raw(code, tf.src);
+    if (seq !== state.loadSeq) return;
+    setBars(buildBars(rows, tf, { kind: marketKind(metaOf(code)), adjusted: settings.adj }));
+    hideMsg();
+  } catch (err) {
+    if (seq !== state.loadSeq) return;
+    setBars([]);
+    showMsg(err.message || String(err), 'error');
+  }
+}
+async function loadDetails() {
+  const seq = ++state.detailSeq;
+  const code = state.code;
+  state.daily = null;
+  renderDetails();
+  try {
+    const rows = await state.provider.raw(code, 'd');
+    if (seq !== state.detailSeq) return;
+    state.daily = buildBars(rows, TIMEFRAMES.D, { kind: marketKind(metaOf(code)), adjusted: settings.adj });
+  } catch {
+    state.daily = [];
+  }
+  renderDetails();
+}
+function showMsg(text, kind) {
+  const el = $('#chartMsg');
+  el.hidden = false;
+  el.className = 'chart-msg ' + kind;
+  el.textContent = text;
+}
+const hideMsg = () => { $('#chartMsg').hidden = true; };
+
+async function selectSymbol(code, { fromList = false } = {}) {
+  if (!code) return;
+  state.code = code;
+  store.set('code.' + state.provider.kind, code);
+  drawings.setSymbol(code);
+  renderWatchlist();
+  if (!fromList) scrollRowIntoView();
+  await Promise.all([loadChart(), loadDetails(), ensureMeta(code)]);
+}
+async function ensureMeta(code) {
+  if (state.meta[code] || state.providerMeta?.[code] || state.provider.kind !== 'eodhd') return;
+  try {
+    const hits = await state.provider.search(ticker(code));
+    const m = hits.find((h) => h.code === code);
+    if (m) {
+      state.meta[code] = m;
+      store.set('meta', state.meta);
+      if (state.code === code) { updateLegend(null); renderDetails(); }
+      renderWatchlist();
+    }
+  } catch { /* names are optional */ }
+}
+
+// ---------------------------------------------------------------- live quotes
+let pollTimer = null;
+async function pollQuotes() {
+  clearTimeout(pollTimer);
+  const prov = state.provider;
+  if (!prov) return;
+  const codes = [...new Set([...activeList().codes, state.code].filter(Boolean))];
+  try {
+    const qs = await prov.quotes(codes);
+    if (prov !== state.provider) return;
+    state.srcError = null;
+    for (const q of qs) {
+      state.quotes.set(q.code, q);
+      if (q.code === state.code && prov.live) await applyLive(q);
+    }
+  } catch (err) {
+    if (prov !== state.provider) return;
+    if (!state.srcError) toast(err.message || String(err));
+    state.srcError = err.message || String(err);
+  }
+  renderWatchlist();
+  renderDetails();
+  renderSourcePill();
+  if (prov.live) {
+    const anyOpen = codes.some((c) => marketStatus(marketKind(metaOf(c))).open);
+    pollTimer = setTimeout(pollQuotes, anyOpen ? 60e3 : 5 * 60e3);
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && state.provider?.live) pollQuotes();
+});
+
+/** Fold a quote into the cached rows, then into the chart's last bar. */
+async function applyLive(q) {
+  const prov = state.provider;
+  const code = q.code;
+  const kind = marketKind(metaOf(code));
+  if (!Number.isFinite(q.time)) return;
+  const dayT = kind === 'us'
+    ? (() => { const w = q.time + tzOffset(q.time, 'America/New_York'); return Math.floor(w / 86400) * 86400; })()
+    : Math.floor(q.time / 86400) * 86400;
+  try {
+    const d = await prov.raw(code, 'd');
+    const last = d[d.length - 1];
+    if (last && last.time === dayT) {
+      last.high = Math.max(last.high, q.high || q.price);
+      last.low = Math.min(last.low, q.low || q.price);
+      last.close = q.price;
+      last.adj = q.price;
+      last.volume = Math.max(last.volume, q.volume || 0);
+    } else if (last && dayT > last.time && Number.isFinite(q.open)) {
+      d.push({ time: dayT, open: q.open, high: q.high, low: q.low, close: q.price, volume: q.volume || 0, adj: q.price });
+    }
+    const tf = TIMEFRAMES[state.tf];
+    if (tf.intraday && marketStatus(kind).open) {
+      const rows = await prov.raw(code, tf.src);
+      const lastR = rows[rows.length - 1];
+      const sec = tf.src === '5m' ? 300 : 3600;
+      const off = lastR.time % sec;
+      const bucket = Math.floor((q.time - off) / sec) * sec + off;
+      const prevVol = state.lastVol.get(code);
+      const dv = prevVol != null && q.volume >= prevVol ? q.volume - prevVol : 0;
+      if (bucket === lastR.time) {
+        lastR.high = Math.max(lastR.high, q.price);
+        lastR.low = Math.min(lastR.low, q.price);
+        lastR.close = q.price;
+        lastR.volume += dv;
+      } else if (bucket > lastR.time) {
+        rows.push({ time: bucket, open: q.price, high: q.price, low: q.price, close: q.price, volume: dv });
+      }
+    }
+    state.lastVol.set(code, q.volume);
+    if (code !== state.code) return;
+    const rows = await prov.raw(code, tf.src);
+    const bars = buildBars(rows, tf, { kind, adjusted: settings.adj });
+    const range = chart.timeScale().getVisibleLogicalRange();
+    setBars(bars, { keepRange: true });
+    if (range) chart.timeScale().setVisibleLogicalRange(range);
+    state.daily = buildBars(d, TIMEFRAMES.D, { kind, adjusted: settings.adj });
+  } catch { /* the next poll tries again */ }
+}
+
+// ---------------------------------------------------------------- watchlists
+function loadLists() {
+  const key = 'lists.' + state.provider.kind;
+  let data = store.get(key, null);
+  if (!data?.lists?.length) {
+    data = { active: state.provider.defaultLists()[0].id, lists: state.provider.defaultLists() };
+  }
+  if (!data.lists.some((l) => l.id === data.active)) data.active = data.lists[0].id;
+  state.lists = data;
+}
+const saveLists = () => store.set('lists.' + state.provider.kind, state.lists);
+const activeList = () => state.lists.lists.find((l) => l.id === state.lists.active) || state.lists.lists[0];
+
+function sortedCodes() {
+  const codes = [...activeList().codes];
+  const { key, dir } = state.sort;
+  if (!key) return codes;
+  const val = (c) => {
+    const q = state.quotes.get(c);
+    if (key === 'sym') return ticker(c);
+    if (!q) return -Infinity;
+    return key === 'last' ? q.price : key === 'chg' ? q.change : q.changeP;
+  };
+  return codes.sort((a, b) => {
+    const va = val(a);
+    const vb = val(b);
+    return (typeof va === 'string' ? va.localeCompare(vb) : va - vb) * dir;
+  });
+}
+const prevPrice = new Map();
+function renderWatchlist() {
+  const list = activeList();
+  $('#listName').textContent = list.name;
+  $('#addBtn').title = `Add a symbol to ${list.name}`;
+  for (const h of $$('.wl-cols [data-sort]')) {
+    h.dataset.dir = state.sort.key === h.dataset.sort ? (state.sort.dir > 0 ? 'asc' : 'desc') : '';
+  }
+  const rows = $('#wlRows');
+  const codes = sortedCodes();
+  if (!codes.length) {
+    rows.innerHTML = `<div class="wl-empty">This list is empty.<br><button class="link" id="emptyAdd">Add a symbol</button></div>`;
+    $('#emptyAdd').onclick = () => openSearch('add');
+    return;
+  }
+  rows.innerHTML = codes.map((code) => {
+    const q = state.quotes.get(code);
+    const p = q ? precisionOf(code, q.price) : 2;
+    const was = prevPrice.get(code);
+    const flash = q && was != null && q.price !== was ? (q.price > was ? ' flash-up' : ' flash-down') : '';
+    if (q) prevPrice.set(code, q.price);
+    const st = marketStatus(marketKind(metaOf(code)));
+    return `<div class="wl-row${code === state.code ? ' sel' : ''}${flash}" role="option" aria-selected="${code === state.code}" data-code="${esc(code)}" tabindex="-1" title="${esc(metaOf(code).name)}">
+      <span class="wl-sym">${avatar(code)}<span class="wl-tk">${esc(ticker(code))}</span><i class="mkt-dot ${st.open ? 'open' : ''}" title="${st.open ? 'Market open' : 'Market closed'}"></i></span>
+      <span class="num">${q ? fmtNum(q.price, p) : '—'}</span>
+      <span class="num ${dirClass(q?.change)}">${q ? fmtSigned(q.change, p) : ''}</span>
+      <span class="num ${dirClass(q?.change)}">${q ? fmtPct(q.changeP) : ''}</span>
+      <button class="wl-x" data-remove="${esc(code)}" title="Remove ${esc(ticker(code))} from ${esc(list.name)}" aria-label="Remove ${esc(ticker(code))}">${icon('x', 14)}</button>
+    </div>`;
+  }).join('');
+}
+function scrollRowIntoView() {
+  const el = $(`.wl-row[data-code="${CSS.escape(state.code)}"]`);
+  el?.scrollIntoView({ block: 'nearest' });
+}
+function moveSelection(step) {
+  const codes = sortedCodes();
+  if (!codes.length) return;
+  let i = codes.indexOf(state.code);
+  i = i < 0 ? 0 : (i + step + codes.length) % codes.length;
+  selectSymbol(codes[i]);
+}
+function addToList(code) {
+  const list = activeList();
+  if (!list.codes.includes(code)) {
+    list.codes.push(code);
+    saveLists();
+    toast(`Added ${ticker(code)} to ${list.name}`);
+  }
+  renderWatchlist();
+  pollQuotes();
+}
+function removeFromList(code) {
+  const list = activeList();
+  list.codes = list.codes.filter((c) => c !== code);
+  saveLists();
+  renderWatchlist();
+}
+
+// ---------------------------------------------------------------- details
+const RET = [['1W', 5], ['1M', 21], ['3M', 63], ['6M', 126], ['YTD', 'ytd'], ['1Y', 252]];
+function renderDetails() {
+  const el = $('#details');
+  const code = state.code;
+  if (!code) { el.innerHTML = ''; return; }
+  const m = metaOf(code);
+  const kind = marketKind(m);
+  const d = state.daily;
+  const q = state.quotes.get(code);
+  const last = d?.length ? d[d.length - 1] : null;
+  const price = q?.price ?? last?.close;
+  const p = Number.isFinite(price) ? precisionOf(code, price) : 2;
+  const change = q ? q.change : last && d.length > 1 ? last.close - d[d.length - 2].close : NaN;
+  const changeP = q ? q.changeP : last && d.length > 1 ? (change / d[d.length - 2].close) * 100 : NaN;
+  const st = marketStatus(kind);
+  const statusText = st.open
+    ? (kind === 'crypto' ? 'Trades around the clock' : `Market open${st.closes ? ` · closes ${fmtWhen(st.closes).split(', ')[1]}` : ''}`)
+    : `Market closed${st.next ? ` · opens ${fmtWhen(st.next)}` : ''}`;
+  const liveQuote = q && state.provider.live;
+  const updated = liveQuote ? q.time : last ? last.time : null;
+
+  let html = `
+    <div class="dt-head">${avatar(code)}<div class="dt-id"><div class="dt-sym">${esc(ticker(code))}</div><div class="dt-name">${esc(m.name)}</div></div></div>
+    <div class="dt-ex">${esc([m.exchange === 'US' ? 'US listing' : m.exchange, m.type, m.currency].filter(Boolean).join(' · '))}</div>
+    <div class="dt-price"><span class="dt-big">${fmtNum(price, p)}</span><span class="dt-cur">${esc(m.currency || '')}</span>
+      <span class="dt-chg ${dirClass(change)}">${fmtSigned(change, p)}&nbsp; ${fmtPct(changeP)}</span></div>
+    <div class="dt-status"><i class="mkt-dot ${st.open ? 'open' : ''}"></i>${esc(statusText)}</div>
+    ${updated ? `<div class="dt-upd">${liveQuote ? 'Last quote' : 'Last close'} ${esc(fmtWhen(updated, { withTime: !!liveQuote }))}</div>` : ''}`;
+
+  if (!d) {
+    html += `<div class="dt-loading">Loading statistics…</div>`;
+  } else if (d.length > 30) {
+    const n = d.length;
+    const closes = d.map((b) => b.close);
+    const yr = d.slice(-252);
+    const hi52 = Math.max(...yr.map((b) => b.high));
+    const lo52 = Math.min(...yr.map((b) => b.low));
+    const dayLo = q?.low ?? last.low;
+    const dayHi = q?.high ?? last.high;
+    const avgVol = d.slice(-31, -1).reduce((s, b) => s + b.volume, 0) / Math.min(30, n - 1);
+    const todayVol = q?.volume ?? last.volume;
+    const ret = (k) => {
+      if (k === 'ytd') {
+        const y = new Date(last.time * 1000).getUTCFullYear();
+        const j = d.findIndex((b) => new Date(b.time * 1000).getUTCFullYear() === y);
+        return j > 0 ? (price / d[j - 1].close - 1) * 100 : NaN;
+      }
+      return n > k ? (price / closes[n - 1 - k] - 1) * 100 : NaN;
+    };
+    const sma50 = sma(closes, 50)[n - 1];
+    const sma200 = sma(closes, 200)[n - 1];
+    const a14 = atr(d, 14);
+    const a40 = atr(d, 40);
+    const mom = n > 63 ? (closes[n - 1 - 21] / closes[n - 1 - 63] - 1) * 100 : NaN;
+    const rangeBar = (lo, hi, v, label) => {
+      const pos = hi > lo ? Math.max(0, Math.min(1, (v - lo) / (hi - lo))) : 0.5;
+      return `<div class="dt-block"><div class="dt-lbl">${label}</div>
+        <div class="rng" role="img" aria-label="${label}: ${fmtNum(v, p)} between ${fmtNum(lo, p)} and ${fmtNum(hi, p)}"><span class="rng-fill" style="width:${(pos * 100).toFixed(1)}%"></span><i style="left:${(pos * 100).toFixed(1)}%"></i></div>
+        <div class="rng-ends"><span>${fmtNum(lo, p)}</span><span>${fmtNum(hi, p)}</span></div></div>`;
+    };
+    html += rangeBar(dayLo, dayHi, price, kind === 'crypto' ? "Today's range (UTC day)" : "Day's range");
+    html += rangeBar(lo52, hi52, price, '52-week range');
+    if (avgVol > 0) {
+      const share = todayVol / (todayVol + avgVol);
+      html += `<div class="dt-block"><div class="dt-vol"><div><div class="dt-lbl">Volume</div><div class="dt-num">${fmtVol(todayVol)}</div></div>
+        <div class="ta-r"><div class="dt-lbl">Avg. volume (30D)</div><div class="dt-num">${fmtVol(avgVol)}</div></div></div>
+        <div class="vbar"><span style="width:${(share * 100).toFixed(1)}%"></span></div></div>`;
+    }
+    html += `<div class="dt-block"><div class="dt-lbl">Performance</div><div class="perf">${RET.map(([lbl, k]) => {
+      const v = ret(k);
+      return `<div class="perf-cell ${dirClass(v)}"><span>${fmtPct(v)}</span><small>${lbl}</small></div>`;
+    }).join('')}</div></div>`;
+    const stat = (k, v, cls = '', title = '') => `<div class="st"${title ? ` title="${esc(title)}"` : ''}><dt>${k}</dt><dd class="${cls}">${v}</dd></div>`;
+    html += `<div class="dt-block"><div class="dt-lbl">Key stats</div><dl class="stats">
+      ${stat('ATR (14)', a14 ? `${fmtNum(a14, p)} <small>${(a14 / price * 100).toFixed(2)}%</small>` : '—', '', "Average true range over 14 days, Wilder's smoothing")}
+      ${stat('ATR (40)', a40 ? `${fmtNum(a40, p)} <small>${(a40 / price * 100).toFixed(2)}%</small>` : '—', '', 'Average true range over 40 days')}
+      ${stat('vs 50-day SMA', fmtPct((price / sma50 - 1) * 100), dirClass(price - sma50))}
+      ${stat('vs 200-day SMA', fmtPct((price / sma200 - 1) * 100), dirClass(price - sma200))}
+      ${stat('63–21 momentum', fmtPct(mom), dirClass(mom), 'Return from 63 trading days ago to 21 trading days ago')}
+      ${stat('From 52-week high', fmtPct((price / hi52 - 1) * 100), dirClass(price - hi52))}
+    </dl></div>`;
+  }
+  el.innerHTML = html;
+}
+
+// ---------------------------------------------------------------- tools & selection
+function renderTools(mode = drawings?.mode) {
+  for (const b of $$('[data-tool]')) b.setAttribute('aria-pressed', String(b.dataset.tool === mode));
+  $('#magnetBtn').setAttribute('aria-pressed', String(!!drawings?.magnet));
+  $('#hideBtn').setAttribute('aria-pressed', String(!!drawings?.hidden));
+  $('#hideBtn').innerHTML = icon(drawings?.hidden ? 'eyeOff' : 'eye');
+  $('#hideBtn').title = drawings?.hidden ? 'Show drawings' : 'Hide drawings';
+}
+function renderSelBar(sel) {
+  const bar = $('#selBar');
+  if (!sel) { bar.hidden = true; return; }
+  const { type, item } = sel;
+  const keys = type === 'hline' ? COLOR_KEYS : COLOR_KEYS.filter((k) => k !== 'auto');
+  const color = (k) => (k === 'auto' ? `conic-gradient(${TH.up} 0 50%, ${TH.down} 0 100%)` : TH[k]);
+  const label = { auto: 'Auto: green below price, red above', up: 'Green', down: 'Red', accent: 'Blue', amber: 'Amber', muted: 'Gray' };
+  bar.innerHTML = `<span class="sel-kind">${type === 'hline' ? `Level ${esc(fmtPrice(item.p))}` : 'Trend line'}</span>
+    ${keys.map((k) => `<button class="sw${item.color === k ? ' on' : ''}" data-color="${k}" title="${label[k]}" aria-label="${label[k]}" style="background:${color(k)}"></button>`).join('')}
+    <span class="sep"></span>
+    <button class="btn icon" data-style title="${item.style === 'dashed' ? 'Solid line' : 'Dashed line'}">${icon(item.style === 'dashed' ? 'solid' : 'dashed')}</button>
+    ${type === 'trend' ? `<button class="btn icon" data-extend aria-pressed="${!!item.extend}" title="Extend to the right">${icon('extend')}</button>` : ''}
+    <button class="btn icon danger" data-delete title="Delete (Del)">${icon('trash')}</button>`;
+  bar.hidden = false;
+  positionVolLegend();
+}
+
+// ---------------------------------------------------------------- ranges
+const DAY = 86400;
+function sessionsBack(bars, k) {
+  if (!bars.length) return 0;
+  const kind = marketKind(metaOf(state.code));
+  const last = bars[bars.length - 1].time;
+  if (kind === 'crypto') return last - k * DAY;
+  const dayOf = (t) => Math.floor((t + tzOffset(t, 'America/New_York')) / DAY);
+  let seen = 0;
+  let cur = null;
+  for (let i = bars.length - 1; i >= 0; i--) {
+    const dd = dayOf(bars[i].time);
+    if (dd !== cur) { seen++; cur = dd; if (seen > k) return bars[i + 1].time; }
+  }
+  return bars[0].time;
+}
+const lastT = (bars) => (bars.length ? bars[bars.length - 1].time : 0);
+const RANGES = [
+  { id: '1D', tf: '5m', from: (b) => sessionsBack(b, 1) },
+  { id: '5D', tf: '15m', from: (b) => sessionsBack(b, 5) },
+  { id: '1M', tf: '1h', from: (b) => lastT(b) - 31 * DAY },
+  { id: '3M', tf: '4h', from: (b) => lastT(b) - 92 * DAY },
+  { id: '6M', tf: 'D', from: (b) => lastT(b) - 183 * DAY },
+  { id: 'YTD', tf: 'D', from: (b) => Date.UTC(new Date(lastT(b) * 1000).getUTCFullYear(), 0, 1) / 1000 },
+  { id: '1Y', tf: 'D', from: (b) => lastT(b) - 366 * DAY },
+  { id: '5Y', tf: 'W', from: (b) => lastT(b) - Math.round(5 * 365.25) * DAY },
+  { id: 'All', tf: 'M', from: () => -Infinity },
+];
+function setRange(id) {
+  const r = RANGES.find((x) => x.id === id);
+  state.range = id;
+  renderRanges();
+  if (r.tf !== state.tf) setTf(r.tf, { keepRangeId: true });
+  else applyVisibleRange();
+}
+function renderRanges() {
+  for (const b of $$('[data-range]')) b.setAttribute('aria-pressed', String(b.dataset.range === state.range));
+}
+function setTf(tf, { keepRangeId = false } = {}) {
+  state.tf = tf;
+  settings.tf = tf;
+  saveSettings();
+  if (!keepRangeId) { state.range = null; renderRanges(); }
+  for (const b of $$('[data-tf]')) b.setAttribute('aria-pressed', String(b.dataset.tf === tf));
+  loadChart();
+}
+
+// ---------------------------------------------------------------- popovers & dialogs
+let openMenu = null;
+function closeMenu() {
+  if (openMenu) { openMenu.el.hidden = true; openMenu.anchor?.setAttribute('aria-expanded', 'false'); openMenu = null; }
+}
+function showMenu(el, anchor, align = 'left') {
+  closeMenu();
+  el.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  const w = el.offsetWidth;
+  let left = align === 'right' ? r.right - w : r.left;
+  left = Math.max(8, Math.min(window.innerWidth - w - 8, left));
+  el.style.left = `${left}px`;
+  el.style.top = `${Math.min(r.bottom + 6, window.innerHeight - el.offsetHeight - 8)}px`;
+  anchor.setAttribute('aria-expanded', 'true');
+  openMenu = { el, anchor };
+}
+document.addEventListener('pointerdown', (e) => {
+  if (openMenu && !openMenu.el.contains(e.target) && !openMenu.anchor.contains(e.target)) closeMenu();
+});
+
+function renderListMenu(mode = 'menu') {
+  const el = $('#listMenu');
+  const cur = activeList();
+  if (mode === 'new' || mode === 'rename') {
+    el.innerHTML = `<form class="menu-form" id="listForm"><label for="listInput">${mode === 'new' ? 'New list name' : 'Rename list'}</label>
+      <input id="listInput" maxlength="40" required value="${mode === 'rename' ? esc(cur.name) : ''}" placeholder="e.g. Breakouts">
+      <div class="row"><button type="button" class="btn" data-cancel>Cancel</button><button class="btn primary">${mode === 'new' ? 'Create' : 'Save'}</button></div></form>`;
+    $('#listInput').focus();
+    $('#listInput').select();
+    $('#listForm').onsubmit = (e) => {
+      e.preventDefault();
+      const name = $('#listInput').value.trim();
+      if (!name) return;
+      if (mode === 'new') {
+        const id = Math.random().toString(36).slice(2, 9);
+        state.lists.lists.push({ id, name, codes: [] });
+        state.lists.active = id;
+      } else {
+        cur.name = name;
+      }
+      saveLists();
+      closeMenu();
+      renderWatchlist();
+      pollQuotes();
+    };
+    el.querySelector('[data-cancel]').onclick = () => renderListMenu();
+    return;
+  }
+  if (mode === 'delete') {
+    el.innerHTML = `<div class="menu-form"><p>Delete <b>${esc(cur.name)}</b> and its ${cur.codes.length} symbols? This can't be undone.</p>
+      <div class="row"><button class="btn" data-cancel>Keep it</button><button class="btn danger-fill" data-confirm>Delete list</button></div></div>`;
+    el.querySelector('[data-cancel]').onclick = () => renderListMenu();
+    el.querySelector('[data-confirm]').onclick = () => {
+      state.lists.lists = state.lists.lists.filter((l) => l.id !== cur.id);
+      state.lists.active = state.lists.lists[0].id;
+      saveLists();
+      closeMenu();
+      renderWatchlist();
+      pollQuotes();
+    };
+    return;
+  }
+  el.innerHTML = `<div class="menu-h">Watchlists</div>
+    ${state.lists.lists.map((l) => `<button class="menu-item" data-list="${l.id}">${l.id === cur.id ? icon('check', 16) : '<span class="ic-gap"></span>'}<span>${esc(l.name)}</span><small>${l.codes.length}</small></button>`).join('')}
+    <div class="menu-sep"></div>
+    <button class="menu-item" data-act="new">${icon('plus', 16)}<span>New list</span></button>
+    <button class="menu-item" data-act="rename"><span class="ic-gap"></span><span>Rename “${esc(cur.name)}”</span></button>
+    ${state.lists.lists.length > 1 ? `<button class="menu-item danger" data-act="delete"><span class="ic-gap"></span><span>Delete “${esc(cur.name)}”</span></button>` : ''}`;
+}
+$('#listMenu').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.list) {
+    state.lists.active = b.dataset.list;
+    saveLists();
+    closeMenu();
+    renderWatchlist();
+    pollQuotes();
+  } else if (b.dataset.act) {
+    renderListMenu(b.dataset.act);
+  }
+});
+
+// Search
+let searchMode = 'open';
+let searchHits = [];
+let searchIdx = 0;
+let searchTimer = null;
+function openSearch(mode, initial = '') {
+  if (!state.provider) { openSettings('Connect a data source first.'); return; }
+  searchMode = mode;
+  closeMenu();
+  const dlg = $('#searchDlg');
+  $('#searchTitle').textContent = mode === 'add' ? `Add to ${activeList().name}` : 'Open a chart';
+  $('#searchInput').value = initial;
+  $('#searchHint').textContent = state.provider.kind === 'sample'
+    ? 'Sample data has 8 symbols. Connect EODHD in Settings to search every US stock, ETF, currency pair and coin.'
+    : 'Type a ticker or company name. Press Enter to choose; for a code like SPY you can press Enter straight away.';
+  if (!dlg.open) dlg.showModal();
+  $('#searchInput').focus();
+  runSearch();
+}
+function runSearch() {
+  clearTimeout(searchTimer);
+  const text = $('#searchInput').value;
+  searchTimer = setTimeout(async () => {
+    try {
+      searchHits = await state.provider.search(text);
+    } catch (err) {
+      searchHits = [];
+      $('#searchList').innerHTML = `<div class="s-empty">${esc(err.message)}</div>`;
+      return;
+    }
+    if ($('#searchInput').value !== text) return;
+    searchIdx = 0;
+    renderSearch();
+  }, state.provider.kind === 'sample' ? 0 : 250);
+}
+function renderSearch() {
+  const list = activeList();
+  $('#searchList').innerHTML = searchHits.length ? searchHits.map((h, i) => `
+    <div class="s-row${i === searchIdx ? ' on' : ''}" data-i="${i}" role="option" aria-selected="${i === searchIdx}">
+      ${avatar(h.code)}<span class="s-tk">${esc(ticker(h.code))}</span><span class="s-name">${esc(h.name)}</span>
+      <span class="s-ex">${esc([h.type, h.exchange].filter(Boolean).join(' · '))}</span>
+      ${searchMode === 'open' && !list.codes.includes(h.code) ? `<button class="btn icon s-add" data-add="${i}" title="Add to ${esc(list.name)}">${icon('plus', 16)}</button>` : ''}
+    </div>`).join('') : `<div class="s-empty">${$('#searchInput').value.trim() ? 'No matches.' : ''}</div>`;
+}
+function chooseSearch(i, { add = searchMode === 'add' } = {}) {
+  let hit = searchHits[i];
+  if (!hit) {
+    const code = normalizeCode($('#searchInput').value);
+    if (!code || state.provider.kind === 'sample') return;
+    hit = { code };
+  }
+  if (hit.name) { state.meta[hit.code] = hit; store.set('meta', state.meta); }
+  if (add) addToList(hit.code);
+  $('#searchDlg').close();
+  selectSymbol(hit.code);
+}
+$('#searchInput').addEventListener('input', runSearch);
+$('#searchInput').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!searchHits.length) return;
+    searchIdx = (searchIdx + (e.key === 'ArrowDown' ? 1 : -1) + searchHits.length) % searchHits.length;
+    renderSearch();
+    $('.s-row.on')?.scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    chooseSearch(searchIdx);
+  }
+});
+$('#searchList').addEventListener('click', (e) => {
+  const add = e.target.closest('[data-add]');
+  if (add) { chooseSearch(Number(add.dataset.add), { add: true }); return; }
+  const row = e.target.closest('.s-row');
+  if (row) chooseSearch(Number(row.dataset.i));
+});
+$('#searchDlg').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+
+// Settings
+function openSettings(message) {
+  const f = $('#settingsForm');
+  f.source.value = settings.source;
+  f.relayUrl.value = settings.relayUrl;
+  f.accessKey.value = settings.accessKey;
+  f.tz.value = ['local', 'America/Los_Angeles', 'America/New_York', 'UTC'].includes(settings.tz) ? settings.tz : 'local';
+  for (const k of ['ma1', 'ma2']) {
+    f[k + 'on'].checked = settings[k].on;
+    f[k + 'type'].value = settings[k].type;
+    f[k + 'len'].value = settings[k].len;
+  }
+  f.volMa.value = settings.volMa;
+  $('#tzLocal').textContent = `This device (${localTz()})`;
+  $('#settingsMsg').textContent = message || '';
+  $('#settingsMsg').hidden = !message;
+  $('#testResult').textContent = '';
+  syncSourceFields();
+  $('#settingsDlg').showModal();
+}
+function syncSourceFields() {
+  const f = $('#settingsForm');
+  $('#eodhdFields').disabled = f.source.value !== 'eodhd';
+  $('#eodhdFields').classList.toggle('dim', f.source.value !== 'eodhd');
+}
+$('#settingsForm').addEventListener('change', (e) => { if (e.target.name === 'source') syncSourceFields(); });
+$('#testBtn').addEventListener('click', async () => {
+  const f = $('#settingsForm');
+  const out = $('#testResult');
+  out.className = 'test-result';
+  out.textContent = 'Testing…';
+  try {
+    const p = new EodhdProvider({ url: f.relayUrl.value, key: f.accessKey.value });
+    const [q] = await p.quotes(['SPY.US']);
+    if (!q) throw new Error('The relay answered, but EODHD sent no quote for SPY.');
+    out.className = 'test-result ok';
+    out.textContent = `Connected. SPY ${fmtNum(q.price, 2)}, quote time ${fmtWhen(q.time)}.`;
+  } catch (err) {
+    out.className = 'test-result err';
+    out.textContent = err.message;
+  }
+});
+$('#settingsForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.currentTarget;
+  const before = JSON.stringify([settings.source, settings.relayUrl, settings.accessKey]);
+  settings.source = f.source.value;
+  settings.relayUrl = f.relayUrl.value.trim();
+  settings.accessKey = f.accessKey.value.trim();
+  settings.tz = f.tz.value;
+  for (const k of ['ma1', 'ma2']) {
+    settings[k] = { on: f[k + 'on'].checked, type: f[k + 'type'].value, len: clampInt(f[k + 'len'].value, 2, 400, settings[k].len) };
+  }
+  settings.volMa = clampInt(f.volMa.value, 2, 200, settings.volMa);
+  saveSettings();
+  $('#settingsDlg').close();
+  if (JSON.stringify([settings.source, settings.relayUrl, settings.accessKey]) !== before) await startProvider();
+  else { setBars(state.bars, { keepRange: true }); renderDetails(); renderWatchlist(); }
+});
+$('#settingsCancel').addEventListener('click', () => $('#settingsDlg').close());
+const clampInt = (v, lo, hi, fb) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : fb; };
+
+// Toasts
+function toast(text) {
+  const host = $('#toasts');
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = text;
+  host.append(el);
+  setTimeout(() => el.classList.add('out'), 3800);
+  setTimeout(() => el.remove(), 4300);
+}
+
+// ---------------------------------------------------------------- wiring
+function bindUI() {
+  hydrateIcons();
+  $('#tfGroup').addEventListener('click', (e) => { const b = e.target.closest('[data-tf]'); if (b) setTf(b.dataset.tf); });
+  $('#rangeGroup').addEventListener('click', (e) => { const b = e.target.closest('[data-range]'); if (b) setRange(b.dataset.range); });
+  $('#symBtn').addEventListener('click', () => openSearch('open'));
+  $('#searchClose').addEventListener('click', () => $('#searchDlg').close());
+  $('#addBtn').addEventListener('click', () => openSearch('add'));
+  $('#listBtn').addEventListener('click', (e) => {
+    if (!state.lists) { openSettings('Connect a data source first.'); return; }
+    if (openMenu?.anchor === e.currentTarget) { closeMenu(); return; }
+    renderListMenu();
+    showMenu($('#listMenu'), e.currentTarget);
+  });
+  $('#wlRows').addEventListener('click', (e) => {
+    const rm = e.target.closest('[data-remove]');
+    if (rm) { e.stopPropagation(); removeFromList(rm.dataset.remove); return; }
+    const row = e.target.closest('.wl-row');
+    if (row) selectSymbol(row.dataset.code, { fromList: true });
+  });
+  $('.wl-cols').addEventListener('click', (e) => {
+    const h = e.target.closest('[data-sort]');
+    if (!h) return;
+    const k = h.dataset.sort;
+    if (state.sort.key !== k) state.sort = { key: k, dir: k === 'sym' ? 1 : -1 };
+    else if ((k === 'sym' && state.sort.dir === 1) || (k !== 'sym' && state.sort.dir === -1)) state.sort.dir *= -1;
+    else state.sort = { key: null, dir: -1 };
+    renderWatchlist();
+  });
+  $('.toolrail').addEventListener('click', (e) => {
+    const t = e.target.closest('[data-tool]');
+    if (t) drawings.setMode(drawings.mode === t.dataset.tool && t.dataset.tool !== 'cursor' ? 'cursor' : t.dataset.tool);
+  });
+  $('#magnetBtn').addEventListener('click', () => { drawings.setMagnet(!drawings.magnet); renderTools(); });
+  $('#hideBtn').addEventListener('click', () => { drawings.setHidden(!drawings.hidden); renderTools(); });
+  $('#clearBtn').addEventListener('click', (e) => {
+    const n = drawings.count();
+    const el = $('#clearMenu');
+    el.innerHTML = n
+      ? `<div class="menu-form"><p>Delete all ${n} drawing${n === 1 ? '' : 's'} on <b>${esc(ticker(state.code))}</b>? Undo brings them back.</p>
+        <div class="row"><button class="btn" data-cancel>Keep</button><button class="btn danger-fill" data-confirm>Delete all</button></div></div>`
+      : `<div class="menu-form"><p>No drawings on ${esc(ticker(state.code))} yet.</p></div>`;
+    showMenu(el, e.currentTarget);
+    el.querySelector('[data-cancel]')?.addEventListener('click', closeMenu);
+    el.querySelector('[data-confirm]')?.addEventListener('click', () => { drawings.clearAll(); closeMenu(); });
+  });
+  $('#selBar').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.color) drawings.updateSelected({ color: b.dataset.color });
+    else if ('style' in b.dataset) drawings.updateSelected({ style: drawings.item(drawings.sel).style === 'dashed' ? 'solid' : 'dashed' });
+    else if ('extend' in b.dataset) drawings.updateSelected({ extend: !drawings.item(drawings.sel).extend });
+    else if ('delete' in b.dataset) drawings.deleteSelected();
+  });
+  $('#lgMas').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ma]');
+    if (!b) return;
+    const cfg = settings[b.dataset.ma === '0' ? 'ma1' : 'ma2'];
+    cfg.on = !cfg.on;
+    saveSettings();
+    setBars(state.bars, { keepRange: true });
+  });
+  $('#undoBtn').addEventListener('click', () => drawings.undo());
+  $('#themeBtn').addEventListener('click', () => {
+    settings.theme = { auto: 'light', light: 'dark', dark: 'auto' }[settings.theme] || 'auto';
+    saveSettings();
+    applyThemeSetting();
+  });
+  $('#settingsBtn').addEventListener('click', () => openSettings());
+  $('#panelBtn').addEventListener('click', togglePanel);
+  $('#scrim').addEventListener('click', togglePanel);
+  $('#adjBtn').addEventListener('click', () => {
+    settings.adj = !settings.adj;
+    saveSettings();
+    $('#adjBtn').setAttribute('aria-pressed', String(settings.adj));
+    loadChart();
+    loadDetails();
+  });
+  $('#adjBtn').setAttribute('aria-pressed', String(settings.adj));
+  for (const b of $$('[data-tf]')) b.setAttribute('aria-pressed', String(b.dataset.tf === state.tf));
+
+  // Theme changes from the system or the host page.
+  const rethemeSoon = () => requestAnimationFrame(() => { themeChart(); renderSelBar(drawings.sel ? { type: drawings.sel.type, item: drawings.item(drawings.sel) } : null); });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', rethemeSoon);
+  new MutationObserver(rethemeSoon).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  document.addEventListener('keydown', onKey);
+  setInterval(tickClock, 1000);
+  tickClock();
+}
+function togglePanel() {
+  const app = $('#app');
+  if (matchMedia('(max-width: 900px)').matches) {
+    app.classList.toggle('panel-open');
+  } else {
+    settings.panel = !settings.panel;
+    saveSettings();
+    app.classList.toggle('panel-hidden', !settings.panel);
+  }
+  $('#panelBtn').setAttribute('aria-pressed', String(app.classList.contains('panel-open') || (!matchMedia('(max-width: 900px)').matches && settings.panel)));
+}
+function tickClock() {
+  const f = new Intl.DateTimeFormat('en-US', { timeZone: tzName(), hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short' });
+  $('#clock').textContent = f.format(new Date());
+}
+function onKey(e) {
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
+  if (document.querySelector('dialog[open]')) return;
+  if (e.key === 'Escape') { closeMenu(); drawings.cancel(); return; }
+  if (typing || !state.provider) return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); drawings.undo(); return; }
+  if (e.altKey && !mod) {
+    const map = { KeyT: 'trend', KeyH: 'hline', KeyM: 'measure' };
+    if (map[e.code]) { e.preventDefault(); drawings.setMode(map[e.code]); }
+    return;
+  }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && drawings.sel) { e.preventDefault(); drawings.deleteSelected(); return; }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); moveSelection(e.key === 'ArrowDown' ? 1 : -1); return; }
+  if (!mod && /^[a-z0-9]$/i.test(e.key)) { e.preventDefault(); openSearch('open', e.key.toUpperCase()); }
+}
+
+// ---------------------------------------------------------------- start
+async function startProvider() {
+  clearTimeout(pollTimer);
+  if (settings.source === 'eodhd' && !settings.accessKey) {
+    showMsg('Enter your relay access key in Settings to load prices.', 'error');
+    openSettings('Enter the access key you set for the relay (CHARTS_ACCESS_KEY) to load prices.');
+    return;
+  }
+  state.quotes.clear();
+  state.srcError = null;
+  let prov;
+  try {
+    prov = settings.source === 'eodhd'
+      ? await new EodhdProvider({ url: settings.relayUrl, key: settings.accessKey }).init()
+      : await new SampleProvider().init();
+  } catch (err) {
+    showMsg(err.message, 'error');
+    openSettings(err.message);
+    return;
+  }
+  state.provider = prov;
+  state.providerMeta = prov.meta();
+  loadLists();
+  const remembered = store.get('code.' + prov.kind, null);
+  const codes = activeList().codes;
+  renderWatchlist();
+  await selectSymbol(remembered || codes[0] || (prov.kind === 'sample' ? 'AAPL.US' : 'SPY.US'));
+  pollQuotes();
+}
+
+/** The deployed site's config.json names its relay, so you only enter the access key. */
+async function loadSiteConfig() {
+  try {
+    const r = await fetch('config.json', { cache: 'no-store' });
+    if (!r.ok) return;
+    const cfg = await r.json();
+    if (cfg.relayUrl && !saved.relayUrl) settings.relayUrl = cfg.relayUrl;
+    if (cfg.relayUrl && !saved.source) settings.source = 'eodhd';
+  } catch { /* no config: local copy or preview */ }
+}
+
+async function boot() {
+  await loadSiteConfig();
+  applyThemeSetting();
+  if (!settings.panel) $('#app').classList.add('panel-hidden');
+  $('#panelBtn').setAttribute('aria-pressed', String(settings.panel));
+  if (!LC) {
+    showMsg("The chart library didn't load. Check your connection and reload the page.", 'error');
+    return;
+  }
+  createChart();
+  bindUI();
+  renderTools('cursor');
+  $('#undoBtn').disabled = true;
+  await startProvider();
+}
+boot();

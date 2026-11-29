@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chart Desk</title>
+<meta name="description" content="Candlestick charts with timeframes, support and resistance lines, a measure tool, volume and watchlists.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<!--APP-->
+<div class="app" id="app">
+  <header class="topbar">
+    <button class="sym-btn" id="symBtn" title="Search symbols (or just start typing)"><span data-icon="search" data-size="16"></span><span id="symBtnText">Symbol</span></button>
+    <div class="seg" id="tfGroup" role="group" aria-label="Timeframe">
+      <button data-tf="5m" title="5 minutes">5m</button>
+      <button data-tf="15m" title="15 minutes">15m</button>
+      <button data-tf="1h" title="1 hour">1h</button>
+      <button data-tf="4h" title="4 hours">4h</button>
+      <button data-tf="D" title="Daily">D</button>
+      <button data-tf="W" title="Weekly">W</button>
+      <button data-tf="M" title="Monthly">M</button>
+    </div>
+    <span class="vsep"></span>
+    <button class="btn icon" id="undoBtn" title="Undo drawing change (Ctrl+Z)" data-icon="undo"></button>
+    <div class="grow"></div>
+    <div class="top-actions">
+      <button class="btn icon" id="themeBtn"></button>
+      <button class="btn icon" id="settingsBtn" title="Settings" data-icon="gear"></button>
+      <button class="btn icon" id="panelBtn" title="Show or hide the watchlist" data-icon="panel"></button>
+    </div>
+  </header>
+
+  <nav class="toolrail" aria-label="Drawing tools">
+    <button class="tool" data-tool="cursor" title="Cursor (Esc)" data-icon="cursor"></button>
+    <button class="tool" data-tool="trend" title="Trend line (Alt+T)" data-icon="trend"></button>
+    <button class="tool" data-tool="hline" title="Support or resistance line (Alt+H)" data-icon="hline"></button>
+    <button class="tool" data-tool="measure" title="Measure (Alt+M, or Shift+click on the chart)" data-icon="ruler"></button>
+    <span class="rail-sep"></span>
+    <button class="tool" id="magnetBtn" title="Magnet: snap to open, high, low and close" data-icon="magnet"></button>
+    <button class="tool" id="hideBtn" data-icon="eye"></button>
+    <button class="tool" id="clearBtn" title="Delete all drawings on this symbol" data-icon="trash" aria-haspopup="dialog"></button>
+  </nav>
+
+  <main class="chart-col">
+    <div class="chart-wrap">
+      <div class="chart-host" id="chart" data-mode="cursor"></div>
+      <div class="legend">
+        <div class="lg-title">
+          <span class="lg-sym" id="lgSym"></span>
+          <span class="lg-name" id="lgName"></span>
+          <span class="lg-tf" id="lgTf"></span>
+          <span class="pill" id="lgStatus"></span>
+          <span class="pill pill-src" id="lgSrc" hidden></span>
+        </div>
+        <div class="lg-ohlc" id="lgOhlc"></div>
+        <div class="lg-mas" id="lgMas"></div>
+      </div>
+      <div class="vol-legend" id="volLegend"></div>
+      <div class="sel-bar" id="selBar" hidden></div>
+      <div class="chart-msg" id="chartMsg" hidden></div>
+    </div>
+    <footer class="rangebar">
+      <div class="seg seg-flat" id="rangeGroup" role="group" aria-label="Date range">
+        <button data-range="1D">1D</button><button data-range="5D">5D</button><button data-range="1M">1M</button>
+        <button data-range="3M">3M</button><button data-range="6M">6M</button><button data-range="YTD">YTD</button>
+        <button data-range="1Y">1Y</button><button data-range="5Y">5Y</button><button data-range="All">All</button>
+      </div>
+      <div class="grow"></div>
+      <span class="clock" id="clock"></span>
+      <button class="btn adj" id="adjBtn" title="Adjust daily prices for dividends and splits">ADJ</button>
+    </footer>
+  </main>
+
+  <aside class="panel" id="panel" aria-label="Watchlist and symbol details">
+    <section class="card wl">
+      <div class="wl-head">
+        <button class="list-btn" id="listBtn" aria-haspopup="menu" aria-expanded="false"><span id="listName">Watchlist</span><span data-icon="chevron" data-size="16"></span></button>
+        <div class="grow"></div>
+        <button class="btn icon" id="addBtn" data-icon="plus"></button>
+      </div>
+      <div class="wl-cols">
+        <button data-sort="sym">Symbol</button><button data-sort="last">Last</button><button data-sort="chg">Chg</button><button data-sort="chgp">Chg%</button>
+      </div>
+      <div class="wl-rows" id="wlRows" role="listbox" aria-label="Symbols"></div>
+    </section>
+    <section class="card details" id="details"></section>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+</div>
+
+<div class="menu" id="listMenu" role="menu" hidden></div>
+<div class="menu" id="clearMenu" hidden></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<dialog id="searchDlg" class="dlg dlg-search" aria-labelledby="searchTitle">
+  <div class="s-head"><h2 id="searchTitle">Open a chart</h2><button class="btn icon" id="searchClose" title="Close" data-icon="x"></button></div>
+  <label class="s-input"><span data-icon="search"></span><input id="searchInput" placeholder="Ticker or name" autocomplete="off" spellcheck="false" aria-label="Ticker or name"></label>
+  <div class="s-list" id="searchList" role="listbox"></div>
+  <p class="s-hint" id="searchHint"></p>
+</dialog>
+
+<dialog id="settingsDlg" class="dlg" aria-labelledby="settingsTitle">
+  <form id="settingsForm">
+    <div class="dlg-h"><h2 id="settingsTitle">Settings</h2></div>
+    <p class="dlg-msg" id="settingsMsg" hidden></p>
+    <fieldset>
+      <legend>Price data</legend>
+      <label class="radio"><input type="radio" name="source" value="sample"><span><b>Sample data</b><small>Real EODHD history for 8 symbols, bundled with the app. Prices don't update.</small></span></label>
+      <label class="radio"><input type="radio" name="source" value="eodhd"><span><b>EODHD through your relay</b><small>Any symbol EODHD covers. Quotes refresh every minute; how fresh they are depends on your plan.</small></span></label>
+      <fieldset class="sub" id="eodhdFields">
+        <label>Relay address<input name="relayUrl" type="url" placeholder="https://chart-relay.your-name.workers.dev" autocomplete="off" spellcheck="false"></label>
+        <label>Access key<input name="accessKey" type="password" autocomplete="off" placeholder="The ACCESS_KEY you set on the relay"></label>
+        <div class="row"><button type="button" class="btn" id="testBtn">Test connection</button><span class="test-result" id="testResult" aria-live="polite"></span></div>
+        <small class="note">Leave the address empty when the relay serves this page. The access key is saved only in this browser.</small>
+      </fieldset>
+    </fieldset>
+    <fieldset>
+      <legend>Moving averages</legend>
+      <div class="ma-row"><input type="checkbox" name="ma1on" id="ma1on" aria-label="Show the first average"><i class="sw-dot ma1"></i>
+        <select name="ma1type" aria-label="First average type"><option>SMA</option><option>EMA</option></select>
+        <input type="number" name="ma1len" min="2" max="400" aria-label="First average length"><span>bars</span></div>
+      <div class="ma-row"><input type="checkbox" name="ma2on" id="ma2on" aria-label="Show the second average"><i class="sw-dot ma2"></i>
+        <select name="ma2type" aria-label="Second average type"><option>SMA</option><option>EMA</option></select>
+        <input type="number" name="ma2len" min="2" max="400" aria-label="Second average length"><span>bars</span></div>
+      <div class="ma-row"><span class="ma-lbl">Volume average</span><input type="number" name="volMa" min="2" max="200" aria-label="Volume average length"><span>bars</span></div>
+    </fieldset>
+    <fieldset>
+      <legend>Time zone</legend>
+      <select name="tz" aria-label="Time zone for intraday bars and times">
+        <option value="local" id="tzLocal">This device</option>
+        <option value="America/Los_Angeles">Pacific (Los Angeles)</option>
+        <option value="America/New_York">Eastern (New York)</option>
+        <option value="UTC">UTC</option>
+      </select>
+    </fieldset>
+    <details class="keys"><summary>Keyboard shortcuts</summary>
+      <dl>
+        <dt>Any letter</dt><dd>Search symbols</dd>
+        <dt>&uarr; &darr;</dt><dd>Previous or next symbol in the list</dd>
+        <dt>Alt+H</dt><dd>Support or resistance line</dd>
+        <dt>Alt+T</dt><dd>Trend line</dd>
+        <dt>Alt+M, Shift+click</dt><dd>Measure</dd>
+        <dt>Del</dt><dd>Delete the selected line</dd>
+        <dt>Ctrl+Z</dt><dd>Undo</dd>
+        <dt>Esc</dt><dd>Back to the cursor</dd>
+      </dl>
+    </details>
+    <div class="dlg-f"><button type="button" class="btn" id="settingsCancel">Cancel</button><button class="btn primary" type="submit">Save</button></div>
+  </form>
+</dialog>
+<!--/APP-->
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.2.1/dist/lightweight-charts.standalone.production.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

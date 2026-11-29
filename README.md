@@ -1,0 +1,59 @@
+# Chart Desk
+
+Candlestick charts on 5m, 15m, 1h, 4h, daily, weekly and monthly bars, with a volume pane, support and resistance
+lines, trend lines, a measure tool, watchlists and a details panel for the selected symbol. There's no trading in it.
+
+It's static files (`index.html`, `styles.css`, `js/`) plus a small relay (`relay/worker.js`, a Cloudflare Worker) that
+holds the EODHD key. The charts use TradingView's open-source
+[Lightweight Charts](https://github.com/tradingview/lightweight-charts) library (Apache 2.0, attribution logo kept on
+the chart), loaded from jsDelivr. Text uses TradingView's font stack: SF Pro on Apple devices, Trebuchet MS on Windows.
+
+## Using it
+
+- **Symbols.** Start typing anywhere to search. ↑ and ↓ step through the watchlist. The list menu creates, renames and
+  deletes lists; `+` adds a symbol; hover a row to remove it. Click a column heading to sort.
+- **Lines.** Alt+H, or the third tool, places a level. Auto color draws it green below the price (support) and red
+  above (resistance). Alt+T draws a trend line (click twice, or drag). Click a line to select it, then drag it, change
+  its color or style, extend a trend line to the right, or press Del. Ctrl+Z undoes. The magnet snaps to the bar's
+  open, high, low or close. Lines are saved per symbol in this browser and show on every timeframe.
+- **Measure.** Shift+click two points, or Alt+M. Shows the change, percent, bars, days and volume between them.
+- **Ranges.** 1D to All pick a sensible timeframe and zoom to that period. ADJ adjusts daily prices for dividends
+  and splits.
+- **Details.** Day and 52-week ranges, volume against its 30-day average, returns, ATR(14) and ATR(40), distance from
+  the 50- and 200-day averages, and the 63–21 return (63 trading days ago to 21 days ago).
+
+## Data
+
+The page reads EODHD through the relay: US stocks and ETFs (`SPY`), currencies (`EURUSD.FOREX`), coins
+(`BTC-USD.CC`) and anything else EODHD covers. The watchlist and the open chart refresh every minute from EODHD's
+real-time endpoint, one request per symbol; EODHD describes its US stock prices there as delayed (about 15 minutes).
+Intraday history is 45 days of 5-minute bars and two years of hourly bars. The relay caches answers briefly to save
+requests.
+
+Without a relay the page uses sample data in `sample/` (git-ignored), made by `node tools/fetch-sample.mjs` with
+EODHD's public demo key.
+
+## Deploy (GitHub Pages and Cloudflare, both free)
+
+1. **Cloudflare.** Sign up at cloudflare.com, open **Workers & Pages** once and choose a `workers.dev` subdomain.
+   Under **My Profile → API Tokens**, create a token from the **Edit Cloudflare Workers** template. Note the token and
+   your **Account ID** (on the Workers & Pages overview).
+2. **This repository's secrets** (Settings → Secrets and variables → Actions → New repository secret):
+   `EODHD_API_KEY`, `CHARTS_ACCESS_KEY` (a password you make up), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`.
+3. **Pages.** Settings → Pages → Build and deployment → Source: **GitHub Actions**.
+4. **Run it.** Actions → deploy → Run workflow (or push to `main`). The relay deploys first, then the page, at
+   `https://<your-name>.github.io/<repository>/`.
+5. **Open the page**, enter your `CHARTS_ACCESS_KEY` in Settings once. The browser remembers it.
+
+The page is public, like every GitHub Pages site on the free plan. The EODHD key never reaches it: it lives in the
+repository's secrets and the Worker, and the Worker answers only requests that carry your access key and come from
+your `github.io` address.
+
+## Run it on your computer
+
+```bash
+EODHD_API_TOKEN=your-key node relay/dev-server.mjs
+```
+
+Open http://localhost:8787, choose **EODHD through your relay** in Settings, leave the address empty and enter the
+access key `local`. Node 20 or newer; nothing to install.
