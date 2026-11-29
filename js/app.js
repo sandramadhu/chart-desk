@@ -412,7 +412,9 @@ function renderSourcePill() {
     el.textContent = 'EODHD offline';
     el.className = 'pill pill-err';
     el.title = state.srcError;
-  } else if (state.live?.carries(state.code) && state.live.state.status === 'live') {
+  } else if (state.live?.carries(state.code) && state.live.state.status === 'live'
+    && (isLive(state.code) || marketStatus(marketKind(metaOf(state.code))).open)) {
+    // "Live" only while the market is open or trades are arriving; a connected feed over a weekend isn't live
     el.textContent = 'Live';
     el.className = 'pill pill-live';
     el.title = isLive(state.code)
@@ -421,9 +423,11 @@ function renderSourcePill() {
   } else {
     const q = state.quotes.get(state.code);
     const err = state.live?.carries(state.code) && state.live.state.status === 'error' ? state.live.state.message + ' ' : '';
-    el.textContent = q?.time ? `Delayed, as of ${fmtWhen(q.time).split(', ')[1]}` : 'Delayed';
+    const open = marketStatus(marketKind(metaOf(state.code))).open;
+    const when = q?.time ? fmtWhen(q.time) : '';
+    el.textContent = open ? (when ? `Delayed, as of ${when.split(', ')[1]}` : 'Delayed') : (when ? `Last price ${when}` : 'Last price');
     el.className = 'pill pill-src';
-    el.title = `${err}EODHD quotes, refreshed every minute.`;
+    el.title = open ? `${err}EODHD quotes, refreshed every minute.` : `${err}The market is closed; this is the last price. Live trades resume at the open.`;
   }
 }
 
