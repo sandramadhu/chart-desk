@@ -31,3 +31,14 @@ jobs:
           if [ -n "$sub" ] && [ "$sub" != "null" ]; then echo "RELAY_URL=https://$name.$sub.workers.dev" >> "$GITHUB_ENV"; fi
       - name: Check the live feeds
         run: node tools/check-stream.mjs
+      - name: Check the books
+        # Prints only whether the relay read your books and how many; never their contents.
+        run: |
+          [ -n "$RELAY_URL" ] || { echo "No relay address."; exit 0; }
+          code=$(curl -s -o book.json -w '%{http_code}' -H "X-Access-Key: $CHARTS_ACCESS_KEY" "$RELAY_URL/book?fresh=1")
+          if [ "$code" = 200 ]; then
+            jq -r '"Books: read OK, \([.ledgers[] | .books | length] | add // 0) books, weekly design entries: \(.design.entries // {} | length)"' book.json
+          else
+            echo "Books: the relay answered $code: $(jq -r '.error // "no message"' book.json 2>/dev/null)"
+          fi
+          rm -f book.json
