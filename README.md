@@ -125,6 +125,22 @@ button opens the drawing tools, including a line at a typed price), **Watchlist*
 (compare with SPY, theme, settings). Pinch and drag to zoom and scroll the chart. The app's own files are kept on the
 phone so it opens quickly; prices and your books always come fresh from the relay.
 
+## Today, breakouts and the list pager
+
+- **Today** (the desktop's *Today* button; the phone's first tab): the market health status; each book's value,
+  change today (or the last session) and return since its first fill against SPY over the same days, with the
+  monthly total and all books; weekly holdings within 10% of their stop or failing the momentum test; earnings in
+  the next two weeks for anything held; and the biggest moves in your books. A book's start is its cash before the
+  first fill (today's cash plus what its fills spent), so share corrections in the ledger can shift it slightly.
+- **Breakouts on the chart** (daily and weekly, purple `BO`): a close above the base high (the highest high of the
+  prior 30 days or 10 weeks, set at least 5 bars before) in the upper half of the bar, on 1.4x the 50-bar average
+  volume. Settings turns them off.
+- **Breakouts filter and badge**: S&P 500 and 400 members taking out their 52-week high on 1.4x average volume and
+  closing in the upper half of the day, in the last session, or today while the market is open (volume paced to the
+  time of day).
+- **List pager on the phone's chart**: `‹ 3 of 42 ›`, following the list and its filters; swipe the chart's top strip
+  sideways, or tap the arrows.
+
 ## Data
 
 - **History and delayed quotes: EODHD**, through the relay: US stocks and ETFs (`SPY`), currencies (`EURUSD.FOREX`),

@@ -13,6 +13,7 @@ const ICON = {
   chart: '<path d="M7 4v4M7 16v4M17 3v3M17 14v4"/><rect x="5" y="8" width="4" height="8" rx="1"/><rect x="15" y="6" width="4" height="8" rx="1"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/>',
   details: '<rect x="4" y="3.5" width="16" height="17" rx="3"/><path d="M8 8.5h8M8 12h8M8 15.5h5"/>',
+  today: '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8.5 3v4M15.5 3v4"/><path d="m9 15 2 2 4-4"/>',
   more: '<circle cx="5.5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="18.5" cy="12" r="1.5" fill="currentColor"/>',
   pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
   hline: '<path d="M3 12h18"/><circle cx="12" cy="12" r="2.2"/>',
@@ -28,7 +29,7 @@ const ICON = {
   compare: '<path d="M3 17l6-6 4 4 8-8"/><path d="M3 20h18" opacity=".45"/>',
 };
 
-const TABS = [['chart', 'Chart'], ['list', 'Watchlist'], ['details', 'Details'], ['more', 'More']];
+const TABS = [['today', 'Today'], ['chart', 'Chart'], ['list', 'Watchlist'], ['details', 'Details'], ['more', 'More']];
 const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const press = (sel) => { const b = $(sel); if (b && !b.disabled) b.click(); };
@@ -41,11 +42,12 @@ function setTab(next) {
   if (next === 'more') { openMore(); return; }
   tab = next;
   put('tab', tab);
-  app.classList.remove('m-chart', 'm-list', 'm-details');
+  app.classList.remove('m-today', 'm-chart', 'm-list', 'm-details');
   app.classList.add('m-' + tab);
   for (const b of document.querySelectorAll('.m-tabbar [data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
   // the list draws only the rows on screen: let it measure itself now that it's showing
   if (tab === 'list') requestAnimationFrame(() => $('#wlRows')?.dispatchEvent(new Event('scroll')));
+  if (tab === 'today') hooks.showToday?.();
   // the chart had no size while hidden: once it has its size back, give the price, volume and RS panes theirs
   if (tab === 'chart') {
     for (const ms of [80, 350]) setTimeout(() => { try { if ($('#chart')?.clientHeight) hooks.resizePanes?.(); } catch { /* the chart isn't up yet */ } }, ms);
@@ -172,6 +174,8 @@ export function initMobile(h = {}) {
   const host = $('#chart');
   if (host) new MutationObserver(() => fab.classList.toggle('on', host.dataset.mode && host.dataset.mode !== 'cursor')).observe(host, { attributes: true, attributeFilter: ['data-mode'] });
 
+  // a stock tapped on the Today screen opens its chart
+  document.addEventListener('chartdesk:open', () => { if (window.matchMedia(PHONE).matches) setTab('chart'); });
   // a row tapped in the list, or a symbol picked in search, opens its chart
   $('#wlRows')?.addEventListener('click', (e) => {
     if (!window.matchMedia(PHONE).matches || e.target.closest('[data-remove]')) return;

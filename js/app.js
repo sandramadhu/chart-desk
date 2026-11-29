@@ -20,7 +20,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const DEFAULTS = {
   source: 'sample', relayUrl: '', accessKey: '', tz: 'local', adj: true, theme: 'auto', tf: 'D',
   maWeeks: [10, 40], volMa: 50, volHigh: 1.5, volLow: 0.5, volLabels: true, rs: true, rsMode: 'both', panel: true, live: true,
-  compare: false, bookLines: true, perfMode: 'price', hollow: true, panelW: 344,
+  compare: false, bookLines: true, breakouts: true, perfMode: 'price', hollow: true, panelW: 344,
 };
 const saved = store.get('settings', {});
 const settings = { ...DEFAULTS, ...saved };
@@ -118,7 +118,7 @@ function applyThemeSetting() {
 }
 
 // ---------------------------------------------------------------- chart
-let chart, candles, vol, ma1, ma2, volMa, cmp, markers, volMarks, rsLine, rsMarks, drawings;
+let chart, candles, vol, ma1, ma2, volMa, cmp, markers, volMarks, boMarks, rsLine, rsMarks, drawings;
 function createChart() {
   readTheme();
   const host = $('#chart');
@@ -150,6 +150,7 @@ function createChart() {
   volMa = chart.addSeries(LC.LineSeries, { ...lineOpts, lineWidth: 1.5, color: TH.volma, priceFormat: { type: 'volume' } }, 1);
   cmp = chart.addSeries(LC.LineSeries, { ...lineOpts, lineWidth: 2, color: TH.bench }, 0);
   markers = LC.createSeriesMarkers ? LC.createSeriesMarkers(candles, []) : null;
+  boMarks = LC.createSeriesMarkers ? LC.createSeriesMarkers(candles, []) : null;
   volMarks = LC.createSeriesMarkers ? LC.createSeriesMarkers(vol, []) : null;
   candles.attachPrimitive(earningsMarks);
   let cmpFrame = 0;
@@ -278,6 +279,7 @@ function setBars(bars, { keepRange = false } = {}) {
   state.volKinds = bars.map((b, i) => volumeKind(bars, i, vma));
   vol.setData(hasVol ? bars.map((b, i) => ({ time: times[i], value: b.volume, color: volumeColor(b, state.volKinds[i]) })) : []);
   drawVolumeMarks(times, vma);
+  drawBreakouts(times, vma);
   volMa.setData(hasVol ? bars.map((b, i) => (vma[i] == null ? { time: times[i] } : { time: times[i], value: vma[i] })) : []);
   drawMAs(times);
   state.volMaVals = vma;
@@ -504,7 +506,7 @@ async function loadRsScores() {
   const prov = state.provider;
   if (prov?.kind !== 'eodhd' || rsScoresLoading) return;
   const kept = store.get('rsScores', null);
-  if (kept?.scores && kept.stats && kept.rel3 && Date.now() - kept.at < 6 * 3600e3) {
+  if (kept?.scores && kept.v === 5 && Date.now() - kept.at < 6 * 3600e3) {
     rsScores = { ...kept, sorted: Object.values(kept.scores).sort((a, b) => a - b) };
     renderRsLegend(null);
     return;
@@ -512,7 +514,7 @@ async function loadRsScores() {
   rsScoresLoading = true;
   try {
     const r = await prov.get('/rs');
-    store.set('rsScores', { at: Date.now(), asOf: r.asOf, dates: r.dates, universe: r.universe, scores: r.scores, rel3: r.rel3, stats: r.stats, breadth: r.breadth });
+    store.set('rsScores', { v: 5, at: Date.now(), asOf: r.asOf, dates: r.dates, universe: r.universe, scores: r.scores, rel3: r.rel3, stats: r.stats, breadth: r.breadth });
     rsScores = { ...r, sorted: Object.values(r.scores).sort((a, b) => a - b) };
     rsOwn.clear();
   } catch (err) {
@@ -1201,6 +1203,8 @@ async function loadBook({ fresh = false } = {}) {
   renderDetails();
   renderBookOverlay();
   updateLegend(null);
+  $('#todayBtn').hidden = !state.book;
+  if (todayOpen()) loadToday();
   if (activeList().readonly) pollQuotes(); else updateLiveCodes();
   bookTimer = setTimeout(loadBook, 10 * 60e3);
   loadNext({ fresh });
@@ -1873,7 +1877,7 @@ async function sweepQuotes(list) {
 }
 
 // ---------------------------------------------------------------- leader scanner (watchlist filters and Scan columns)
-state.scan = { view: 'price', rs80: false, near: false, above50: false, sector: '', ...store.get('scan', {}) };
+state.scan = { view: 'price', rs80: false, near: false, above50: false, bo: false, sector: '', ...store.get('scan', {}) };
 const sectorOf = {}; // code -> GICS sector, from the index lists
 const ownStats = new Map(); // code -> { hi, sma50, adr } from its own daily rows (loaded with its sparkline)
 /** 52-week high, 50-day average and ADR% (the 20-day average of high/low - 1) from split-adjusted daily rows. */
@@ -1909,7 +1913,7 @@ function scanStats(code) {
     earn: e,
   };
 }
-const scanFiltering = () => state.scan.rs80 || state.scan.near || state.scan.above50 || !!state.scan.sector;
+const scanFiltering = () => state.scan.rs80 || state.scan.near || state.scan.above50 || state.scan.bo || !!state.scan.sector;
 function scanCells(code) {
   const s = scanStats(code);
   const off = s.offHigh;
@@ -2064,6 +2068,251 @@ function renderHealthMenu() {
     <p class="mh-note">Uptrend: SPY above its 50 and 200-day averages, under 5 distribution days (down 0.2%+ on higher volume, last 25 sessions, using SPY and QQQ volume) and at least 40% of members above their 50-day. Below the 200-day: correction. Anything between: under pressure. A rule of thumb for whether breakouts tend to work, not a forecast.</p>`;
 }
 
+// ---------------------------------------------------------------- breakouts
+/**
+ * Daily and weekly charts: a close above the base high (the highest high of the prior 30 days or 10 weeks, set at
+ * least 5 bars before, so a base rather than a run) in the upper half of its bar, on 1.4x the 50-bar average volume.
+ * Only the first close through each pivot is marked.
+ */
+function breakoutBars(bars, vma) {
+  const n = state.tf === 'D' ? 30 : state.tf === 'W' ? 10 : 0;
+  const out = [];
+  if (!n) return out;
+  for (let i = n + 1; i < bars.length; i++) {
+    const b = bars[i];
+    let hi = -Infinity;
+    let at = -1;
+    for (let k = i - n; k < i; k++) if (bars[k].high >= hi) { hi = bars[k].high; at = k; }
+    if (at > i - 5) continue; // the high was made just now: a run, not a base
+    if (!(b.close > hi) || !(bars[i - 1].close <= hi)) continue;
+    const range = b.high - b.low;
+    if (range > 0 && (b.close - b.low) / range < 0.5) continue;
+    if (!(vma[i] > 0) || b.volume < 1.4 * vma[i]) continue;
+    out.push({ i, pivot: hi, rv: b.volume / vma[i] });
+  }
+  return out;
+}
+function drawBreakouts(times, vma) {
+  if (!boMarks) return;
+  const show = settings.breakouts !== false && state.hasVol && (state.tf === 'D' || state.tf === 'W');
+  state.breakouts = show ? breakoutBars(state.bars, vma) : [];
+  setMarkersSafe(boMarks, state.breakouts.map((x) => ({
+    time: times[x.i], position: 'belowBar', shape: 'arrowUp', color: '#7c4dff', size: 0.9, text: 'BO',
+  })));
+}
+/**
+ * A member taking out its 52-week high on volume: in the last session (the relay's figures: that day's high made the
+ * 52-week high, the close in the upper half, volume 1.4x the 50-day average), or today while the market is open (a
+ * fresh quote above yesterday's 52-week high, in the upper half, on 1.4x the volume expected by this time of day).
+ */
+function breakoutOf(code) {
+  const st = code.endsWith('.US') ? rsScores?.stats?.[ticker(code)] : null;
+  if (!st || !st[1] || !st[7]) return null;
+  const [close, hi, , , high, low, vol, avgVol] = st;
+  const q = state.quotes.get(code);
+  const upper = (c, h, l) => !(h > l) || (c - l) / (h - l) >= 0.5;
+  const now = Date.now() / 1000;
+  if (q && marketStatus('us').open && q.time && etDay(q.time) === etDay(now) && Number.isFinite(q.high)) {
+    const ny = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
+    const mins = (ny.getHours() - 9) * 60 + ny.getMinutes() - 30;
+    const pace = Math.max(0.15, Math.min(1, mins / 390));
+    if (q.high > hi && upper(q.price, q.high, q.low) && q.volume >= 1.4 * avgVol * pace) return { when: 'today', rv: q.volume / (avgVol * pace) };
+    return null;
+  }
+  if (high && high >= hi && upper(close, high, low) && vol >= 1.4 * avgVol) return { when: fmtDate(rsScores.asOf), rv: vol / avgVol };
+  return null;
+}
+function boBadge(code) {
+  const b = breakoutOf(code);
+  if (!b) return '';
+  return `<span class="wl-bo" title="Breakout ${b.when === 'today' ? 'today' : 'on ' + esc(b.when)}: a new 52-week high on ${b.rv.toFixed(1)}x average volume, closing in the upper half of the day">BO</span>`;
+}
+
+// ---------------------------------------------------------------- the list pager on the chart (phone): ‹ 3 of 42 ›
+function renderPager() {
+  const el = $('#pager');
+  const codes = sortedCodes();
+  const i = codes.indexOf(state.code);
+  if (!isPhone() || codes.length < 2) { el.hidden = true; return; }
+  el.hidden = false;
+  $('#pagerTxt').textContent = i < 0 ? `${codes.length} in ${activeList().name}` : `${i + 1} of ${codes.length}`;
+  el.title = `${activeList().name}${scanFiltering() ? ' (filtered)' : ''}: swipe the chart's top strip, or tap the arrows`;
+}
+function bindPager() {
+  $('#pager').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-step]');
+    if (b) moveSelection(Number(b.dataset.step));
+  });
+  // a quick sideways swipe across the legend strip at the top of the chart moves through the list
+  const strip = $('.legend');
+  let t0 = null;
+  strip.addEventListener('touchstart', (e) => {
+    const t = e.touches[0];
+    t0 = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
+  }, { passive: true });
+  strip.addEventListener('touchend', (e) => {
+    if (!t0) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - t0.x;
+    const dy = t.clientY - t0.y;
+    const quick = Date.now() - t0.at < 700;
+    t0 = null;
+    if (quick && Math.abs(dx) > 50 && Math.abs(dy) < 40) {
+      $('#chart').classList.add(dx < 0 ? 'swipe-next' : 'swipe-prev');
+      setTimeout(() => $('#chart').classList.remove('swipe-next', 'swipe-prev'), 260);
+      moveSelection(dx < 0 ? 1 : -1);
+    }
+  }, { passive: true });
+}
+
+// ---------------------------------------------------------------- Today: market, books, stops, earnings, movers
+let todayTimer = null;
+let todayData = null; // { weekly: Map code -> weeklyExit }
+const todayOpen = () => $('#todayDlg').open || document.querySelector('.app.m-today') != null;
+function holdingCodes() {
+  return [...new Set((state.book?.books || []).flatMap((b) => Object.keys(b.holdings)))].map(codeOf);
+}
+/** Quotes for everything you hold, and each weekly holding's stop and momentum. */
+async function loadToday() {
+  clearTimeout(todayTimer);
+  const prov = state.provider;
+  if (prov?.kind !== 'eodhd' || !state.book) { renderToday(); return; }
+  renderToday();
+  const codes = [...new Set([...holdingCodes(), benchCode()])];
+  try {
+    const qs = await prov.quotes(codes);
+    for (const q of qs) if (!isLive(q.code)) state.quotes.set(q.code, q);
+  } catch { /* the figures already held */ }
+  try {
+    const spy = splitAdjusted(await prov.raw(benchCode(), 'd'));
+    todayData = { weekly: new Map(), spy };
+    for (const b of state.book.books.filter((x) => x.kind === 'weekly')) {
+      for (const [t, lot] of Object.entries(b.lots)) {
+        const code = codeOf(t);
+        try {
+          const rows = splitAdjusted(await prov.raw(code, 'd'));
+          const signal = state.book.entries[t]?.signal || (lot.since ? new Date((lot.since - 86400) * 1000).toISOString().slice(0, 10) : null);
+          const x = weeklyExit(rows, signal, spy);
+          if (x) todayData.weekly.set(code, { ...x, book: b.label });
+        } catch { /* skip this one */ }
+      }
+    }
+  } catch { /* SPY's history didn't load */ }
+  renderToday();
+  if (todayOpen()) todayTimer = setTimeout(loadToday, 60e3);
+}
+/** A book's (or a group's) value now, today's change, and since its first fill against SPY over the same days. */
+function bookFigures(books) {
+  let value = 0;
+  let today = 0;
+  let start = 0;
+  let first = Infinity;
+  let missing = 0;
+  for (const b of books) {
+    value += b.cash || 0;
+    let flows = 0;
+    for (const [t, fills] of Object.entries(b.fills || {})) {
+      for (const f of fills) {
+        flows += (f.side === 'buy' ? 1 : -1) * f.shares * f.price;
+        first = Math.min(first, f.t);
+      }
+    }
+    start += (b.cash || 0) + flows; // the cash before the first fill: today's cash plus what the fills spent
+    for (const [t, shares] of Object.entries(b.holdings)) {
+      const q = state.quotes.get(codeOf(t));
+      if (!q || !Number.isFinite(q.price)) { missing++; continue; }
+      value += shares * q.price;
+      if (Number.isFinite(q.prevClose)) today += shares * (q.price - q.prevClose);
+    }
+  }
+  const spyRows = todayData?.spy;
+  const spyNow = state.quotes.get(benchCode())?.price ?? spyRows?.[spyRows.length - 1]?.close;
+  let spyP = NaN;
+  if (Number.isFinite(first) && spyRows?.length && Number.isFinite(spyNow)) {
+    const r = spyRows.find((x) => x.time >= etDay(first));
+    if (r) spyP = (spyNow / r.open - 1) * 100;
+  }
+  const sinceP = start > 0 ? (value / start - 1) * 100 : NaN;
+  return { value, today, todayP: value - today > 0 ? (today / (value - today)) * 100 : NaN, start, first, sinceP, spyP, vs: sinceP - spyP, missing };
+}
+function renderToday() {
+  const targets = [$('#todayBody'), $('#todayScreenBody')].filter(Boolean);
+  const open = marketStatus('us').open;
+  const st = healthStatus();
+  let h = `<div class="td-date">${esc(new Intl.DateTimeFormat('en-US', { timeZone: tzName(), weekday: 'long', month: 'long', day: 'numeric' }).format(new Date()))} · ${open ? 'Market open' : 'Market closed'}</div>`;
+  if (st) {
+    h += `<button class="td-health ${st.cls}" data-health><i class="mh-dot"></i><b>${st.label}</b><span>${esc(st.why.join(' · '))}</span></button>`;
+  }
+  if (!state.book) {
+    h += `<p class="td-empty">${state.bookError === 'not-configured' ? 'Your books aren’t set up on the relay.' : 'Your books are loading…'}</p>`;
+    for (const t of targets) t.innerHTML = h;
+    return;
+  }
+  const books = state.book.books;
+  const groups = [...books.map((b) => ({ name: b.label, sub: b.kind === 'weekly' ? 'weekly' : 'monthly', books: [b] }))];
+  const monthly = books.filter((b) => b.kind === 'monthly');
+  if (monthly.length > 1) groups.push({ name: 'Monthly total', sub: `${monthly.length} books`, books: monthly, total: true });
+  if (books.length > 1) groups.push({ name: 'All books', sub: `${books.length} books`, books, total: true });
+  const money = (v) => (Number.isFinite(v) ? `${v < 0 ? '−' : ''}$${Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 0 })}` : '—');
+  const signedMoney = (v) => (Number.isFinite(v) ? `${v >= 0 ? '+' : '−'}$${Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 0 })}` : '—');
+  h += `<div class="td-sec td-sec-cols"><span>Your books</span><span>Value · ${open ? 'today' : 'last session'}</span><span>Since start vs SPY</span></div><div class="td-books">`;
+  for (const g of groups) {
+    const f = bookFigures(g.books);
+    h += `<div class="td-book${g.total ? ' total' : ''}"><div class="td-bn"><b>${esc(g.name)}</b><small>${esc(g.sub)}${Number.isFinite(f.first) ? ` · ${esc(fmtWhen(etDay(f.first), { withTime: false }).replace(/^\w+ /, ''))}` : ''}</small></div>
+      <div class="td-bv"><b>${money(f.value)}</b><small class="${dirClass(f.today)}">${signedMoney(f.today)} ${Number.isFinite(f.todayP) ? fmtPct(f.todayP) : ''}</small></div>
+      <div class="td-bs" title="Since the first fill, against the same starting cash put into SPY at the open of that day"><span class="${dirClass(f.sinceP)}">${fmtPct(f.sinceP)}</span><small>SPY ${fmtPct(f.spyP)} · <span class="${dirClass(f.vs)}">${Number.isFinite(f.vs) ? `${f.vs >= 0 ? '+' : '−'}${Math.abs(f.vs).toFixed(1)} pts` : '—'}</span></small></div></div>`;
+  }
+  h += '</div>';
+  // weekly holdings near the stop, or failing the momentum test
+  const watch = [...(todayData?.weekly || new Map()).entries()].map(([code, x]) => {
+    const price = state.quotes.get(code)?.price;
+    return { code, x, price, away: Number.isFinite(price) ? (x.stop / price - 1) * 100 : NaN, momOk: x.mad == null || x.spyMad == null ? null : x.mad >= x.spyMad };
+  }).filter((r) => (Number.isFinite(r.away) && r.away > -10) || r.momOk === false).sort((a, b) => b.away - a.away);
+  h += `<div class="td-sec">Weekly holdings near the stop</div>`;
+  h += watch.length ? `<div class="td-list">${watch.map((r) => `<button class="td-row" data-code="${esc(r.code)}">${avatar(r.code)}<span class="td-t"><b>${esc(ticker(r.code))}</b><small>${esc(r.x.book)} · stop ${fmtNum(r.x.stop, 2)}${r.momOk === false ? ' · momentum below SPY' : ''}</small></span><span class="td-v ${r.away > -5 ? 'down' : 'warn'}">${fmtPct(r.away)}<small>to the stop</small></span></button>`).join('')}</div>`
+    : `<p class="td-empty">${todayData ? 'None within 10% of its stop, and every one passes the momentum test.' : 'Checking…'}</p>`;
+  // earnings ahead for anything held
+  const held = holdingCodes();
+  const earn = held.map((code) => ({ code, e: state.earnings.get(code) })).filter((r) => r.e && daysUntil(r.e.date) >= 0 && daysUntil(r.e.date) <= 14)
+    .sort((a, b) => a.e.date.localeCompare(b.e.date));
+  h += `<div class="td-sec">Earnings in the next two weeks</div>`;
+  h += earn.length ? `<div class="td-list">${earn.map((r) => { const d = daysUntil(r.e.date); const where = holdingsOf(state.book, r.code).map((x) => x.book.label).join(', '); return `<button class="td-row" data-code="${esc(r.code)}">${avatar(r.code)}<span class="td-t"><b>${esc(ticker(r.code))}</b><small>${esc(where)}</small></span><span class="td-v${d <= 3 ? ' warn' : ''}">${d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : `${d} days`}<small>${esc(fmtDate(r.e.date))}${HOUR[r.e.hour] ? ', ' + esc(HOUR[r.e.hour]) : ''}</small></span></button>`; }).join('')}</div>`
+    : `<p class="td-empty">${state.earningsReady ? 'No reports from your holdings in the next 14 days.' : 'Loading the earnings calendar…'}</p>`;
+  // today's movers among the holdings
+  const moves = held.map((code) => ({ code, q: state.quotes.get(code) })).filter((r) => Number.isFinite(r.q?.changeP)).sort((a, b) => b.q.changeP - a.q.changeP);
+  if (moves.length) {
+    const pick = [...moves.slice(0, 3), ...moves.slice(-3).reverse()].filter((r, i, a) => a.findIndex((x) => x.code === r.code) === i);
+    h += `<div class="td-sec">Biggest moves in your books ${open ? 'today' : 'last session'}</div><div class="td-list">${pick.map((r) => `<button class="td-row" data-code="${esc(r.code)}">${avatar(r.code)}<span class="td-t"><b>${esc(ticker(r.code))}</b><small>${esc(metaOf(r.code).name || '')}</small></span><span class="td-v ${dirClass(r.q.changeP)}">${fmtPct(r.q.changeP)}<small>${fmtNum(r.q.price, precisionOf(r.code, r.q.price))}</small></span></button>`).join('')}</div>`;
+  }
+  h += '<p class="td-note">Book returns start from each book’s cash before its first fill (today’s cash plus what its fills spent), compared with the same cash put into SPY at that day’s open.</p>';
+  for (const t of targets) t.innerHTML = h;
+}
+function bindToday() {
+  const open = () => {
+    const d = $('#todayDlg');
+    if (!d.open) d.showModal();
+    loadToday();
+  };
+  $('#todayBtn').addEventListener('click', open);
+  $('#todayClose').addEventListener('click', () => $('#todayDlg').close());
+  $('#todayDlg').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+  for (const body of [$('#todayBody'), $('#todayScreenBody')]) {
+    body.addEventListener('click', (e) => {
+      const row = e.target.closest('[data-code]');
+      if (row) {
+        if ($('#todayDlg').open) $('#todayDlg').close();
+        selectSymbol(row.dataset.code);
+        document.dispatchEvent(new CustomEvent('chartdesk:open'));
+        return;
+      }
+      if (e.target.closest('[data-health]') && !$('#todayDlg').open) {
+        renderHealthMenu();
+        showMenu($('#healthMenu'), e.target.closest('[data-health]'));
+      }
+    });
+  }
+}
+
 // ---------------------------------------------------------------- watchlists
 function loadLists() {
   const key = 'lists.' + state.provider.kind;
@@ -2087,6 +2336,7 @@ function sortedCodes() {
   if (f.near) codes = codes.filter((c) => { const o = scanStats(c).offHigh; return o != null && o >= -15; });
   if (f.above50) codes = codes.filter((c) => scanStats(c).above50 === true);
   if (f.sector) codes = codes.filter((c) => sectorOf[c] === f.sector);
+  if (f.bo) codes = codes.filter((c) => breakoutOf(c));
   const { key, dir } = state.sort;
   if (!key) return codes;
   const val = (c) => {
@@ -2109,6 +2359,7 @@ const prevPrice = new Map();
 function renderWatchlist() {
   const list = activeList();
   renderScanBar(list);
+  renderPager();
   $('#listName').textContent = list.name;
   $('#addBtn').disabled = !!list.readonly;
   $('#addBtn').title = list.readonly ? `${list.name} follows ${list.follows || 'your book'}` : `Add a symbol to ${list.name}`;
@@ -2121,7 +2372,7 @@ function renderWatchlist() {
   $('#wlCount').textContent = filtered ? `${codes.length} of ${list.codes.length}` : '';
   if (!codes.length && filtered) {
     rows.innerHTML = '<div class="wl-empty">No stocks pass these filters.<br><button class="link" id="clearFilters">Clear the filters</button></div>';
-    $('#clearFilters')?.addEventListener('click', () => { Object.assign(state.scan, { rs80: false, near: false, above50: false, sector: '' }); store.set('scan', state.scan); renderWatchlist(); });
+    $('#clearFilters')?.addEventListener('click', () => { Object.assign(state.scan, { rs80: false, near: false, above50: false, bo: false, sector: '' }); store.set('scan', state.scan); renderWatchlist(); });
     return;
   }
   if (!codes.length) {
@@ -2153,7 +2404,7 @@ function renderWatchlist() {
     const st = marketStatus(marketKind(metaOf(code)));
     const note = list.notes?.[code];
     return `<div class="wl-row${code === state.code ? ' sel' : ''}${flash}${note?.dim ? ' dim' : ''}" role="option" aria-selected="${code === state.code}" data-code="${esc(code)}" tabindex="-1" title="${esc(note?.title || metaOf(code).name)}">
-      <span class="wl-sym">${avatar(code)}<span class="wl-tk">${esc(ticker(code))}</span>${note?.badge ? `<span class="wl-badge${note.badgeClass ? ' ' + note.badgeClass : ''}">${esc(note.badge)}</span>` : ''}${earningsBadge(code)}<i class="mkt-dot ${st.open ? 'open' : ''}${isLive(code) ? ' live' : ''}" title="${isLive(code) ? 'Live' : st.open ? 'Market open' : 'Market closed'}"></i></span>
+      <span class="wl-sym">${avatar(code)}<span class="wl-tk">${esc(ticker(code))}</span>${note?.badge ? `<span class="wl-badge${note.badgeClass ? ' ' + note.badgeClass : ''}">${esc(note.badge)}</span>` : ''}${earningsBadge(code)}${boBadge(code)}<i class="mkt-dot ${st.open ? 'open' : ''}${isLive(code) ? ' live' : ''}" title="${isLive(code) ? 'Live' : st.open ? 'Market open' : 'Market closed'}"></i></span>
       ${state.scan.view === 'scan' ? scanCells(code) : `${sparkline(code, q)}
       <span class="num last">${q ? fmtNum(q.price, p) : '—'}${dayRange(q)}</span>
       <span class="num chgp ${dirClass(q?.change)}" title="${q && Number.isFinite(q.change) ? esc(fmtSigned(q.change, p)) : ''}">${q ? fmtPct(q.changeP) : ''}</span>`}
@@ -2676,6 +2927,7 @@ function openSettings(message) {
   f.volHigh.value = settings.volHigh;
   f.volLow.value = settings.volLow;
   f.volLabels.checked = settings.volLabels !== false;
+  f.breakouts.checked = settings.breakouts !== false;
   f.rs.checked = settings.rs !== false;
   f.rsMode.value = ['both', 'ibd', 'mansfield'].includes(settings.rsMode) ? settings.rsMode : 'both';
   $('#tzLocal').textContent = `This device (${localTz()})`;
@@ -2724,6 +2976,7 @@ $('#settingsForm').addEventListener('submit', async (e) => {
   settings.volHigh = num(f.volHigh.value, 1, 10, settings.volHigh);
   settings.volLow = num(f.volLow.value, 0.05, 1, settings.volLow);
   settings.volLabels = f.volLabels.checked;
+  settings.breakouts = f.breakouts.checked;
   settings.rs = f.rs.checked;
   settings.rsMode = f.rsMode.value;
   saveSettings();
@@ -2761,6 +3014,8 @@ function bindUI() {
   });
   $('#wlRows').addEventListener('scroll', onListScroll, { passive: true });
   bindScanBar();
+  bindPager();
+  bindToday();
   $('#mktHealth').addEventListener('click', (e) => {
     if (openMenu?.anchor === e.currentTarget) { closeMenu(); return; }
     renderHealthMenu();
@@ -3031,7 +3286,7 @@ async function boot() {
     showMsg("The chart library didn't load. Check your connection and reload the page.", 'error');
     return;
   }
-  initMobile({ resizePanes: () => sizePanes() });
+  initMobile({ resizePanes: () => sizePanes(), showToday: () => loadToday() });
   createChart();
   bindUI();
   renderTools('cursor');

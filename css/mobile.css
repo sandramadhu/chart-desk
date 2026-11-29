@@ -27,9 +27,9 @@
 
   .chart-col, .panel { display: none; }
   .app.m-chart .chart-col { display: grid; flex: 1 1 auto; min-height: 0; }
-  .app.m-list .panel, .app.m-details .panel { display: flex; flex: 1 1 auto; min-height: 0; }
+  .app.m-list .panel, .app.m-details .panel, .app.m-today .panel { display: flex; flex: 1 1 auto; min-height: 0; }
   .app.m-chart .topbar { display: flex; }
-  .app.m-list .topbar, .app.m-details .topbar { display: none; }
+  .app.m-list .topbar, .app.m-details .topbar, .app.m-today .topbar { display: none; }
 
   /* the panel is a screen, not a drawer */
   .panel, .app.panel-open .panel {
@@ -45,6 +45,9 @@
   .panel-grip { display: none; }
   .app.m-list .details { display: none; }
   .app.m-details .wl { display: none; }
+  .app.m-today .wl, .app.m-today .details { display: none; }
+  .app.m-today .today-screen { display: flex; flex: 1 1 auto; min-height: 0; }
+  #todayBtn { display: none !important; }
 
   /* ---------- the chart screen ---------- */
   .topbar {
@@ -354,4 +357,10 @@
 @media (max-width: 640px) {
   .m-tabbar svg { width: 23px; height: 23px; }
   .rs-legend { font-size: 10.5px; }
+}
+
+/* the list pager on the chart, and the legend strip taking swipes */
+@media (max-width: 640px) {
+  .legend { pointer-events: auto; touch-action: pan-y; padding-bottom: 6px; }
+  .pager { display: inline-flex; }
 }

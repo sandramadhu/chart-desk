@@ -36,6 +36,7 @@
     <button class="btn cmp-btn" id="cmpBtn" aria-pressed="false">vs SPY</button>
     <button class="btn icon" id="undoBtn" title="Undo drawing change (Ctrl+Z)" data-icon="undo"></button>
     <div class="grow"></div>
+    <button class="btn today-btn" id="todayBtn" hidden>Today</button>
     <button class="mkt-health" id="mktHealth" aria-haspopup="true" aria-expanded="false" hidden></button>
     <div class="top-actions">
       <button class="btn icon" id="themeBtn"></button>
@@ -72,6 +73,7 @@
       </div>
       <div class="vol-legend" id="volLegend"></div>
       <div class="vol-legend rs-legend" id="rsLegend" hidden></div>
+      <div class="pager" id="pager" hidden><button data-step="-1" aria-label="Previous in the list">&lsaquo;</button><span id="pagerTxt"></span><button data-step="1" aria-label="Next in the list">&rsaquo;</button></div>
       <div class="sel-bar" id="selBar" hidden></div>
       <form class="level-box" id="levelBox" hidden>
         <label for="levelInput">Line at price</label>
@@ -107,6 +109,7 @@
         <button class="fchip" data-f="rs80" aria-pressed="false" title="RS Rating 80 or more">RS 80+</button>
         <button class="fchip" data-f="near" aria-pressed="false" title="Within 15% of the 52-week high">Near high</button>
         <button class="fchip" data-f="above50" aria-pressed="false" title="Above the 50-day average">&gt; 50-day</button>
+        <button class="fchip" data-f="bo" aria-pressed="false" title="S&amp;P 500 and 400 members taking out their 52-week high on 1.4&times; average volume, closing in the upper half of the day (today, or the last session)">Breakouts</button>
         <select class="fchip" id="wlSector" aria-label="Sector" hidden></select>
         <span class="wl-count" id="wlCount"></span>
       </div>
@@ -120,6 +123,7 @@
       <div class="wl-rows" id="wlRows" role="listbox" aria-label="Symbols"></div>
     </section>
     <section class="card details" id="details"></section>
+    <section class="card today-screen" id="todayScreen"><div class="today-h"><h2>Today</h2></div><div class="today-body" id="todayScreenBody"></div></section>
   </aside>
   <div class="scrim" id="scrim"></div>
 </div>
@@ -127,6 +131,10 @@
 <div class="menu" id="listMenu" role="menu" hidden></div>
 <div class="menu" id="clearMenu" hidden></div>
 <div class="menu mh-menu" id="healthMenu" hidden></div>
+<dialog id="todayDlg" class="dlg dlg-today" aria-labelledby="todayTitle">
+  <div class="s-head"><h2 id="todayTitle">Today</h2><button class="btn icon" id="todayClose" title="Close" data-icon="x"></button></div>
+  <div class="today-body" id="todayBody"></div>
+</dialog>
 <div class="menu" id="ctxMenu" role="menu" hidden></div>
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
@@ -176,6 +184,7 @@
         <option value="ibd">RS line (IBD): blue dots at 52-week highs</option>
         <option value="mansfield">Mansfield RS: around 0, above = leading</option>
       </select></div>
+      <label class="check"><input type="checkbox" name="breakouts"><span>Mark breakouts on daily and weekly charts: a close above the base high (the highest high of the prior 30 days or 10 weeks, set at least 5 bars before) in the upper half of the bar, on 1.4&times; average volume</span></label>
       <label class="check"><input type="checkbox" name="volLabels"><span>Label high-volume bars (volume, % above average, HV for the year's highest) and mark low-volume bars, on daily and weekly charts</span></label>
     </fieldset>
     <fieldset>
