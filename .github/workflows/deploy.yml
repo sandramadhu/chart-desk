@@ -84,17 +84,12 @@ jobs:
           echo "url=https://$name.$sub.workers.dev" >> "$GITHUB_OUTPUT"
           echo "Relay: https://$name.$sub.workers.dev"
 
-  pages:
+  # Build and publish are separate jobs, as in GitHub's own Pages workflow: publishing from the job that uploaded
+  # the page sometimes found no package ("No artifacts named github-pages").
+  pages-build:
     needs: relay
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions:
-      pages: write
-      id-token: write
-      actions: read
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - name: Build the site
@@ -107,19 +102,17 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
-      # GitHub can take a few seconds to list a just-uploaded package; publishing before it does fails with
-      # "No artifacts named github-pages". (Re-running the job uploads a second one and fails differently:
-      # run the workflow afresh instead.)
-      - name: Wait for the page package to register
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for i in $(seq 1 20); do
-            n=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
-              "https://api.github.com/repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts?name=github-pages" | jq '.total_count' || echo 0)
-            if [ "${n:-0}" -ge 1 ]; then echo "Registered after $((i - 1)) tries."; exit 0; fi
-            sleep 3
-          done
-          echo "::warning::The page package hasn't registered after a minute; publishing anyway."
+
+  pages:
+    needs: pages-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
       - id: deploy
         uses: actions/deploy-pages@v4
