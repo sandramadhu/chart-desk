@@ -71,6 +71,7 @@ export default {
     if (url.pathname === '/book') return book(env, ctx, cors, url.searchParams.has('fresh'));
     if (url.pathname === '/next') return next(env, ctx, cors, url.searchParams.has('fresh'));
     if (url.pathname === '/earnings') return earnings(env, ctx, cors, url);
+    if (url.pathname === '/eps') return epsHistory(env, ctx, cors, url);
 
     if (!ROUTES.some((r) => r.test(url.pathname))) return json({ error: 'Unknown route.' }, 404, cors);
     const kind = url.pathname.split('/')[2];
@@ -390,6 +391,37 @@ async function earnings(env, ctx, cors, url) {
   }
   if (!r.ok) {
     return json({ error: r.status === 429 ? "You've reached Finnhub's request limit for now." : r.status === 401 || r.status === 403 ? "Finnhub refused this request. Your plan may not include it." : `Finnhub answered ${r.status}.` }, 502, cors);
+  }
+  const body = await r.text();
+  const out = new Response(body, { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=43200' } });
+  if (cache) ctx?.waitUntil?.(cache.put(cacheKey, out.clone()));
+  for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
+  return out;
+}
+
+/** A stock's reported quarters (EPS actual, estimate, surprise, period) from Finnhub: /eps?symbol=AAPL. Cached 12 hours. */
+async function epsHistory(env, ctx, cors, url) {
+  if (!env.FINNHUB_API_KEY) return json({ error: 'The relay has no Finnhub key for earnings.' }, 404, cors);
+  const symbol = url.searchParams.get('symbol') || '';
+  if (!/^[A-Z0-9.\-]{1,12}$/.test(symbol)) return json({ error: 'Give a symbol.' }, 400, cors);
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  const cacheKey = new Request(`https://relay.cache/eps/${symbol}`);
+  if (cache) {
+    const hit = await cache.match(cacheKey);
+    if (hit) {
+      const res = new Response(hit.body, hit);
+      for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
+      return res;
+    }
+  }
+  let r;
+  try {
+    r = await fetch(`https://finnhub.io/api/v1/stock/earnings?symbol=${encodeURIComponent(symbol)}&limit=12&token=${encodeURIComponent(env.FINNHUB_API_KEY)}`);
+  } catch {
+    return json({ error: "The relay couldn't reach Finnhub." }, 502, cors);
+  }
+  if (!r.ok) {
+    return json({ error: r.status === 429 ? "You've reached Finnhub's request limit for now." : r.status === 401 || r.status === 403 ? 'Finnhub refused this request. Your plan may not include it.' : `Finnhub answered ${r.status}.` }, 502, cors);
   }
   const body = await r.text();
   const out = new Response(body, { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=43200' } });

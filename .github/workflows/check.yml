@@ -52,6 +52,14 @@ jobs:
             echo "Finnhub earnings $s: $code $(jq -c '.earningsCalendar // . | if type == "array" then {count: length, first: .[0]} else . end' f.json 2>/dev/null | head -c 300)"
           done
           rm -f f.json
+          past=$(date -u -d '-2 years -45 days' +%F)
+          for s in AAPL META; do
+            code=$(curl -s -o h.json -w '%{http_code}' -H "X-Access-Key: $CHARTS_ACCESS_KEY" "$RELAY_URL/earnings?symbol=$s&from=$past&to=$from")
+            echo "Finnhub past calendar $s ($past to $from): $code $(jq -c '.earningsCalendar // . | if type == "array" then {count: length, oldest: (sort_by(.date) | .[0]), newest: (sort_by(.date) | .[-1])} else . end' h.json 2>/dev/null | head -c 700)"
+            code=$(curl -s -o h.json -w '%{http_code}' -H "X-Access-Key: $CHARTS_ACCESS_KEY" "$RELAY_URL/eps?symbol=$s")
+            echo "Finnhub reported quarters $s: $code $(jq -c 'if type == "array" then {count: length, newest: .[0], oldest: .[-1]} else . end' h.json 2>/dev/null | head -c 700)"
+          done
+          rm -f h.json
           code=$(curl -s -o n.json -w '%{http_code}' -H "X-Access-Key: $CHARTS_ACCESS_KEY" "$RELAY_URL/next?fresh=1")
           echo "Next-up data: the relay answered $code, $(wc -c < n.json) bytes"
           [ "$code" = 200 ] && jq -c '{signal, prevSignal, screenerDate, latest: (.latest != null), prev: (.prev != null), decision: (.decision != null), sectors: (.sectors.sectors | length), screener: (.screener | length)}' n.json
