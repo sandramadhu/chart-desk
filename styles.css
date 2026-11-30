@@ -1058,7 +1058,7 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
   --bg: #faf9f6; --surface: #faf9f6; --surface-2: #f1efea; --surface-3: #e8e5df; --line: #ebe8e2; --line-strong: #d8d4cc;
   --text: #1a1b1e; --muted: #5d6169; --faint: #6f737b; --grid: #f1efea; --crosshair: #9a9ea6;
   --up: #1d8a5b; --down: #c9472d; --amber: #b8730a; --own: #a86a00; --on-own: #ffffff;
-  --accent: #3d6fd6; --accent-soft: #e7eefb; --on-accent: #ffffff; --ma1: #8a9099; --ma2: #c3c7cd; --volma: #a3a8b0; --bench: #c77a1a;
+  --accent: #3d6fd6; --accent-soft: #e7eefb; --on-accent: #ffffff; --bench: #c77a1a;
   --font-ui: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-num: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --shadow: 0 18px 48px rgba(20, 20, 24, .14), 0 2px 8px rgba(20, 20, 24, .06);
@@ -1069,7 +1069,7 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
     --bg: #0e0f11; --surface: #0e0f11; --surface-2: #16181b; --surface-3: #1c1f23; --line: #1a1c20; --line-strong: #2a2d32;
     --text: #ecedee; --muted: #9a9ea6; --faint: #7c818a; --grid: #141619; --crosshair: #5c6068;
     --up: #4cc38a; --down: #f0795b; --amber: #f0a35b; --own: #e8b45a; --on-own: #1a1408;
-    --accent: #7aa7f0; --accent-soft: #1a2333; --on-accent: #0a1020; --ma1: #6b7280; --ma2: #3f444b; --volma: #5c6068; --bench: #e0a050;
+    --accent: #7aa7f0; --accent-soft: #1a2333; --on-accent: #0a1020; --bench: #e0a050;
     --shadow: 0 24px 60px rgba(0, 0, 0, .55), 0 2px 10px rgba(0, 0, 0, .4);
   }
 }
@@ -1077,7 +1077,7 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
   --bg: #0e0f11; --surface: #0e0f11; --surface-2: #16181b; --surface-3: #1c1f23; --line: #1a1c20; --line-strong: #2a2d32;
   --text: #ecedee; --muted: #9a9ea6; --faint: #7c818a; --grid: #141619; --crosshair: #5c6068;
   --up: #4cc38a; --down: #f0795b; --amber: #f0a35b; --own: #e8b45a; --on-own: #1a1408;
-  --accent: #7aa7f0; --accent-soft: #1a2333; --on-accent: #0a1020; --ma1: #6b7280; --ma2: #3f444b; --volma: #5c6068; --bench: #e0a050;
+  --accent: #7aa7f0; --accent-soft: #1a2333; --on-accent: #0a1020; --bench: #e0a050;
   --shadow: 0 24px 60px rgba(0, 0, 0, .55), 0 2px 10px rgba(0, 0, 0, .4);
 }
 :root[data-look="studio"] body { font-feature-settings: 'tnum' 1, 'cv11' 1; letter-spacing: -.003em; }
