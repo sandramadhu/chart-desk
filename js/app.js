@@ -242,11 +242,10 @@ function positionVolLegend() {
 function themeChart() {
   readTheme();
   chart.applyOptions({
-    layout: { background: { type: LC.ColorType.Solid, color: TH.surface }, textColor: TH.muted, fontFamily: TH.fontNum,
+    layout: { background: { type: LC.ColorType.Solid, color: TH.surface }, textColor: TH.muted, fontFamily: TH.fontNum, attributionLogo: !studio(),
       panes: { separatorColor: TH.line, separatorHoverColor: withAlpha(TH.accent, 0.25) } },
     grid: { vertLines: { color: TH.grid }, horzLines: { color: TH.grid } },
     crosshair: { vertLine: { color: TH.crosshair, labelBackgroundColor: crossLabel() }, horzLine: { color: TH.crosshair, labelBackgroundColor: crossLabel() } },
-    layout: { attributionLogo: !studio() },
   });
   candles.applyOptions(candleColors());
   chart.priceScale('right').applyOptions({ scaleMargins: priceMargins() });
