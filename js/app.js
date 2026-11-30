@@ -1026,6 +1026,8 @@ function updateLiveCodes() {
 }
 const liveDirty = new Set();
 let flushTimer = null;
+let lastListDraw = 0;
+let listDrawTimer = null;
 let lastPanels = 0;
 const shownLiveErrors = new Set();
 function onLiveStatus(st) {
@@ -1123,7 +1125,11 @@ function flushLive() {
   if (liveDirty.has(state.code)) redrawLastBar();
   if (liveDirty.has(benchCode()) && state.cmpBars) drawCompare();
   const onScreen = isBig() ? state.visibleCodes : activeList().codes;
-  if (onScreen.some((c) => liveDirty.has(c))) renderWatchlist();
+  if (onScreen.some((c) => liveDirty.has(c))) {
+    const wait = 1000 - (Date.now() - lastListDraw);
+    if (wait <= 0) renderWatchlist();
+    else if (!listDrawTimer) listDrawTimer = setTimeout(() => { listDrawTimer = null; renderWatchlist(); }, wait);
+  }
   liveDirty.clear();
   if (Date.now() - lastPanels > 1000) {
     lastPanels = Date.now();
@@ -3060,7 +3066,9 @@ function sortedCodes() {
   }).map(([c]) => c);
 }
 const prevPrice = new Map();
+const lastFlash = new Map();
 function renderWatchlist() {
+  lastListDraw = Date.now();
   const list = activeList();
   if (list.ext) list.name = extListName();
   renderScanBar(list);
@@ -3104,7 +3112,9 @@ function renderWatchlist() {
     const q = state.quotes.get(code);
     const p = q ? precisionOf(code, q.price) : 2;
     const was = prevPrice.get(code);
-    const flash = q && was != null && q.price !== was ? (q.price > was ? ' flash-up' : ' flash-down') : '';
+    const calm = Date.now() - (lastFlash.get(code) || 0) < 2000; // a busy symbol (a coin) doesn't flash nonstop
+    const flash = q && was != null && q.price !== was && !calm ? (q.price > was ? ' flash-up' : ' flash-down') : '';
+    if (flash) lastFlash.set(code, Date.now());
     if (q) prevPrice.set(code, q.price);
     const st = marketStatus(marketKind(metaOf(code)));
     const note = list.notes?.[code];
