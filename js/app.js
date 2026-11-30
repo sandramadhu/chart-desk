@@ -215,8 +215,9 @@ function createChart() {
   if (location.hostname === 'localhost') window.chartDesk = { state, chart, candles, earningsMarks, drawings, onTrade, get volMarks() { return volMarks; } }; // for local testing only
   let sizeRaf = 0;
   new ResizeObserver(() => {
-    cancelAnimationFrame(sizeRaf);
-    sizeRaf = requestAnimationFrame(() => { if (Math.abs(host.clientHeight - paneH) > 1) sizePanes(); else fitLegend(); });
+    clearTimeout(sizeRaf);
+    // after the chart has taken its new size (it scales the panes proportionally first)
+    sizeRaf = setTimeout(() => { if (Math.abs(host.clientHeight - paneH) > 1) sizePanes(); else fitLegend(); }, 60);
     positionVolLegend();
     if (state.resetPending && host.clientWidth) requestAnimationFrame(() => { if (state.resetPending) resetChart(); });
   }).observe(host);
@@ -231,9 +232,21 @@ function sizePanes() {
     const panes = chart.panes();
     const h = hostH;
     // on a phone the price chart gets most of the height: slim volume and RS panes
-    const [v, r] = isPhone() ? [[52, 80, 0.12], [44, 64, 0.09]] : [[90, 170, 0.22], [64, 110, 0.13]];
-    if (panes[1]) panes[1].setHeight(Math.round(Math.max(v[0], Math.min(v[1], h * v[2]))));
-    if (panes[2]) panes[2].setHeight(Math.round(Math.max(r[0], Math.min(r[1], h * r[2]))));
+    // [min px, max px, share of the chart]: slim on a phone; on a desktop the volume gets real room
+    const [v, r] = isPhone() ? [[52, 80, 0.12], [44, 64, 0.09]] : [[110, 260, 0.24], [70, 140, 0.13]];
+    const vh = Math.round(Math.max(v[0], Math.min(v[1], h * v[2])));
+    const rh = panes[2] ? Math.round(Math.max(r[0], Math.min(r[1], h * r[2]))) : 0;
+    // the library shares the height by weight: set all three together, in pixels, so none rescales the others
+    if (panes[0].setStretchFactor && panes[1]) {
+      panes[0].setStretchFactor(Math.max(100, h - vh - rh));
+      panes[1].setStretchFactor(vh);
+      if (panes[2]) panes[2].setStretchFactor(rh);
+    } else {
+      if (panes[1]) panes[1].setHeight(vh);
+      if (panes[2]) panes[2].setHeight(rh);
+    }
+    // the bars fill the pane, less room above for labels (a phone shows none; Studio only HV)
+    vol.priceScale().applyOptions({ scaleMargins: { top: isPhone() ? 0.12 : studio() ? 0.16 : 0.3, bottom: 0 } });
   } catch { /* pane API unavailable */ }
   positionVolLegend();
   fitLegend();
@@ -1593,6 +1606,7 @@ async function loadBook({ fresh = false } = {}) {
   if ($('#pfDlg').open) openPortfolio();
   if (books.length) loadExt(); // the holdings' pre-market and after-hours prices
   $('#heatBtn').hidden = false;
+  $('#earnBtn').hidden = false;
   if (todayOpen()) loadToday();
   if (activeList().readonly) pollQuotes(); else updateLiveCodes();
   bookTimer = setTimeout(loadBook, 10 * 60e3);
@@ -2858,7 +2872,7 @@ function renderBrief(targets) {
     if (r && rsFading(code, r) != null) chips.push(`<button class="br-chip" data-code="${esc(code)}"><b>${esc(ticker(code))}</b> RS ${r.rating}, <span class="warn">fading</span></button>`);
   }
   h += `<h3 class="br-sec">Worth a look</h3>${chips.length ? `<div class="br-chips">${chips.slice(0, 12).join('')}</div>` : '<p class="br-empty">Nothing needs you: no holding is near its stop, reporting soon or moving 2% or more.</p>'}`;
-  h += '<div class="br-links"><button class="td-link" data-pf-open>Portfolio analytics</button><button class="td-link" data-heat>Sector heatmap</button></div>';
+  h += '<div class="br-links"><button class="td-link" data-earn-week>Earnings this week</button><button class="td-link" data-pf-open>Portfolio analytics</button><button class="td-link" data-heat>Sector heatmap</button></div>';
   if (all?.missing) h += `<p class="td-note">* ${all.missing} holding${all.missing === 1 ? ' has' : 's have'} no current price yet: counted at the last close where known, otherwise not at all.</p>`;
   h += '<p class="td-note">Book returns start from each book’s cash before its first fill, compared with the same cash put into SPY at that day’s open, valued now.</p>';
   for (const t of targets) t.innerHTML = h;
@@ -2915,6 +2929,7 @@ function renderToday() {
     h += `<div class="td-sec">Biggest moves in your books ${open ? 'today' : 'last session'}</div><div class="td-list">${pick.map((r) => `<button class="td-row" data-code="${esc(r.code)}">${avatar(r.code)}<span class="td-t"><b>${esc(ticker(r.code))}</b><small>${esc(metaOf(r.code).name || '')}</small></span><span class="td-v ${dirClass(r.q.changeP)}">${fmtPct(r.q.changeP)}<small>${fmtNum(r.q.price, precisionOf(r.code, r.q.price))}</small></span></button>`).join('')}</div>`;
   }
   h += '<button class="td-link" data-pf-open>Portfolio analytics <span>Each book\u2019s equity curve vs SPY, drawdown, win rate, sectors and closed trades</span></button>';
+  h += '<button class="td-link" data-earn-week>Earnings this week and next <span>Reports from your holdings and lists, with your position and past beats</span></button>';
   h += '<button class="td-link" data-heat>Sector heatmap <span>S&amp;P 500 and 400 by sector, coloured by the day\u2019s change or RS</span></button>';
   if (groups.some((g) => bookFigures(g.books).missing)) h += '<p class="td-note">* Some holdings have no current price yet: they count at their last close where known, otherwise not at all.</p>';
   h += '<p class="td-note">Book returns start from each book’s cash before its first fill (today’s cash plus what its fills spent), compared with the same cash put into SPY at that day’s open.</p>';
@@ -2940,12 +2955,144 @@ function bindToday() {
       }
       if (e.target.closest('[data-pf-open]')) { if ($('#todayDlg').open) $('#todayDlg').close(); openPortfolio(); return; }
       if (e.target.closest('[data-heat]')) { if ($('#todayDlg').open) $('#todayDlg').close(); openHeat(); return; }
+      if (e.target.closest('[data-earn-week]')) { if ($('#todayDlg').open) $('#todayDlg').close(); openEarnWeek(); return; }
       if (e.target.closest('[data-health]') && !$('#todayDlg').open) {
         renderHealthMenu();
         showMenu($('#healthMenu'), e.target.closest('[data-health]'));
       }
     });
   }
+}
+
+// ---------------------------------------------------------------- the earnings week
+const ew = { week: 0, scope: 'mine' };
+Object.assign(ew, store.get('earnWeek', {}));
+const ewDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
+const addDays = (d, k) => new Date(Date.parse(d + 'T12:00:00Z') + k * 86400e3).toISOString().slice(0, 10);
+const dowOf = (d) => new Date(d + 'T12:00:00Z').getUTCDay();
+/** This week: today (in New York) to Friday; on a weekend, the coming week. Next week: the Monday to Friday after. */
+function ewRange(week) {
+  let from = ewDay.format(new Date());
+  const dow = dowOf(from);
+  if (dow === 6) from = addDays(from, 2); else if (dow === 0) from = addDays(from, 1);
+  const fri = addDays(from, 5 - dowOf(from));
+  if (!week) return [from, fri];
+  return [addDays(fri, 3), addDays(fri, 7)];
+}
+/** Your holdings and your own lists, or the S&P 500 and 400. */
+function ewUniverse() {
+  if (ew.scope === 'index') return new Set(state.indexLists.flatMap((l) => l.codes));
+  return new Set([...holdingCodes(), ...(state.lists?.lists || []).flatMap((l) => l.codes)].filter((c) => c.endsWith('.US')));
+}
+const ewEps = new Map(); // code -> the last 4 quarters [{ period, actual, estimate, surprisePercent }] (Finnhub)
+let ewBusy = false;
+/** The last four quarters' beats and misses for the reports shown (a few at a time; kept for a day). */
+async function loadEwHistory(codes) {
+  const prov = state.provider;
+  if (ewBusy || prov?.kind !== 'eodhd') return;
+  const todo = codes.filter((c) => !ewEps.has(c)).slice(0, 40);
+  if (!todo.length) return;
+  ewBusy = true;
+  try {
+    for (let k = 0; k < todo.length; k += 3) {
+      await Promise.all(todo.slice(k, k + 3).map(async (code) => {
+        const kept = store.get('epsq.' + ticker(code), null);
+        if (kept && Date.now() - kept.at < 86400e3) { ewEps.set(code, kept.q); return; }
+        try {
+          const r = await prov.finnhub('/eps', { symbol: ticker(code) });
+          const q = (Array.isArray(r) ? r : []).slice(0, 4).map((x) => ({ period: x.period, actual: x.actual, estimate: x.estimate, surprisePercent: x.surprisePercent }));
+          ewEps.set(code, q);
+          store.set('epsq.' + ticker(code), { at: Date.now(), q });
+        } catch { ewEps.set(code, []); }
+      }));
+      if ($('#earnDlg').open) renderEarnWeek(false);
+    }
+  } finally {
+    ewBusy = false;
+  }
+}
+function renderEarnWeek(fetch = true) {
+  const box = $('#earnBody');
+  for (const b of $$('#earnDlg [data-ew]')) b.setAttribute('aria-pressed', String(Number(b.dataset.ew) === ew.week));
+  for (const b of $$('#earnDlg [data-es]')) b.setAttribute('aria-pressed', String(b.dataset.es === ew.scope));
+  if (!state.earningsReady) { box.innerHTML = '<div class="heat-empty">Loading the earnings calendar…</div>'; return; }
+  const [from, to] = ewRange(ew.week);
+  const uni = ewUniverse();
+  const rows = [...state.earnings.entries()].filter(([code, e]) => uni.has(code) && e.date >= from && e.date <= to)
+    .map(([code, e]) => {
+      const hs = holdingsOf(state.book, code);
+      const q = state.quotes.get(code);
+      let sh = 0; let cost = 0; let costed = 0;
+      for (const { lot } of hs) { sh += lot.shares; if (lot.avg) { cost += lot.avg * lot.shares; costed += lot.shares; } }
+      const price = q?.price ?? sparks.get(code)?.closes?.at(-1);
+      return { code, e, held: hs.length > 0, sh, value: Number.isFinite(price) ? sh * price : null,
+        gain: costed && Number.isFinite(price) ? (price / (cost / costed) - 1) * 100 : null, rs: rsRating(code)?.rating ?? null,
+        books: hs.map((h) => h.book.label) };
+    });
+  const order = { bmo: 0, dmh: 1, amc: 2, '': 3 };
+  rows.sort((a, b) => a.e.date.localeCompare(b.e.date) || (order[a.e.hour] ?? 3) - (order[b.e.hour] ?? 3) || b.held - a.held || (b.rs ?? 0) - (a.rs ?? 0));
+  const fmtDay = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'long', month: 'short', day: 'numeric' });
+  const label = `${fmtDay.format(new Date(from + 'T12:00:00Z')).replace(/^\w+, /, '')} – ${fmtDay.format(new Date(to + 'T12:00:00Z')).replace(/^\w+, /, '')}`;
+  const held = rows.filter((r) => r.held);
+  let h = `<div class="ew-sum"><b>${rows.length} report${rows.length === 1 ? '' : 's'}</b> ${esc(label)}${held.length ? ` · <span class="own">${held.length} you hold</span>` : ''}${ew.scope === 'mine' ? ' · your holdings and lists' : ' · the S&amp;P 500 and 400'}</div>`;
+  if (!rows.length) h += `<div class="heat-empty">No reports ${ew.week ? 'next week' : 'this week'} ${ew.scope === 'mine' ? 'among your holdings and lists' : 'in the S&amp;P 500 and 400'}.</div>`;
+  const money = (v) => `$${v >= 1e5 ? `${(v / 1e3).toFixed(0)}k` : v >= 1e3 ? `${(v / 1e3).toFixed(1)}k` : v.toFixed(0)}`;
+  let day = '';
+  let part = '';
+  for (const r of rows) {
+    if (r.e.date !== day) {
+      day = r.e.date;
+      part = null;
+      const n = rows.filter((x) => x.e.date === day).length;
+      h += `<div class="ew-day"><b>${esc(fmtDay.format(new Date(day + 'T12:00:00Z')))}</b><span>${n}</span></div>`;
+    }
+    if (r.e.hour !== part) {
+      part = r.e.hour;
+      h += `<div class="ew-part">${esc({ bmo: 'Before the open', amc: 'After the close', dmh: 'During the day' }[part] || 'Time not given')}</div>`;
+    }
+    const hist = ewEps.get(r.code);
+    const dots = hist == null ? '<span class="ew-dots loading"></span>'
+      : hist.length ? `<span class="ew-dots" title="${esc(hist.map((q) => `${q.period}: ${q.actual ?? '—'} vs ${q.estimate ?? '—'}${q.surprisePercent != null ? ` (${q.surprisePercent > 0 ? '+' : ''}${(+q.surprisePercent).toFixed(1)}%)` : ''}`).join('\n'))}">${[...hist].reverse().map((q) => `<i class="${q.surprisePercent > 0 ? 'up' : q.surprisePercent < 0 ? 'down' : ''}"></i>`).join('')}<small>${hist.filter((q) => q.surprisePercent > 0).length} of ${hist.length} beat</small></span>`
+        : '<span class="ew-dots"><small>no history</small></span>';
+    const est = r.e.epsEstimate != null ? `EPS est ${(+r.e.epsEstimate).toFixed(2)}` : '';
+    h += `<button class="ew-row${r.held ? ' held' : ''}" data-code="${esc(r.code)}">
+      <span class="ew-t"><b>${esc(ticker(r.code))}</b><small>${esc(metaOf(r.code).name || state.indexMeta[r.code]?.name || '')}</small></span>
+      <span class="ew-pos">${r.held ? `<b>${r.value != null ? money(r.value) : `${+r.sh.toFixed(2)} sh`}</b>${r.gain != null ? `<small class="${dirClass(r.gain)}">${fmtPct(r.gain)}</small>` : ''}` : ''}</span>
+      <span class="ew-rs">${r.rs != null ? `RS <b class="${r.rs >= 80 ? 'up' : r.rs < 40 ? 'down' : ''}">${r.rs}</b>` : ''}</span>
+      ${dots}
+      <span class="ew-est">${esc(est)}</span></button>`;
+  }
+  h += '<p class="heat-note">Dates and estimates from Finnhub’s calendar; beats and misses are the last four quarters’ EPS against the estimate. Companies sometimes move their dates.</p>';
+  box.innerHTML = h;
+  if (fetch) loadEwHistory(rows.map((r) => r.code));
+}
+function openEarnWeek() {
+  const d = $('#earnDlg');
+  if (!d.open) d.showModal();
+  renderEarnWeek();
+  loadEarnings();
+}
+function bindEarnWeek() {
+  $('#earnBtn').addEventListener('click', openEarnWeek);
+  $('#earnClose').addEventListener('click', () => $('#earnDlg').close());
+  $('#earnDlg').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) { e.currentTarget.close(); return; }
+    const w = e.target.closest('[data-ew]');
+    const s = e.target.closest('[data-es]');
+    if (w || s) {
+      if (w) ew.week = Number(w.dataset.ew); else ew.scope = s.dataset.es;
+      store.set('earnWeek', ew);
+      renderEarnWeek();
+      return;
+    }
+    const row = e.target.closest('[data-code]');
+    if (row) {
+      $('#earnDlg').close();
+      selectSymbol(row.dataset.code);
+      document.dispatchEvent(new CustomEvent('chartdesk:open'));
+    }
+  });
+  document.addEventListener('chartdesk:earnings', openEarnWeek);
 }
 
 // ---------------------------------------------------------------- sector heatmap (S&P 500 and 400)
@@ -3383,6 +3530,7 @@ function paletteCommands() {
   if (state.book) add('Open', 'Today', () => { if (isPhone()) document.querySelector('.m-tabbar [data-tab="today"]')?.click(); else $('#todayBtn').click(); });
   if (state.indexLists.length) add('Open', 'Sector heatmap', () => openHeat());
   if (state.indexLists.length) add('Open', 'Industry groups ranked by RS', () => { heat.view = 'groups'; openHeat(); });
+  if (state.provider?.kind === 'eodhd') add('Open', 'Earnings this week and next', () => openEarnWeek());
   if (state.book) add('Open', 'Portfolio analytics', () => openPortfolio());
   add('Open', 'Settings', () => openSettings());
   add('Chart', 'Reset the chart', () => resetChart(), 'Alt R');
@@ -4537,6 +4685,7 @@ function bindUI() {
   bindSplitGrip();
   bindPortfolio();
   bindPhoneSheet();
+  bindEarnWeek();
   // Studio: the list's filters fold behind one button that counts those on
   const countFilters = () => {
     const n = $$('#wlFilter .fchip[data-f][aria-pressed="true"]').length + ($('#wlSector').value && !$('#wlSector').hidden ? 1 : 0);
@@ -4568,7 +4717,7 @@ function bindUI() {
     if (openMenu?.anchor === e.currentTarget) { closeMenu(); return; }
     const item = (id, label, sub) => ($(id).hidden ? '' : `<button class="menu-item" data-view="${id}"><span>${label}</span><small>${sub}</small></button>`);
     $('#viewsMenu').innerHTML = item('#todayBtn', 'Today', 'the morning brief') + item('#pfBtn', 'Portfolio', 'books vs SPY')
-      + item('#heatBtn', 'Heatmap', 'sectors and groups') + '<div class="menu-sep"></div><button class="menu-item" data-view="#cmdBtn"><span>Everything else</span><small>⌘K</small></button>';
+      + item('#heatBtn', 'Heatmap', 'sectors and groups') + item('#earnBtn', 'Earnings', 'this week and next') + '<div class="menu-sep"></div><button class="menu-item" data-view="#cmdBtn"><span>Everything else</span><small>⌘K</small></button>';
     showMenu($('#viewsMenu'), e.currentTarget, 'right');
   });
   $('#viewsMenu').addEventListener('click', (e) => {

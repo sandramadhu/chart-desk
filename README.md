@@ -198,6 +198,9 @@ Two chips in the legend (daily and weekly charts; also the palette, and the phon
   SPY over the same days, the leaders nearest a buy point) and what's worth a look. On the phone, a peek under the chart
   (your position, RS, group) pulls up into the details as a sheet.
   Every chart opens on the same span: about 6 months of days, 2 years of weeks or 10 years of months.
+- **Earnings week:** this week's and next week's reports, by day and before the open or after the close, for your
+  holdings and lists (or the whole S&P 500 and 400): your position, RS and the last four quarters' beats and misses.
+  Views (Studio), the top bar, the palette, Today or the phone's More sheet.
 - **Locked lines:** lock a line from its bar (the padlock), or every line on a chart from the tool rail, the palette
   or the phone's pencil sheet. A locked line can't be dragged: a drag across it pans the chart; a tap selects it, to
   unlock it. Locks are saved and sync with the lines.

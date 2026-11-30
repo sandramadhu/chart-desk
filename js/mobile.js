@@ -113,6 +113,7 @@ function openMore() {
     { icon: 'more', label: 'Command', sub: 'Jump to a symbol, list or setting', run: () => $('#cmdBtn')?.click() },
     { icon: 'compare', label: 'Portfolio', sub: 'Your books vs SPY: curve, drawdown, win rate', run: () => $('#pfBtn')?.click() },
     { icon: 'heat', label: 'Sector heatmap', sub: 'S&P 500 and 400 by sector: change or RS', run: () => $('#heatBtn')?.click() },
+    { icon: 'details', label: 'Earnings this week', sub: 'Your holdings and lists: dates, position, past beats', run: () => document.dispatchEvent(new CustomEvent('chartdesk:earnings')) },
     { icon: 'gear', label: 'Settings', sub: 'Data, live prices, averages, volume, RS', run: () => press('#settingsBtn') },
     ...(!isStandalone() ? [{ icon: 'share', label: 'Install on this iPhone', sub: 'Share, then Add to Home Screen', run: showInstallHelp }] : []),
   ]);
