@@ -39,8 +39,11 @@ export function zonedToUtc(y, m, d, hh, mm, tz) {
   return t;
 }
 
+let tzLocal = null;
 export function localTz() {
-  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; }
+  if (tzLocal) return tzLocal;
+  try { tzLocal = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { tzLocal = 'UTC'; }
+  return tzLocal;
 }
 
 function aggregate(bars, keyOf) {

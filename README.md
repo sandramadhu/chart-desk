@@ -156,6 +156,15 @@ phone so it opens quickly; prices and your books always come fresh from the rela
 - Extended-hours candles aren't drawn, and the intraday timeframes (5m to 4h) are hidden: EODHD's intraday prices
   aren't in the current plan. The range buttons start at 1M, on daily bars.
 
+## Performance
+
+- Daily history loads the last 6 years (enough for 5-year returns, the 40-week average and a year of RS); the full
+  history since 1995 loads only for the monthly chart, All, or when you scroll back to the start of what's loaded
+  (the same bars stay on screen as the older ones arrive). Sparklines download a sixth as much.
+- A live trade updates only the newest bar, its averages, volume colour and RS point (rebuilt from the last rows of
+  the history, which gives the same result); the list redraws only when a row on screen changed; number and date
+  formatters are made once.
+
 ## Your setup on every device
 
 Settings, watchlists, drawn lines (per symbol), the scanner's filters, recent symbols and the magnet setting are

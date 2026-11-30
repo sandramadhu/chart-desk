@@ -46,7 +46,17 @@ function addDays(y, m, d, k) {
 }
 
 /** { open, label, next? } where next is the unix time of the next open. */
-export function marketStatus(kind, now = new Date()) {
+const statusMemo = new Map();
+export function marketStatus(kind, now) {
+  if (now) return marketStatusAt(kind, now);
+  const sec = Math.floor(Date.now() / 1000);
+  const hit = statusMemo.get(kind);
+  if (hit && hit.sec === sec) return hit.v;
+  const v = marketStatusAt(kind, new Date());
+  statusMemo.set(kind, { sec, v });
+  return v;
+}
+function marketStatusAt(kind, now) {
   if (kind === 'crypto') return { open: true, label: 'Open 24/7' };
   const e = etParts(now);
   if (kind === 'fx') {

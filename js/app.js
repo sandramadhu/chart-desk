@@ -65,7 +65,13 @@ function precisionOf(code, price) {
   if (Math.abs(price) < 1) return 4;
   return 2;
 }
-const fmtNum = (v, p) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: p, maximumFractionDigits: p }) : '—');
+const numFmts = new Map(); // one formatter per precision (making one each call was the costliest part of a redraw)
+const fmtNum = (v, p) => {
+  if (!Number.isFinite(v)) return '—';
+  let f = numFmts.get(p);
+  if (!f) { f = new Intl.NumberFormat('en-US', { minimumFractionDigits: p, maximumFractionDigits: p }); numFmts.set(p, f); }
+  return f.format(v);
+};
 const fmtSigned = (v, p) => (Number.isFinite(v) ? (v > 0 ? '+' : v < 0 ? MINUS : '') + fmtNum(Math.abs(v), p) : '—');
 const fmtPct = (v) => (Number.isFinite(v) ? (v > 0 ? '+' : v < 0 ? MINUS : '') + Math.abs(v).toFixed(2) + '%' : '—');
 function fmtVol(v) {
@@ -79,11 +85,18 @@ function fmtVol(v) {
 const dirClass = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
 const fmtPrice = (v) => fmtNum(v, precisionOf(state.code || '', v));
 
+const whenFmts = new Map();
 function fmtWhen(t, { withTime = true, tz = null } = {}) {
-  const f = new Intl.DateTimeFormat('en-US', {
-    timeZone: tz || (withTime ? tzName() : 'UTC'), weekday: 'short', month: 'short', day: 'numeric',
-    ...(withTime ? { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' } : {}),
-  });
+  const zone = tz || (withTime ? tzName() : 'UTC');
+  const key = zone + '|' + withTime;
+  let f = whenFmts.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone, weekday: 'short', month: 'short', day: 'numeric',
+      ...(withTime ? { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' } : {}),
+    });
+    whenFmts.set(key, f);
+  }
   const p = {};
   for (const x of f.formatToParts(new Date(t * 1000))) p[x.type] = x.value;
   const date = `${p.weekday} ${p.month} ${p.day}`;
@@ -155,7 +168,9 @@ function createChart() {
   volMarks = LC.createSeriesMarkers ? LC.createSeriesMarkers(vol, []) : null;
   candles.attachPrimitive(earningsMarks);
   let cmpFrame = 0;
-  chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+  chart.timeScale().subscribeVisibleLogicalRangeChange((r) => {
+    // scrolled back to the start of the 6 years loaded: fetch the rest
+    if (r && r.from < 3 && TIMEFRAMES[state.tf].src === 'd' && state.bars.length && !wantsFull(state.code)) loadFullHistory();
     if (!cmpFrame) cmpFrame = requestAnimationFrame(() => {
       cmpFrame = 0;
       updateCompareLegend();
@@ -177,7 +192,7 @@ function createChart() {
     if (!renderEarnTip(p)) renderFillTip(p);
     updateLegend(p);
   });
-  if (location.hostname === 'localhost') window.chartDesk = { state, chart, candles, earningsMarks, drawings, get volMarks() { return volMarks; } }; // for local testing only
+  if (location.hostname === 'localhost') window.chartDesk = { state, chart, candles, earningsMarks, drawings, onTrade, get volMarks() { return volMarks; } }; // for local testing only
   new ResizeObserver(() => {
     positionVolLegend();
     if (state.resetPending && host.clientWidth) requestAnimationFrame(() => { if (state.resetPending) resetChart(); });
@@ -434,6 +449,7 @@ function ensureRsSeries(on, kind = 'line') {
   $('#rsLegend').hidden = !on;
 }
 async function drawRS({ live = false } = {}) {
+  if (live && rsLiveUpdate()) return;
   const on = settings.rs !== false && !!state.provider && state.bars.length > 0 && state.code !== benchCode();
   // Mansfield needs a 52-week average: daily, weekly and monthly charts (intraday ones show the RS line)
   const kind = settings.rsMode === 'mansfield' && !TIMEFRAMES[state.tf].intraday ? 'mansfield' : 'line';
@@ -501,6 +517,31 @@ async function drawRS({ live = false } = {}) {
     setMarkersSafe(rsMarks, dots);
   }
   renderRsLegend(state.hovering ? null : bars.length - 1);
+}
+/** A live trade: move only the RS line's newest point (and its colour). False when a full redraw is needed. */
+function rsLiveUpdate() {
+  const bars = state.bars;
+  const n = bars.length;
+  const vals = state.rsVals;
+  const sb = rsBench?.bars;
+  if (!rsLine || !vals || vals.length !== n || !sb?.length || rsBench.key !== `${state.tf}|${settings.adj}`) return false;
+  const spy = sb[sb.length - 1];
+  if (!(spy.time <= bars[n - 1].time) || !(spy.close > 0)) return false;
+  vals[n - 1] = (bars[n - 1].close / spy.close) * 100;
+  const tf = TIMEFRAMES[state.tf];
+  const time = tf.intraday ? bars[n - 1].time + tzOffset(bars[n - 1].time, tzName()) : bars[n - 1].time;
+  const span = state.tf === 'D' ? 252 : state.tf === 'W' ? 52 : state.tf === 'M' ? 12 : 0;
+  let m = null;
+  if (span && settings.rsMode !== 'ibd' && n >= span && state.mansVals) {
+    let sum = 0;
+    for (let i = n - span; i < n; i++) sum += vals[i] ?? NaN;
+    m = Number.isFinite(sum) ? (vals[n - 1] / (sum / span) - 1) * 100 : null;
+    state.mansVals[n - 1] = m;
+  }
+  if (rsKind === 'mansfield') { if (m != null) rsLine.update({ time, value: m }); }
+  else rsLine.update({ time, value: vals[n - 1], ...(settings.rsMode === 'both' && m != null ? { color: m > 0 ? TH.up : TH.down } : {}) });
+  renderRsLegend(state.hovering ? null : n - 1);
+  return true;
 }
 let rsScores = null; // { asOf, dates, scores, sorted }
 let rsScoresLoading = false;
@@ -750,15 +791,41 @@ function renderSourcePill() {
 }
 
 // ---------------------------------------------------------------- loading
+/** Older daily history (before the 6 years loaded by default) is fetched only when it's looked at. */
+const fullCodes = new Set();
+const wantsFull = (code) => state.tf === 'M' || fullCodes.has(code);
+let fullLoading = null;
+async function loadFullHistory() {
+  const code = state.code;
+  if (fullLoading === code || state.provider?.kind !== 'eodhd') return;
+  fullLoading = code;
+  try {
+    const rows = await state.provider.raw(code, 'd', { full: true });
+    fullCodes.add(code);
+    if (code !== state.code || TIMEFRAMES[state.tf].src !== 'd') return;
+    const tf = TIMEFRAMES[state.tf];
+    const bars = buildBars(rows, tf, { kind: marketKind(metaOf(code)), adjusted: settings.adj });
+    const added = bars.length - state.bars.length;
+    state.curRows = rows;
+    state.curDaily = rows;
+    if (added <= 0) return; // a younger stock: nothing older
+    const r = chart.timeScale().getVisibleLogicalRange();
+    setBars(bars, { keepRange: true });
+    if (r) chart.timeScale().setVisibleLogicalRange({ from: r.from + added, to: r.to + added }); // the same bars stay on screen
+  } catch { /* try again on the next scroll */ } finally {
+    fullLoading = null;
+  }
+}
 async function loadChart() {
   const seq = ++state.loadSeq;
   const code = state.code;
   const tf = TIMEFRAMES[state.tf];
   showMsg(`Loading ${ticker(code)}…`, 'loading');
   try {
-    const rows = await state.provider.raw(code, tf.src);
+    const rows = await state.provider.raw(code, tf.src, { full: wantsFull(code) });
     if (seq !== state.loadSeq) return;
     state.curRows = rows;
+    if (tf.src === 'd' && wantsFull(code)) state.curDaily = rows;
     setBars(buildBars(rows, tf, { kind: marketKind(metaOf(code)), adjusted: settings.adj }));
     resetChart(); // every stock or timeframe opens on the reset view: the latest bars, both scales fitted
     renderExtLine();
@@ -779,7 +846,7 @@ async function loadDetails() {
   renderDetails();
   try {
     const [rows, bench] = await Promise.all([
-      state.provider.raw(code, 'd'),
+      state.provider.raw(code, 'd', { full: wantsFull(code) }),
       state.provider.raw(benchCode(), 'd').catch(() => null),
     ]);
     if (seq !== state.detailSeq) return;
@@ -891,7 +958,7 @@ async function applyLive(q) {
     ? (() => { const w = q.time + tzOffset(q.time, 'America/New_York'); return Math.floor(w / 86400) * 86400; })()
     : Math.floor(q.time / 86400) * 86400;
   try {
-    const d = await prov.raw(code, 'd');
+    const d = await prov.raw(code, 'd', { full: wantsFull(code) });
     const last = d[d.length - 1];
     if (last && last.time === dayT) {
       last.high = Math.max(last.high, q.high || q.price);
@@ -1039,41 +1106,65 @@ function flushLive() {
   flushTimer = null;
   if (liveDirty.has(state.code)) redrawLastBar();
   if (liveDirty.has(benchCode()) && state.cmpBars) drawCompare();
+  const onScreen = isBig() ? state.visibleCodes : activeList().codes;
+  if (onScreen.some((c) => liveDirty.has(c))) renderWatchlist();
   liveDirty.clear();
-  renderWatchlist();
   if (Date.now() - lastPanels > 1000) {
     lastPanels = Date.now();
     drawRS({ live: true });
-    if (state.curDaily) state.daily = buildBars(state.curDaily, TIMEFRAMES.D, { kind: marketKind(metaOf(state.code)), adjusted: settings.adj });
+    if (state.curDaily) {
+      const d = state.daily;
+      const t = tailBars(state.curDaily, TIMEFRAMES.D);
+      const last = t[t.length - 1];
+      if (d?.length && last && d[d.length - 1].time === last.time) d[d.length - 1] = last;
+      else state.daily = buildBars(state.curDaily, TIMEFRAMES.D, { kind: marketKind(metaOf(state.code)), adjusted: settings.adj });
+    }
     renderDetails();
     renderSourcePill();
   }
 }
 /** Redraw only the newest bar (and its averages) when that's all a trade changed. */
+/**
+ * A trade moved the newest bar: rebuild just that bar from the last rows of the history (the same result as
+ * rebuilding everything: split and dividend factors are 1 for the newest rows, and a month is about 23 rows), and
+ * only the newest value of the averages and the volume colouring. A new bar, or anything unexpected, redraws all.
+ */
+const TAIL_ROWS = 80;
+const tailBars = (rows, tf) => buildBars(rows.slice(-TAIL_ROWS), tf, { kind: marketKind(metaOf(state.code)), adjusted: settings.adj });
 function redrawLastBar() {
   const tf = TIMEFRAMES[state.tf];
   const rows = tf.src === 'd' ? state.curDaily || state.curRows : state.curRows;
   if (!rows?.length) return;
-  const bars = buildBars(rows, tf, { kind: marketKind(metaOf(state.code)), adjusted: settings.adj });
+  const tail = tailBars(rows, tf);
+  const b = tail[tail.length - 1];
   const n = state.bars.length;
-  if (!n || bars.length < n || bars.length > n + 1 || bars[n - 1].time !== state.bars[n - 1].time) {
+  if (!n || !b || b.time !== state.bars[n - 1].time) {
     const range = chart.timeScale().getVisibleLogicalRange();
-    setBars(bars, { keepRange: true });
+    setBars(buildBars(rows, tf, { kind: marketKind(metaOf(state.code)), adjusted: settings.adj }), { keepRange: true });
     if (range) chart.timeScale().setVisibleLogicalRange(range);
     return;
   }
-  state.bars = bars;
-  const b = bars[bars.length - 1];
+  const bars = state.bars;
+  bars[n - 1] = b;
   const time = tf.intraday ? b.time + tzOffset(b.time, tzName()) : b.time;
   candles.update({ time, open: b.open, high: b.high, low: b.low, close: b.close });
   if (state.hasVol) {
-    const vma = sma(bars.map((x) => x.volume), settings.volMa);
-    state.volKinds[bars.length - 1] = volumeKind(bars, bars.length - 1, vma);
-    vol.update({ time, value: b.volume, color: volumeColor(b, state.volKinds[bars.length - 1]) });
+    const k = settings.volMa;
+    if (state.volMaVals && n >= k) state.volMaVals[n - 1] = bars.slice(-k).reduce((a, x) => a + x.volume, 0) / k;
+    state.volKinds[n - 1] = volumeKind(bars, n - 1, state.volMaVals || []);
+    vol.update({ time, value: b.volume, color: volumeColor(b, state.volKinds[n - 1]) });
   }
-  state.maVals = computeMAs(bars);
+  const mode = maMode();
+  if ((mode === 'weeks' || mode === 'days') && state.maVals?.[0]?.length === n) {
+    settings.maWeeks.forEach((w, j) => {
+      const len = mode === 'weeks' ? w : w * perWeek();
+      if (n >= len) state.maVals[j][n - 1] = bars.slice(-len).reduce((a, x) => a + x.close, 0) / len;
+    });
+  } else {
+    state.maVals = computeMAs(bars);
+  }
   [ma1, ma2].forEach((s, j) => {
-    const v = state.maVals[j][bars.length - 1];
+    const v = state.maVals[j][n - 1];
     if (v != null && !state.maHidden[j]) s.update({ time, value: v });
   });
   drawings.refresh();
@@ -1086,7 +1177,8 @@ async function refreshHistory() {
   const code = state.code;
   const tf = TIMEFRAMES[state.tf];
   try {
-    const [rows, d] = await Promise.all([prov.raw(code, tf.src), prov.raw(code, 'd')]);
+    const full = { full: wantsFull(code) };
+    const [rows, d] = await Promise.all([prov.raw(code, tf.src, full), prov.raw(code, 'd', full)]);
     if (code !== state.code || (rows === state.curRows && d === state.curDaily)) return;
     state.curRows = rows;
     state.curDaily = d;
@@ -2134,8 +2226,7 @@ function breakoutOf(code) {
   const upper = (c, h, l) => !(h > l) || (c - l) / (h - l) >= 0.5;
   const now = Date.now() / 1000;
   if (q && marketStatus('us').open && q.time && etDay(q.time) === etDay(now) && Number.isFinite(q.high)) {
-    const ny = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
-    const mins = (ny.getHours() - 9) * 60 + ny.getMinutes() - 30;
+    const mins = etParts(Date.now()).mins - 570;
     const pace = Math.max(0.15, Math.min(1, mins / 390));
     if (q.high > hi && upper(q.price, q.high, q.low) && q.volume >= 1.4 * avgVol * pace) return { when: 'today', rv: q.volume / (avgVol * pace) };
     return null;
@@ -2526,10 +2617,11 @@ function noteSplits(code, rows, { quiet = false } = {}) {
 
 // ---------------------------------------------------------------- pre-market and after-hours
 /** The time in New York: weekday, minutes after midnight, and the date. */
+const nyFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short' });
 function etParts(ms) {
-  const d = new Date(new Date(ms).toLocaleString('en-US', { timeZone: 'America/New_York' }));
-  const pad = (v) => String(v).padStart(2, '0');
-  return { day: d.getDay(), mins: d.getHours() * 60 + d.getMinutes(), date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` };
+  const p = {};
+  for (const x of nyFmt.formatToParts(new Date(ms))) p[x.type] = x.value;
+  return { day: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday), mins: +p.hour * 60 + +p.minute, date: `${p.year}-${p.month}-${p.day}` };
 }
 /** 'pre' 4:00-9:30 ET, 'regular' 9:30-16:00, 'post' 16:00-20:00, otherwise 'closed' (nights and weekends). */
 function extSession(ms = Date.now()) {

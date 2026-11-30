@@ -156,15 +156,25 @@ export class EodhdProvider {
     }
     return r.json();
   }
-  raw(code, res) {
+  /**
+   * Daily history: the last 6 years by default (enough for 5-year returns, the 40-week average and a year of RS);
+   * { full: true } for everything since 1995 (the monthly chart, All, or scrolling back). A full copy serves both.
+   */
+  raw(code, res, { full = false } = {}) {
+    const ttl = res === 'd' ? 15 * 60e3 : 3 * 60e3;
+    if (res === 'd') {
+      const whole = this.cache.get(code + '|dfull');
+      if (whole && Date.now() - whole.at < ttl) return whole.p;
+      if (full) res = 'dfull';
+    }
     const key = code + '|' + res;
     const hit = this.cache.get(key);
-    const ttl = res === 'd' ? 15 * 60e3 : 3 * 60e3;
     if (hit && Date.now() - hit.at < ttl) return hit.p;
     const previous = hit?.p;
     const now = Math.floor(Date.now() / 1000);
-    const p = (res === 'd'
-      ? this.get(`/api/eod/${encodeURIComponent(code)}`, { period: 'd', from: '1995-01-01' }).then((rows) =>
+    const from = res === 'dfull' ? '1995-01-01' : new Date(Date.now() - 6 * 366 * 86400e3).toISOString().slice(0, 10);
+    const p = (res === 'd' || res === 'dfull'
+      ? this.get(`/api/eod/${encodeURIComponent(code)}`, { period: 'd', from }).then((rows) =>
         rows.map((r) => ({
           time: Date.parse(r.date + 'T00:00:00Z') / 1000, open: num(r.open), high: num(r.high), low: num(r.low),
           close: num(r.close), volume: num(r.volume) || 0, adj: num(r.adjusted_close),
@@ -177,9 +187,11 @@ export class EodhdProvider {
           close: num(r.close), volume: num(r.volume) || 0,
         })).filter(validRow)))
       .then(async (rows) => {
-        if (!rows.length) throw new Error(`EODHD has no ${res === 'd' ? 'daily' : res} prices for ${code}.`);
+        if (!rows.length) throw new Error(`EODHD has no ${res === 'd' || res === 'dfull' ? 'daily' : res} prices for ${code}.`);
         // Bars built from live trades after EODHD's latest stay until EODHD catches up.
-        const old = previous ? await previous.catch(() => null) : null;
+        // (fetching the full history: the 6-year copy may hold bars built from live trades too)
+        const before = previous || (res === 'dfull' ? this.cache.get(code + '|d')?.p : null);
+        const old = before ? await before.catch(() => null) : null;
         const lastT = rows[rows.length - 1].time;
         if (old) for (const r of old) if (r.time > lastT) rows.push(r);
         return rows;
