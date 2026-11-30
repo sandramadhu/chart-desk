@@ -844,6 +844,7 @@ async function loadDetails() {
     ]);
     if (seq !== state.detailSeq) return;
     state.curDaily = rows;
+    noteSplits(code, rows);
     state.benchDailyRaw = bench;
     state.benchDaily = bench ? buildBars(bench, TIMEFRAMES.D, { kind: 'us', adjusted: settings.adj }) : null;
     state.daily = buildBars(rows, TIMEFRAMES.D, { kind: marketKind(metaOf(code)), adjusted: settings.adj });
@@ -1233,7 +1234,8 @@ async function loadBook({ fresh = false } = {}) {
   try {
     const data = await prov.get('/book', fresh ? { fresh: 1 } : {});
     if (prov !== state.provider) return;
-    state.book = parseBooks(data);
+    state.bookData = data;
+    state.book = parseBooks({ ...data, splits: bookSplits });
     state.bookError = null;
     state.bookAt = Date.now() / 1000;
     if (fresh) toast('Books synced');
@@ -2258,7 +2260,9 @@ async function loadToday() {
       for (const [t, lot] of Object.entries(b.lots)) {
         const code = codeOf(t);
         try {
-          const rows = splitAdjusted(await prov.raw(code, 'd'));
+          const raw = await prov.raw(code, 'd');
+          noteSplits(code, raw, { quiet: true });
+          const rows = splitAdjusted(raw);
           const signal = state.book.entries[t]?.signal || (lot.since ? new Date((lot.since - 86400) * 1000).toISOString().slice(0, 10) : null);
           const x = weeklyExit(rows, signal, spy);
           if (x) todayData.weekly.set(code, { ...x, book: b.label });
@@ -2529,6 +2533,44 @@ function bindHeat() {
     }
   });
   window.addEventListener('resize', () => { if ($('#heatDlg').open) renderHeat(); });
+}
+
+// ---------------------------------------------------------------- stock splits for the books
+/**
+ * Splits found in a stock's daily history: where the adjusted close's ratio to the raw close jumps (dividends move
+ * it by a few percent at most), e.g. SNDK on 2026-11-20 going from 1/8 to 1 is an 8-for-1 split. [{ date, ratio }]
+ */
+function splitsFromRows(rows) {
+  const out = [];
+  for (let i = 1; i < (rows?.length || 0); i++) {
+    const a = rows[i - 1].adj / rows[i - 1].close;
+    const b = rows[i].adj / rows[i].close;
+    if (!(a > 0) || !(b > 0)) continue;
+    let r = b / a;
+    if (r < 1.2 && r > 1 / 1.2) continue;
+    // to the nearest simple ratio: 8, 1.5, 0.1 ...
+    const snap = r >= 1 ? Math.round(r * 2) / 2 : 1 / (Math.round((1 / r) * 2) / 2);
+    if (Math.abs(snap / r - 1) < 0.03) r = snap;
+    out.push({ date: new Date(rows[i].time * 1000).toISOString().slice(0, 10), ratio: +r.toFixed(4) });
+  }
+  return out;
+}
+const bookSplits = store.get('bookSplits', {}); // ticker -> splits since the books began (kept between visits)
+/** Record a held or traded stock's splits; when they're new, read the books again in today's shares. */
+function noteSplits(code, rows, { quiet = false } = {}) {
+  const t = tickerOf(code);
+  if (!t || !state.bookData) return;
+  const traded = (state.book?.books || []).some((b) => b.holdings[t] || b.fills[t]);
+  if (!traded) return;
+  const found = JSON.stringify(splitsFromRows(rows));
+  if (found === JSON.stringify(bookSplits[t] || [])) return;
+  bookSplits[t] = JSON.parse(found);
+  store.set('bookSplits', bookSplits);
+  state.book = parseBooks({ ...state.bookData, splits: bookSplits });
+  if (quiet) return;
+  renderDetails();
+  renderBookOverlay();
+  updateLegend(null);
 }
 
 // ---------------------------------------------------------------- watchlists
