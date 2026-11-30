@@ -3540,7 +3540,7 @@ function paletteCommands() {
   toggle('rs', 'the RS pane', () => setBars(state.bars, { keepRange: true }));
   toggle('volLabels', 'volume labels', () => setBars(state.bars, { keepRange: true }));
   toggle('breakouts', 'breakout markers', () => setBars(state.bars, { keepRange: true }));
-  add('List', `${isDense() ? 'Comfortable' : 'Compact'} rows for ${activeList().name}`, () => toggleDensity());
+  if (!isPhone()) add('List', `${isDense() ? 'Comfortable' : 'Compact'} rows for ${activeList().name}`, () => toggleDensity());
   if (drawings.count()) add('Chart', `${drawings.allLocked() ? 'Unlock' : 'Lock'} the lines on this chart`, () => toggleLockAll());
   add('Chart', `${settings.showBases ? 'Hide' : 'Show'} bases and pivots`, () => togglePattern('showBases'));
   add('Chart', `${settings.showTight ? 'Hide' : 'Show'} tightness (inside bars, tight closes, VDU, 3WT)`, () => togglePattern('showTight'));
@@ -3996,7 +3996,7 @@ function renderWatchlist() {
   }
   const rows = $('#wlRows');
   const codes = sortedCodes();
-  const dense = isDense(list);
+  const dense = isDense(list) && !isPhone(); // a phone keeps its own two-line rows
   if (rows.classList.contains('dense') !== dense) { rows.classList.toggle('dense', dense); rowH = dense ? 32 : 46; }
   const filtered = scanFiltering();
   $('#wlCount').textContent = filtered ? `${codes.length} of ${list.codes.length}` : '';
@@ -4412,7 +4412,7 @@ function renderListMenu(mode = 'menu') {
     ${state.nextLists.length ? `<div class="menu-sep"></div><div class="menu-h">Coming up</div>${state.nextLists.map(item).join('')}` : ''}
     ${state.indexLists.length ? `<div class="menu-sep"></div><div class="menu-h">Indexes</div>${state.indexLists.map(item).join('')}` : ''}
     <div class="menu-sep"></div>
-    <button class="menu-item" data-act="density">${isDense(cur) ? icon('check', 16) : '<span class="ic-gap"></span>'}<span>Compact rows</span><small>this list</small></button>
+    ${isPhone() ? '' : `<button class="menu-item" data-act="density">${isDense(cur) ? icon('check', 16) : '<span class="ic-gap"></span>'}<span>Compact rows</span><small>this list</small></button>`}
     <button class="menu-item" data-act="new">${icon('plus', 16)}<span>New list</span></button>
     ${cur.readonly ? '' : `<button class="menu-item" data-act="rename"><span class="ic-gap"></span><span>Rename “${esc(cur.name)}”</span></button>`}
     ${!cur.readonly && state.lists.lists.length > 1 ? `<button class="menu-item danger" data-act="delete"><span class="ic-gap"></span><span>Delete “${esc(cur.name)}”</span></button>` : ''}`;

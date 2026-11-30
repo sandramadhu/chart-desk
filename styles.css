@@ -1270,14 +1270,16 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
 .about-line { margin: 4px 20px 0; font-size: 11px; color: var(--faint); }
 .about-line a { color: var(--muted); }
 
-/* ---------- compact rows (any look): more names on screen for the long lists ---------- */
-.wl-rows.dense .wl-row, :root[data-look="studio"] .wl-rows.dense .wl-row { height: 32px; min-height: 32px; padding-top: 2px; padding-bottom: 2px; }
-.wl-rows.dense .wl-row .dr { display: none; }
-.wl-rows.dense .wl-row .num, :root[data-look="studio"] .wl-rows.dense .wl-row .num.last { font-size: 12.5px; }
-.wl-rows.dense .wl-tk { font-size: 12.5px; }
-.wl-rows.dense .wl-spark svg { height: 14px; }
-.wl-rows.dense .wl-row .av { width: 20px; height: 20px; font-size: 10px; }
-:root[data-look="studio"] .wl-rows.dense .wl-rs[style]::after { margin-top: 2px; }
+/* ---------- compact rows (any look, desktop only: a phone has its own two-line rows): more names on screen for the long lists ---------- */
+@media (min-width: 641px) {
+  .wl-rows.dense .wl-row, :root[data-look="studio"] .wl-rows.dense .wl-row { height: 32px; min-height: 32px; padding-top: 2px; padding-bottom: 2px; }
+  .wl-rows.dense .wl-row .dr { display: none; }
+  .wl-rows.dense .wl-row .num, :root[data-look="studio"] .wl-rows.dense .wl-row .num.last { font-size: 12.5px; }
+  .wl-rows.dense .wl-tk { font-size: 12.5px; }
+  .wl-rows.dense .wl-spark svg { height: 14px; }
+  .wl-rows.dense .wl-row .av { width: 20px; height: 20px; font-size: 10px; }
+  :root[data-look="studio"] .wl-rows.dense .wl-rs[style]::after { margin-top: 2px; }
+}
 
 /* locked lines: a pointer, not a grab; the lock button lit while on */
 .chart-host[data-cursor="pointer"], .chart-host[data-cursor="pointer"] * { cursor: pointer !important; }
