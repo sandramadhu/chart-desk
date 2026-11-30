@@ -347,6 +347,13 @@ button { cursor: pointer; }
 .panel { display: flex; flex-direction: column; gap: 8px; min-height: 0; min-width: 0; }
 .wl { flex: 0 0 auto; min-height: 170px; max-height: 58%; display: flex; flex-direction: column; overflow: hidden; }
 .wl-head { display: flex; align-items: center; gap: 4px; padding: 8px 8px 4px 6px; }
+/* paging your lists: ‹ 2 / 8 › by the title */
+.wl-pg { display: inline-flex; align-items: center; margin-right: 2px; }
+.wl-pg[hidden] { display: none; }
+.pg-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
+.pg-btn:hover { background: var(--surface-2); color: var(--text); }
+.pg-btn:active { transform: scale(.92); }
+.pg-n { min-width: 30px; text-align: center; font: 500 11.5px var(--font-num, inherit); font-variant-numeric: tabular-nums; color: var(--faint); white-space: nowrap; }
 .list-btn {
   display: inline-flex;
   align-items: center;

@@ -1220,7 +1220,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 27;
+const APP_VERSION = 28;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -4170,6 +4170,7 @@ function renderWatchlist() {
   if (list.ext) list.name = extListName();
   renderScanBar(list);
   renderPager();
+  renderListPager();
   $('#listName').textContent = list.name;
   $('#addBtn').disabled = !!list.readonly;
   $('#addBtn').title = list.readonly ? `${list.name} follows ${list.follows || 'your book'}` : `Add a symbol to ${list.name}`;
@@ -4618,12 +4619,18 @@ $('#listMenu').addEventListener('click', (e) => {
   }
 });
 
-/** The phone's double tap on Watchlist: the next of your watchlists and book lists, in the menu's order, biggest % change first. */
-function nextList() {
-  const lists = [...state.lists.lists, ...state.bookLists].filter((l) => l.codes.length);
+/** The lists paging steps through: your watchlists, then your book lists (not the indexes, Coming up or the movers). */
+const pageLists = () => [...state.lists.lists, ...state.bookLists].filter((l) => l.codes.length && !l.ext);
+/**
+ * Page to the next (or, with -1, the previous) of your lists, biggest % change first: the phone's double tap on
+ * Watchlist, and the ‹ › by the list's title (or [ and ]) on the desktop.
+ */
+function nextList(dir = 1) {
+  const lists = pageLists();
   if (!lists.length) return;
   const i = lists.findIndex((l) => l.id === state.lists.active);
-  const next = lists[(i + 1) % lists.length]; // from an index or another list: the first of yours
+  // from an index or another list: the first of yours (or the last, going back)
+  const next = lists[i < 0 ? (dir > 0 ? 0 : lists.length - 1) : (i + dir + lists.length) % lists.length];
   $('#wlRows').scrollTop = 0;
   state.lists.active = next.id;
   saveLists();
@@ -4631,7 +4638,14 @@ function nextList() {
   if (state.scan.view === 'scan') { state.scan.view = 'price'; store.set('scan', state.scan); } // the Chg% column on screen
   renderWatchlist();
   pollQuotes({ now: true });
-  pageToast(`${next.name} · ${lists.indexOf(next) + 1} of ${lists.length}`);
+  if (isPhone()) pageToast(`${next.name} · ${lists.indexOf(next) + 1} of ${lists.length}`); // the desktop's count is by the title
+}
+/** The desktop's ‹ 2 / 8 › by the list's title. */
+function renderListPager() {
+  const lists = pageLists();
+  const i = lists.findIndex((l) => l.id === activeList().id);
+  $('#wlPg').hidden = lists.length < 2;
+  $('#wlPgN').textContent = i < 0 ? '' : `${i + 1} / ${lists.length}`;
 }
 /** One toast for paging: each new list replaces the last one's name. */
 let pageToastEl = null;
@@ -4871,6 +4885,7 @@ function toast(text, ms = 3800) {
 function bindUI() {
   hydrateIcons();
   $('#tfGroup').addEventListener('click', (e) => { const b = e.target.closest('[data-tf]'); if (b) setTf(b.dataset.tf); });
+  $('#wlPg').addEventListener('click', (e) => { const b = e.target.closest('[data-pg]'); if (b) nextList(+b.dataset.pg); });
   $('#rangeGroup').addEventListener('click', (e) => { const b = e.target.closest('[data-range]'); if (b) setRange(b.dataset.range); });
   $('#symBtn').addEventListener('click', () => openSearch('open'));
   $('#searchClose').addEventListener('click', () => $('#searchDlg').close());
@@ -5199,6 +5214,7 @@ function onKey(e) {
   }
   if ((e.key === 'Delete' || e.key === 'Backspace') && drawings.sel) { e.preventDefault(); drawings.deleteSelected(); return; }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); moveSelection(e.key === 'ArrowDown' ? 1 : -1); return; }
+  if (!mod && (e.key === '[' || e.key === ']')) { e.preventDefault(); nextList(e.key === ']' ? 1 : -1); return; }
   if (!mod && /^[a-z0-9]$/i.test(e.key)) { e.preventDefault(); openSearch('open', e.key.toUpperCase()); }
 }
 

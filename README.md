@@ -123,8 +123,9 @@ On a phone the page becomes one screen at a time, chosen from a tab bar: **Chart
 button opens the drawing tools, including a line at a typed price), **Watchlist** (big rows with the company, the
 20-day line, price, change and RS; tap a row for its chart, tap the title to switch lists), **Details**, and **More**
 (compare with SPY, theme, settings). Double-tap **Watchlist** to page through your lists: each double tap opens the
-next of your watchlists and book lists (not the indexes or Coming up), biggest % change first, and its name shows
-briefly at the bottom ("N6 · 5 of 8").
+next of your watchlists and book lists (not the indexes, Coming up or Pre-market movers), biggest % change first, and its name shows
+briefly at the bottom ("N6 · 5 of 7"). On the desktop the same paging is the ‹ 2 / 7 › by the list's title, or the
+`[` and `]` keys.
 In the Studio look the phone's controls are glass: the tab bar floats as a frosted capsule with the rows scrolling
 under it, and the symbol button, timeframes, drawing button, the peek card, the sheets and notices are frosted too. The
 chart and the rows themselves are unchanged; the other looks keep the plain bar. Pinch and drag to zoom and scroll the chart. The app's own files are kept on the

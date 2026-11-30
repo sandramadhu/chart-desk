@@ -111,6 +111,7 @@
   /* ---------- the watchlist screen ---------- */
   .wl { flex: 1 1 auto; max-height: none; min-height: 0; }
   .wl-head { padding: 10px var(--m-gutter) 6px; min-height: 56px; }
+  .wl-pg { display: none !important; } /* the phone pages with a double tap on Watchlist */
   .list-btn { font-size: 26px; font-weight: 750; letter-spacing: -.02em; height: 44px; padding: 0 6px 0 0; max-width: 78vw; }
   .list-btn:hover, .list-btn[aria-expanded="true"] { background: none; }
   #addBtn { width: 40px; height: 40px; }
