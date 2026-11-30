@@ -1375,7 +1375,7 @@ function fillTipHtml(fs) {
   for (const f of fs) {
     const part = f.act === 'trim' || f.act === 'add' ? ` ${Math.round((f.shares / f.before) * 100)}%` : '';
     h += `<div class="ft-row"><i class="ft-ic ${f.act}">${ACT_SYMBOL[f.act] || '•'}</i>
-      <span>${ACT[f.act] || f.side}${part}: ${sh(f.shares)} sh @ ${fmtNum(f.price, p)}</span><small>${esc(f.book)}</small></div>`;
+      <span>${ACT[f.act] || f.side}${part}: ${sh(f.shares)} sh @ ${fmtNum(f.price, p)}${f.split ? `<small class="ft-split">${f.split >= 1 ? `${+f.split.toFixed(3)}-for-1` : `1-for-${+(1 / f.split).toFixed(3)}`} split since; filled as ${sh(f.rawShares)} sh @ ${fmtNum(f.rawPrice, p)}</small>` : ''}</span><small>${esc(f.book)}</small></div>`;
   }
   const holds = holdingsOf(state.book, code);
   h += '<div class="ft-sub">Now</div>';

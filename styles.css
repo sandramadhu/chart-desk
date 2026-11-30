@@ -983,3 +983,5 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
 .heat-note { margin: 8px 20px 14px; color: var(--faint); font-size: 12px; }
 .td-link { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; margin-top: 16px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); color: var(--text); font: inherit; font-weight: 650; text-align: left; cursor: pointer; }
 .td-link span { color: var(--muted); font-weight: 400; font-size: 12px; }
+
+.ft-split { display: block; color: var(--faint); font-size: 11px; margin-top: 1px; }

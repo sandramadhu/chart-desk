@@ -273,7 +273,8 @@ async function book(env, ctx, cors, fresh = false) {
     },
   }).catch(() => null);
   if (c?.ok) config = strategies(await c.text());
-  const out = new Response(JSON.stringify({ ledgers, design, monthlyDesign, config, at: new Date().toISOString() }), {
+  const splits = await bookSplits(env, ctx, ledgers);
+  const out = new Response(JSON.stringify({ ledgers, design, monthlyDesign, config, splits, at: new Date().toISOString() }), {
     status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, max-age=300' },
   });
   if (cache) ctx?.waitUntil?.(cache.put(cacheKey, new Response(out.clone().body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' } })));
@@ -853,4 +854,47 @@ async function prefsOn(storage, request, cors = {}) {
 export class Prefs {
   constructor(state) { this.storage = state.storage; }
   fetch(request) { return prefsOn(this.storage, request); }
+}
+
+/**
+ * Stock splits since the books began, for every ticker they hold or traded: { TICKER: [{ date, ratio }] } (ratio 8 for
+ * an 8-for-1 split, 0.1 for 1-for-10). Each ticker's list is kept 12 hours, and at most 25 are fetched per call (the
+ * rest on the next) so a book read stays well inside a Worker's subrequest limit.
+ */
+async function bookSplits(env, ctx, ledgers) {
+  const tickers = new Set();
+  let since = '9999';
+  for (const led of Object.values(ledgers)) {
+    for (const b of Object.values(led.books || {})) for (const t of Object.keys(b.holdings || {})) tickers.add(t);
+    for (const e of led.events || []) {
+      if (e.ticker) tickers.add(e.ticker);
+      if (e.utc && e.utc < since) since = e.utc;
+    }
+  }
+  const from = since === '9999' ? '2020-01-01' : since.slice(0, 10);
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  const out = {};
+  let fetched = 0;
+  for (const t of [...tickers].sort()) {
+    if (!/^[A-Z0-9.\-]{1,12}$/.test(t)) continue;
+    const key = new Request(`https://relay.cache/splits/${t}/${from}`);
+    const hit = cache ? await cache.match(key) : null;
+    let rows = null;
+    if (hit) rows = await hit.json();
+    else if (fetched < 25) {
+      fetched++;
+      try {
+        const r = await fetch(`https://eodhd.com/api/splits/${encodeURIComponent(t)}.US?from=${from}&fmt=json&api_token=${encodeURIComponent(env.EODHD_API_TOKEN)}`);
+        rows = r.ok ? await r.json() : null;
+        if (Array.isArray(rows) && cache) ctx?.waitUntil?.(cache.put(key, new Response(JSON.stringify(rows), { headers: { 'Cache-Control': 'public, max-age=43200' } })));
+      } catch { rows = null; }
+    }
+    if (!Array.isArray(rows)) continue;
+    const list = rows.map((x) => {
+      const [a, b] = String(x.split || '').split('/').map(Number);
+      return { date: x.date, ratio: a > 0 && b > 0 ? a / b : null };
+    }).filter((x) => x.date && x.ratio && x.ratio !== 1);
+    if (list.length) out[t] = list;
+  }
+  return out;
 }

@@ -30,9 +30,25 @@ function strategyOf(name, data) {
   return arm;
 }
 
-/** { books: [{ id, name, label, kind, cash, holdings, lots, fills }], entries, design } */
+/**
+ * How many of today's shares one share was on `utc` (an ISO time): the product of the splits after that day.
+ * splits: [{ date: 'YYYY-MM-DD', ratio }] (8 for an 8-for-1 split).
+ */
+function splitFactor(splits, utc) {
+  let f = 1;
+  const day = String(utc).slice(0, 10);
+  for (const s of splits || []) if (s.date > day) f *= s.ratio;
+  return f;
+}
+
+/**
+ * { books: [{ id, name, label, kind, cash, holdings, lots, fills }], entries, design }. Fills, share counts and costs
+ * are in today's shares: a fill before a stock split counts its shares times the split and its price divided by it
+ * (the hover card shows the original too), and a holding the ledger hasn't adjusted yet is adjusted here.
+ */
 export function parseBooks(data) {
   const books = [];
+  const splitsOf = (t) => data?.splits?.[t] || [];
   for (const [acct, led] of Object.entries(data?.ledgers || {})) {
     const events = [...(led.events || [])].sort((a, b) => String(a.utc).localeCompare(String(b.utc)));
     for (const [name, b] of Object.entries(led.books || {})) {
@@ -40,32 +56,45 @@ export function parseBooks(data) {
       const fills = {};
       for (const e of events) {
         if (e.book !== name || !e.ticker) continue;
-        const L = (run[e.ticker] ||= { shares: 0, cost: 0, since: null });
+        const L = (run[e.ticker] ||= { shares: 0, cost: 0, since: null, raw: 0, last: null });
         const t = Date.parse(e.utc) / 1000;
+        const f = splitFactor(splitsOf(e.ticker), e.utc); // today's shares per share on that day
+        L.last = e.utc;
         if (e.kind === 'fill' && Number.isFinite(e.shares) && Number.isFinite(e.price)) {
           // buy opens a position, add adds to one, trim sells part of one, sell closes it
+          const shares = e.shares * f;
+          const price = e.price / f;
           const before = L.shares;
           const act = e.side === 'buy'
             ? (before > 1e-9 ? 'add' : 'buy')
-            : (before - e.shares > 1e-6 ? 'trim' : 'sell');
+            : (before - shares > 1e-6 * f ? 'trim' : 'sell');
           if (e.side === 'buy') {
             if (L.shares <= 1e-9) { L.shares = 0; L.cost = 0; L.since = t; }
-            L.shares += e.shares;
-            L.cost += e.shares * e.price;
+            L.shares += shares;
+            L.cost += shares * price;
+            L.raw += e.shares;
           } else {
-            const part = L.shares > 0 ? Math.min(1, e.shares / L.shares) : 1;
+            const part = L.shares > 0 ? Math.min(1, shares / L.shares) : 1;
             L.cost -= L.cost * part;
-            L.shares -= e.shares;
+            L.shares -= shares;
+            L.raw -= e.shares;
           }
-          (fills[e.ticker] ||= []).push({ t, side: e.side, act, shares: e.shares, before, price: e.price });
+          (fills[e.ticker] ||= []).push({ t, side: e.side, act, shares, before, price, ...(f !== 1 ? { split: f, rawShares: e.shares, rawPrice: e.price } : {}) });
         } else if (e.kind === 'set' && Number.isFinite(e.shares)) {
           // a correction of the share count: the average cost carries over
           const avg = L.shares > 1e-9 ? L.cost / L.shares : null;
-          L.shares = e.shares;
-          if (avg != null) L.cost = avg * e.shares;
+          L.shares = e.shares * f;
+          L.raw = e.shares;
+          if (avg != null) L.cost = avg * L.shares;
         }
       }
-      const holdings = Object.fromEntries(Object.entries(b.holdings || {}).filter(([, s]) => s > 1e-9));
+      // The ledger's holding, in today's shares: when it still matches the fills before a later split (the ledger
+      // hasn't been adjusted for it), scale it by that split.
+      const holdings = Object.fromEntries(Object.entries(b.holdings || {}).filter(([, s]) => s > 1e-9).map(([t, s]) => {
+        const L = run[t];
+        const f = L?.last ? splitFactor(splitsOf(t), L.last) : 1;
+        return [t, f !== 1 && Math.abs(s - L.raw) < 1e-6 ? s * f : s];
+      }));
       const lots = {};
       for (const [t, shares] of Object.entries(holdings)) {
         const L = run[t];
