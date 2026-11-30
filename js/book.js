@@ -54,6 +54,7 @@ export function parseBooks(data) {
     for (const [name, b] of Object.entries(led.books || {})) {
       const run = {};
       const fills = {};
+      const timeline = [];
       for (const e of events) {
         if (e.book !== name || !e.ticker) continue;
         const L = (run[e.ticker] ||= { shares: 0, cost: 0, since: null, raw: 0, last: null });
@@ -86,11 +87,13 @@ export function parseBooks(data) {
             L.dust = act === 'sell' && L.shares > 1e-9; // closed, with a rounding leftover
           }
           (fills[e.ticker] ||= []).push({ t, side: e.side, act, shares, before, price, ...(f !== 1 ? { split: f, rawShares: e.shares, rawPrice: e.price } : {}) });
+          timeline.push({ t, ticker: e.ticker, kind: 'fill', side: e.side, act, shares, price });
         } else if (e.kind === 'set' && Number.isFinite(e.shares)) {
           // a correction of the share count: the average cost carries over
           const avg = L.shares > 1e-9 ? L.cost / L.shares : null;
           L.shares = e.shares * f;
           L.raw = e.shares;
+          timeline.push({ t, ticker: e.ticker, kind: 'set', shares: e.shares * f });
           if (avg != null) L.cost = avg * L.shares;
         }
       }
@@ -109,7 +112,7 @@ export function parseBooks(data) {
       }
       books.push({
         id: `book:${acct}:${name}`, name, label: strategyOf(name, data), arm: name.split(':').slice(1).join(':'), kind: name.split(':')[0],
-        cash: b.cash, holdings, lots, fills,
+        cash: b.cash, holdings, lots, fills, timeline,
       });
     }
   }

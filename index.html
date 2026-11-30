@@ -50,6 +50,7 @@
     <div class="grow"></div>
     <button class="btn today-btn cmd-btn" id="cmdBtn" title="Command palette (⌘K)"><span data-icon="search" data-size="14"></span><kbd>⌘K</kbd></button>
     <button class="btn today-btn" id="heatBtn" hidden title="Sector heatmap of the S&amp;P 500 and 400">Heatmap</button>
+    <button class="btn today-btn" id="pfBtn" hidden>Portfolio</button>
     <button class="btn today-btn" id="todayBtn" hidden>Today</button>
     <button class="mkt-health" id="mktHealth" aria-haspopup="true" aria-expanded="false" hidden></button>
     <div class="top-actions">
@@ -156,6 +157,7 @@
 <dialog id="heatDlg" class="dlg dlg-heat" aria-labelledby="heatTitle">
   <div class="heat-top">
     <h2 id="heatTitle">Sectors</h2>
+    <div class="seg-mini" role="group" aria-label="View"><button data-hv="map">Map</button><button data-hv="groups">Groups</button></div>
     <div class="seg-mini" role="group" aria-label="Colour by"><button data-hc="chg">Change</button><button data-hc="rs">RS</button></div>
     <div class="seg-mini" role="group" aria-label="Index"><button data-hu="sp500">S&amp;P 500</button><button data-hu="sp400">S&amp;P 400</button><button data-hu="both">Both</button></div>
     <span class="grow"></span>
@@ -163,6 +165,10 @@
   </div>
   <div class="heat" id="heat"></div>
   <p class="heat-note" id="heatNote"></p>
+</dialog>
+<dialog id="pfDlg" class="dlg dlg-pf" aria-labelledby="pfTitle">
+  <div class="heat-top"><h2 id="pfTitle">Portfolio</h2><div class="seg-mini pf-tabs" id="pfTabs" role="tablist" aria-label="Book"></div><span class="grow"></span><button class="btn icon" id="pfClose" title="Close" data-icon="x"></button></div>
+  <div class="pf-body" id="pfBody"><div class="heat-empty">Loading your books' history…</div></div>
 </dialog>
 <dialog id="todayDlg" class="dlg dlg-today" aria-labelledby="todayTitle">
   <div class="s-head"><h2 id="todayTitle">Today</h2><button class="btn icon" id="todayClose" title="Close" data-icon="x"></button></div>

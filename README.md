@@ -156,6 +156,20 @@ phone so it opens quickly; prices and your books always come fresh from the rela
 - Extended-hours candles aren't drawn, and the intraday timeframes (5m to 4h) are hidden: EODHD's intraday prices
   aren't in the current plan. The range buttons start at 1M, on daily bars.
 
+## Portfolio, fundamentals and industry groups
+
+- **Portfolio** (top bar, Today, the palette, or More on the phone): every book replayed day by day from the ledger
+  and valued at each day's close, against SPY bought with the same starting cash at the open of the book's first
+  day. All books, the monthly total and each book: value and return, ahead of or behind SPY, the equity curve against
+  SPY's, maximum drawdown, closed trades, win rate, average win and loss, profit factor, open positions, how much is
+  invested, exposure by sector and the latest closed trades.
+- **Earnings and sales growth** in Details: diluted EPS (GAAP) and sales for the last five quarters, each against the
+  same quarter a year before, with an arrow where growth sped up and a tag when it sped up three quarters running.
+  From the company's 10-Q and 10-K filings (SEC), not EODHD.
+- **Industry groups:** each S&P 500 and 400 stock's GICS sub-industry (Wikipedia's member tables), the groups ranked
+  by their members' average RS score. Details shows the open stock's group and rank (click it for the group's
+  stocks); the heatmap's Groups view ranks them all with their strongest members.
+
 ## Command palette, looks and refresh
 
 - **Command palette** (Cmd/Ctrl+K, the top bar's search button, or More > Command on the phone): jump to a symbol

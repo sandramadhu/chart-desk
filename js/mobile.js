@@ -106,6 +106,7 @@ function openMore() {
     { icon: 'compare', label: $('#cmpBtn')?.textContent?.trim() ? `Compare ${$('#cmpBtn').textContent.trim()}` : 'Compare with SPY', on: cmpOn, run: () => press('#cmpBtn') },
     { icon: 'theme', label: themeTitle.replace('Theme: ', 'Theme: '), sub: 'Tap to switch: system, light, dark', run: () => { press('#themeBtn'); setTimeout(openMore, 240); } },
     { icon: 'more', label: 'Command', sub: 'Jump to a symbol, list or setting', run: () => $('#cmdBtn')?.click() },
+    { icon: 'compare', label: 'Portfolio', sub: 'Your books vs SPY: curve, drawdown, win rate', run: () => $('#pfBtn')?.click() },
     { icon: 'heat', label: 'Sector heatmap', sub: 'S&P 500 and 400 by sector: change or RS', run: () => $('#heatBtn')?.click() },
     { icon: 'gear', label: 'Settings', sub: 'Data, live prices, averages, volume, RS', run: () => press('#settingsBtn') },
     ...(!isStandalone() ? [{ icon: 'share', label: 'Install on this iPhone', sub: 'Share, then Add to Home Screen', run: showInstallHelp }] : []),

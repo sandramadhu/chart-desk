@@ -216,6 +216,19 @@ export class EodhdProvider {
     }
     return out;
   }
+  /** Daily rows from a date (the portfolio page: each traded stock since the books began), kept 15 minutes. */
+  since(code, from) {
+    const key = code + '|since|' + from;
+    const hit = this.cache.get(key);
+    if (hit && Date.now() - hit.at < 15 * 60e3) return hit.p;
+    const p = this.get(`/api/eod/${encodeURIComponent(code)}`, { period: 'd', from }).then((rows) => rows.map((r) => ({
+      time: Date.parse(r.date + 'T00:00:00Z') / 1000, open: num(r.open), high: num(r.high), low: num(r.low),
+      close: num(r.close), volume: num(r.volume) || 0, adj: num(r.adjusted_close),
+    })).filter(validRow));
+    p.catch(() => this.cache.delete(key));
+    this.cache.set(key, { at: Date.now(), p });
+    return p;
+  }
   async search(text, { type = '', exchange = '' } = {}) {
     const q = String(text || '').trim();
     if (!q) return [];

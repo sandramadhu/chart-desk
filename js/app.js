@@ -7,7 +7,8 @@ import { icon, hydrateIcons } from './icons.js';
 import { LiveFeed } from './live.js';
 import { parseBooks, holdingsOf, fillsOf, codeOf, tickerOf, weeklyExit, STOP_DESIGNS } from './book.js';
 import { nextInLine, rankMove, parseScreener, return63to21 } from './next.js';
-import { pastReports } from './results.js';
+import { pastReports, growth } from './results.js';
+import { replay, combine, stats } from './portfolio.js';
 import { startSync, syncState } from './sync.js';
 import { initMobile } from './mobile.js';
 
@@ -578,6 +579,7 @@ async function loadRsScores() {
     rsScoresLoading = false;
   }
   renderRsLegend(null);
+  if (state.pendingGroup) { const g = state.pendingGroup; state.pendingGroup = null; openGroup(g); }
   renderWatchlist();
   renderHealth();
 }
@@ -1330,6 +1332,9 @@ async function loadBook({ fresh = false } = {}) {
   renderBookOverlay();
   updateLegend(null);
   $('#todayBtn').hidden = !state.book;
+  $('#pfBtn').hidden = !state.book;
+  pf = null;
+  if ($('#pfDlg').open) openPortfolio();
   if (books.length) loadExt(); // the holdings' pre-market and after-hours prices
   $('#heatBtn').hidden = false;
   if (todayOpen()) loadToday();
@@ -1770,8 +1775,10 @@ async function fetchResults(code) {
   const prov = state.provider;
   if (prov?.kind !== 'eodhd' || !code.endsWith('.US') || state.results.has(code) || code !== state.code) return;
   const kept = store.get('results.' + code, null); // kept in this browser for 12 hours
-  if (kept && Date.now() - kept.at < 12 * 3600e3) {
+  if (kept && kept.fund && Date.now() - kept.at < 12 * 3600e3) {
     state.results.set(code, kept.reports);
+    fundOf.set(code, kept.fund);
+    if (code === state.code) renderDetails();
     earningsMarks.requestUpdate?.();
     return;
   }
@@ -1785,8 +1792,33 @@ async function fetchResults(code) {
   const calendar = state.earningsPast.get(code) || [];
   const reports = sec ? pastReports(sec, { eps4: Array.isArray(eps4) ? eps4 : [], calendar }) : [];
   state.results.set(code, reports);
-  if (sec && eps4) store.set('results.' + code, { at: Date.now(), reports });
+  const fund = sec ? growth(sec) : [];
+  fundOf.set(code, fund);
+  if (sec && eps4) store.set('results.' + code, { at: Date.now(), reports, fund });
   earningsMarks.requestUpdate?.();
+  if (code === state.code) renderDetails();
+}
+const fundOf = new Map(); // code -> quarterly EPS and sales growth (SEC filings)
+/** EPS and sales by quarter with growth against a year before, newest first; ▲ where growth sped up. */
+function fundHtml(code) {
+  const rows = fundOf.get(code);
+  if (!rows?.length || !rows.some((r) => r.eps.val != null || r.rev.val != null)) return '';
+  const q = (end) => { const d = new Date(end + 'T12:00:00Z'); return `${d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })} \u2019${String(d.getUTCFullYear()).slice(2)}`; };
+  const pctCell = (x, older) => {
+    if (x.pct == null) return x.val != null && x.prev != null && x.prev <= 0 && x.val > 0 ? '<td class="up" title="A profit after a loss a year before">turned +</td>' : '<td class="muted">\u2014</td>';
+    const faster = older?.pct != null && x.pct > older.pct;
+    return `<td class="${dirClass(x.pct)}"${faster ? ' title="Growth sped up from the quarter before"' : ''}>${x.pct >= 0 ? '+' : '\u2212'}${Math.abs(x.pct).toFixed(0)}%${faster ? ' \u25B2' : ''}</td>`;
+  };
+  const money = (v) => (v == null ? '\u2014' : fmtBig(v));
+  const shown = rows.slice(0, 5);
+  // the last three quarters each faster than the one before: accelerating
+  const accel = (k) => rows.length >= 4 && [0, 1, 2].every((i) => rows[i][k].pct != null && rows[i + 1][k].pct != null && rows[i][k].pct > rows[i + 1][k].pct);
+  const tags = [accel('eps') ? 'EPS accelerating' : '', accel('rev') ? 'Sales accelerating' : ''].filter(Boolean);
+  return `<div class="dt-block"><div class="dt-lbl">Earnings and sales growth <span class="lbl-note">\u00b7 vs a year before</span></div>
+    ${tags.length ? `<div class="fund-tags">${tags.map((t) => `<span>${t}</span>`).join('')}</div>` : ''}
+    <table class="fund"><thead><tr><th>Quarter</th><th>EPS</th><th></th><th>Sales</th><th></th></tr></thead><tbody>
+    ${shown.map((r, i) => `<tr><td>${q(r.end)}</td><td title="${r.eps.derived ? 'Fourth quarter: the year less its first three' : 'Diluted EPS (GAAP)'}">${r.eps.val == null ? '\u2014' : r.eps.val.toFixed(2)}</td>${pctCell(r.eps, rows[i + 1]?.eps)}<td>${money(r.rev.val)}</td>${pctCell(r.rev, rows[i + 1]?.rev)}</tr>`).join('')}
+    </tbody></table><p class="bk-note">From the company's 10-Q and 10-K filings (GAAP).</p></div>`;
 }
 const fmtBig = (v) => {
   if (!Number.isFinite(v)) return '—';
@@ -1924,7 +1956,8 @@ async function loadIndexes() {
   const lists = [];
   for (const [which, name] of INDEX_LISTS) {
     let kept = store.get('index.' + which, null);
-    if (!kept || Date.now() - kept.at > INDEX_CHECK) {
+    // (a copy kept from before the members carried their industry is read again)
+    if (!kept || Date.now() - kept.at > INDEX_CHECK || Object.values(kept.members || {})[0]?.length < 3) {
       try {
         const r = await prov.get('/index', { which });
         if (prov !== state.provider) return;
@@ -1949,7 +1982,8 @@ async function loadIndexes() {
     const notes = {};
     const codes = Object.keys(kept.members).sort().map((t) => {
       const code = codeOf(t);
-      const [co, sector] = kept.members[t];
+      const [co, sector, group] = kept.members[t];
+      if (group) groupOf[code] = group;
       state.indexMeta[code] = { code, name: co, exchange: 'US', type: 'Common Stock', currency: 'USD' };
       sectorOf[code] = sector;
       notes[code] = { title: `${co} · ${sector}`, ...(kept.added?.[t] ? { badge: 'new', badgeClass: 'up', title: `${co} · ${sector} · joined the ${name} ${fmtWhen(kept.added[t] / 1000, { withTime: false })}` } : {}) };
@@ -1960,6 +1994,10 @@ async function loadIndexes() {
   if (prov !== state.provider) return;
   state.indexLists = lists;
   $('#heatBtn').hidden = !lists.length;
+  if (String(state.lists.active).startsWith('group:') && !state.groupList) {
+    const name = state.lists.active.slice(6);
+    if (rsScores?.scores) openGroup(name); else state.pendingGroup = name;
+  }
   renderWatchlist();
   if (activeList().id?.startsWith('index:')) pollQuotes();
   indexTimer = setTimeout(loadIndexes, 3 * 3600e3);
@@ -2435,6 +2473,7 @@ function renderToday() {
     const pick = [...moves.slice(0, 3), ...moves.slice(-3).reverse()].filter((r, i, a) => a.findIndex((x) => x.code === r.code) === i);
     h += `<div class="td-sec">Biggest moves in your books ${open ? 'today' : 'last session'}</div><div class="td-list">${pick.map((r) => `<button class="td-row" data-code="${esc(r.code)}">${avatar(r.code)}<span class="td-t"><b>${esc(ticker(r.code))}</b><small>${esc(metaOf(r.code).name || '')}</small></span><span class="td-v ${dirClass(r.q.changeP)}">${fmtPct(r.q.changeP)}<small>${fmtNum(r.q.price, precisionOf(r.code, r.q.price))}</small></span></button>`).join('')}</div>`;
   }
+  h += '<button class="td-link" data-pf-open>Portfolio analytics <span>Each book\u2019s equity curve vs SPY, drawdown, win rate, sectors and closed trades</span></button>';
   h += '<button class="td-link" data-heat>Sector heatmap <span>S&amp;P 500 and 400 by sector, coloured by the day\u2019s change or RS</span></button>';
   if (groups.some((g) => bookFigures(g.books).missing)) h += '<p class="td-note">* Some holdings have no current price yet: they count at their last close where known, otherwise not at all.</p>';
   h += '<p class="td-note">Book returns start from each book’s cash before its first fill (today’s cash plus what its fills spent), compared with the same cash put into SPY at that day’s open.</p>';
@@ -2458,6 +2497,7 @@ function bindToday() {
         document.dispatchEvent(new CustomEvent('chartdesk:open'));
         return;
       }
+      if (e.target.closest('[data-pf-open]')) { if ($('#todayDlg').open) $('#todayDlg').close(); openPortfolio(); return; }
       if (e.target.closest('[data-heat]')) { if ($('#todayDlg').open) $('#todayDlg').close(); openHeat(); return; }
       if (e.target.closest('[data-health]') && !$('#todayDlg').open) {
         renderHealthMenu();
@@ -2468,7 +2508,7 @@ function bindToday() {
 }
 
 // ---------------------------------------------------------------- sector heatmap (S&P 500 and 400)
-const heat = { color: 'chg', universe: 'sp500' };
+const heat = { color: 'chg', universe: 'sp500', view: 'map' };
 Object.assign(heat, store.get('heat', {}));
 /** Squarified treemap: items [{ w }] into the rectangle, returning [{ item, x, y, w, h }]. */
 function squarify(items, x, y, w, h) {
@@ -2526,6 +2566,9 @@ function renderHeat() {
   if (!box || !$('#heatDlg').open) return;
   for (const b of $$('#heatDlg [data-hc]')) b.setAttribute('aria-pressed', String(b.dataset.hc === heat.color));
   for (const b of $$('#heatDlg [data-hu]')) b.setAttribute('aria-pressed', String(b.dataset.hu === heat.universe));
+  for (const b of $$('#heatDlg [data-hv]')) b.setAttribute('aria-pressed', String(b.dataset.hv === heat.view));
+  $('#heatDlg').classList.toggle('groups', heat.view === 'groups');
+  if (heat.view === 'groups') { renderGroups(box); return; }
   const lists = state.indexLists.filter((l) => heat.universe === 'both' || l.id === 'index:' + heat.universe);
   const codes = [...new Set(lists.flatMap((l) => l.codes))];
   if (!codes.length || !rsScores?.stats) { box.innerHTML = '<div class="heat-empty">Loading the index members and their figures…</div>'; return; }
@@ -2572,6 +2615,22 @@ function renderHeat() {
     ? `RS Rating, 1 to 99 (green leads, red lags), as of the close ${asOf}. Tiles sized by market value.`
     : `${marketStatus('us').open ? 'Today’s change where a quote is fresh, otherwise the last session' : `Change in the last session (${asOf})`}. Tiles sized by market value; colour runs to ±3%.`;
 }
+/** The groups ranked: rank, group, sector, stocks, average RS, the day's change, the three strongest members. */
+function renderGroups(box) {
+  const list = groupRanks();
+  if (!list.length) { box.innerHTML = '<div class="heat-empty">Loading the groups…</div>'; return; }
+  box.innerHTML = `<div class="grp-scroll"><table class="grp-table"><thead><tr><th>#</th><th>Group</th><th>Stocks</th><th title="The members' average RS score, as a 1-99 rank among the groups">Group RS</th><th>Day</th><th>Strongest</th></tr></thead><tbody>
+    ${list.map((g) => {
+      const top = [...g.codes].sort((a, b) => (rsScores.scores[ticker(b)] ?? 0) - (rsScores.scores[ticker(a)] ?? 0)).slice(0, 3);
+      const cls = g.pct >= 80 ? 'up' : g.pct < 40 ? 'down' : '';
+      return `<tr data-group="${esc(g.name)}"><td class="grp-n">${g.rank}</td><td><b>${esc(g.name)}</b><small>${esc(g.sector)}</small></td><td class="num">${g.codes.length}</td>
+        <td><span class="wl-rs ${cls}">${g.pct}</span></td><td class="num ${dirClass(g.day)}">${g.day == null ? '—' : fmtPct(g.day)}</td>
+        <td class="grp-top">${top.map((c) => `<span>${esc(ticker(c))}<i>${rsRating(c, null)?.rating ?? ''}</i></span>`).join('')}</td></tr>`;
+    }).join('')}
+  </tbody></table></div>`;
+  $('#heatNote').textContent = `${list.length} industry groups (GICS sub-industries) of the S&P 500 and 400, ranked by their members' average RS score, as of ${rsScores?.asOf ? fmtDate(rsScores.asOf) : ''}. Click a group for its stocks.`;
+}
+
 function openHeat() {
   const d = $('#heatDlg');
   if (!d.open) d.showModal();
@@ -2581,13 +2640,17 @@ function openHeat() {
 function bindHeat() {
   $('#heatBtn').addEventListener('click', openHeat);
   $('#cmdBtn').addEventListener('click', () => openPalette());
+  $('#details').addEventListener('click', (e) => { const g = e.target.closest('[data-group]'); if (g) openGroup(g.dataset.group); });
   $('#heatClose').addEventListener('click', () => $('#heatDlg').close());
   $('#heatDlg').addEventListener('click', (e) => {
     if (e.target === e.currentTarget) { e.currentTarget.close(); return; }
     const hc = e.target.closest('[data-hc]');
     const hu = e.target.closest('[data-hu]');
-    if (hc || hu) {
-      if (hc) heat.color = hc.dataset.hc; else heat.universe = hu.dataset.hu;
+    const hv = e.target.closest('[data-hv]');
+    const grp = e.target.closest('tr[data-group]');
+    if (grp) { $('#heatDlg').close(); openGroup(grp.dataset.group); return; }
+    if (hc || hu || hv) {
+      if (hc) heat.color = hc.dataset.hc; else if (hu) heat.universe = hu.dataset.hu; else heat.view = hv.dataset.hv;
       store.set('heat', heat);
       renderHeat();
       return;
@@ -2872,6 +2935,8 @@ function paletteCommands() {
   for (const l of lists) add('List', `Open list: ${l.name}`, () => { if (state.lists.active !== l.id) $('#wlRows').scrollTop = 0; state.lists.active = l.id; saveLists(); if (l.ext) state.sort = { key: 'extc', dir: -1 }; renderWatchlist(); pollQuotes(); document.dispatchEvent(new CustomEvent('chartdesk:list')); }, `${l.codes.length}`);
   if (state.book) add('Open', 'Today', () => { if (isPhone()) document.querySelector('.m-tabbar [data-tab="today"]')?.click(); else $('#todayBtn').click(); });
   if (state.indexLists.length) add('Open', 'Sector heatmap', () => openHeat());
+  if (state.indexLists.length) add('Open', 'Industry groups ranked by RS', () => { heat.view = 'groups'; openHeat(); });
+  if (state.book) add('Open', 'Portfolio analytics', () => openPortfolio());
   add('Open', 'Settings', () => openSettings());
   add('Chart', 'Reset the chart', () => resetChart(), 'Alt R');
   add('Chart', `${settings.compare ? 'Stop comparing with' : 'Compare with'} ${ticker(benchCode())}`, () => $('#cmpBtn').click());
@@ -2992,6 +3057,182 @@ function bindPalette() {
   $('#cmdDlg').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 }
 
+// ---------------------------------------------------------------- industry groups (GICS sub-industries) by RS
+const groupOf = {}; // code -> GICS sub-industry (Wikipedia's member tables)
+let groupMemo = null;
+/** Every group of the S&P 500 and 400, ranked by its members' average RS score: [{ name, sector, codes, avg, rank, pct, day }] */
+function groupRanks() {
+  if (!rsScores?.scores || !state.indexLists.length) return [];
+  const key = `${rsScores.asOf}|${state.indexLists.map((l) => l.codes.length).join(',')}`;
+  if (groupMemo?.key === key) return groupMemo.list;
+  const by = new Map();
+  for (const l of state.indexLists) {
+    for (const c of l.codes) {
+      const g = groupOf[c];
+      if (!g) continue;
+      if (!by.has(g)) by.set(g, { name: g, sector: sectorOf[c] || '', codes: new Set() });
+      by.get(g).codes.add(c);
+    }
+  }
+  const list = [];
+  for (const g of by.values()) {
+    const scored = [...g.codes].map((c) => rsScores.scores[ticker(c)]).filter((v) => v != null);
+    if (!scored.length) continue;
+    const days = [...g.codes].map((c) => rsScores.stats?.[ticker(c)]?.[8]).filter((v) => v != null);
+    list.push({ ...g, codes: [...g.codes], avg: scored.reduce((a, b) => a + b, 0) / scored.length, day: days.length ? days.reduce((a, b) => a + b, 0) / days.length : null });
+  }
+  list.sort((a, b) => b.avg - a.avg);
+  list.forEach((g, i) => { g.rank = i + 1; g.pct = Math.round(99 - (98 * i) / Math.max(1, list.length - 1)); });
+  groupMemo = { key, list };
+  return list;
+}
+const groupInfo = (code) => groupRanks().find((g) => g.name === groupOf[code]) || null;
+/** A group as a list of its members (both indexes), strongest RS first. */
+function openGroup(name) {
+  const g = groupRanks().find((x) => x.name === name);
+  if (!g) return;
+  state.groupList = { id: 'group:' + name, name, codes: [...g.codes], readonly: true, follows: `the ${name} group (S&P 500 and 400)` };
+  state.lists.active = state.groupList.id;
+  saveLists();
+  state.sort = { key: 'rs', dir: -1 };
+  $('#wlRows').scrollTop = 0;
+  renderWatchlist();
+  pollQuotes();
+  document.dispatchEvent(new CustomEvent('chartdesk:list'));
+}
+function groupLine(code) {
+  const g = groupInfo(code);
+  if (!g) return groupOf[code] ? `<div class="dt-grp">${esc(groupOf[code])}</div>` : '';
+  const n = groupRanks().length;
+  const cls = g.pct >= 80 ? 'up' : g.pct < 40 ? 'down' : '';
+  return `<button class="dt-grp" data-group="${esc(g.name)}" title="Industry groups ranked by their members' average RS score (S&amp;P 500 and 400). Click for the group's stocks.">${esc(g.name)} <span class="grp-rank ${cls}">group #${g.rank} of ${n}</span></button>`;
+}
+
+// ---------------------------------------------------------------- portfolio analytics
+let pf = null; // { results: { key: replay result }, groups: [{ key, name }] }
+let pfTab = store.get('pfTab', 'all');
+let pfChart = null;
+async function openPortfolio() {
+  const d = $('#pfDlg');
+  if (!d.open) d.showModal();
+  if (!pf) await loadPortfolio();
+  renderPortfolio();
+}
+/** Each traded stock's daily closes since the books began (and SPY's), then every book replayed. */
+async function loadPortfolio() {
+  const prov = state.provider;
+  if (prov?.kind !== 'eodhd' || !state.book) return;
+  const books = state.book.books;
+  const firstT = Math.min(...books.flatMap((b) => b.timeline.map((e) => e.t)));
+  if (!Number.isFinite(firstT)) { pf = { empty: true }; return; }
+  const from = new Date((firstT - 7 * 86400) * 1000).toISOString().slice(0, 10);
+  const tickers = [...new Set(books.flatMap((b) => b.timeline.map((e) => e.ticker)))];
+  $('#pfBody').innerHTML = `<div class="heat-empty">Loading ${tickers.length} stocks' prices since ${esc(fmtDate(from))}…</div>`;
+  const rows = new Map();
+  const queue = [...tickers];
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    while (queue.length) {
+      const t = queue.shift();
+      try { const r = await prov.since(codeOf(t), from); rows.set(t, r); noteSplits(codeOf(t), r, { quiet: true }); } catch { /* valued at cost */ }
+    }
+  }));
+  const spyRows = await prov.since(benchCode(), from).catch(() => null);
+  if (!spyRows?.length) { pf = { error: `${ticker(benchCode())}'s prices didn't load.` }; return; }
+  const days = spyRows.map((r) => ({ time: r.time, date: new Date(r.time * 1000).toISOString().slice(0, 10) }));
+  const spy = { open: spyRows.map((r) => r.open), close: spyRows.map((r) => r.close) };
+  // each stock's close on each day (split-adjusted, the last one carried over a missing day)
+  const closes = new Map();
+  for (const [t, r] of rows) {
+    const adj = splitAdjusted(r);
+    const byDay = new Map(adj.map((x) => [x.time, x.close]));
+    let last = null;
+    closes.set(t, days.map((d) => { const c = byDay.get(d.time); if (c != null) last = c; return last; }));
+  }
+  const priceOf = (t, i) => closes.get(t)?.[i] ?? null;
+  const live = state.book.books; // read again after the splits found above
+  const results = {};
+  for (const b of live) results[b.id] = replay(b, days, priceOf, spy);
+  const monthly = live.filter((b) => b.kind === 'monthly');
+  results.all = combine(live.map((b) => results[b.id]));
+  if (monthly.length > 1) results.monthly = combine(monthly.map((b) => results[b.id]));
+  const groups = [{ key: 'all', name: 'All books' }, ...(results.monthly ? [{ key: 'monthly', name: 'Monthly total' }] : []), ...live.map((b) => ({ key: b.id, name: b.label }))];
+  pf = { results, groups, asOf: days[days.length - 1].time, books: live };
+}
+function renderPortfolio() {
+  const body = $('#pfBody');
+  if (!pf) return;
+  if (pf.error || pf.empty) { body.innerHTML = `<div class="heat-empty">${esc(pf.error || 'No fills in your books yet.')}</div>`; return; }
+  if (!pf.groups.some((g) => g.key === pfTab)) pfTab = 'all';
+  $('#pfTabs').innerHTML = pf.groups.map((g) => `<button data-pf="${esc(g.key)}" aria-pressed="${g.key === pfTab}">${esc(g.name)}</button>`).join('');
+  const s = stats(pf.results[pfTab]);
+  if (!s) { body.innerHTML = '<div class="heat-empty">Not enough history for this book yet.</div>'; return; }
+  const money = (v) => `${v < 0 ? '−' : ''}$${Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+  const stat = (k, v, cls = '', title = '') => `<div class="pf-stat"${title ? ` title="${esc(title)}"` : ''}><span>${k}</span><b class="${cls}">${v}</b></div>`;
+  const pl = s.value - s.start;
+  // exposure by sector: open positions at the last close
+  const bySector = new Map();
+  for (const o of s.open) {
+    const sec = sectorOf[codeOf(o.ticker)] || 'Other';
+    bySector.set(sec, (bySector.get(sec) || 0) + o.value);
+  }
+  const invested = [...bySector.values()].reduce((a, b) => a + b, 0);
+  const sectors = [...bySector.entries()].sort((a, b) => b[1] - a[1]);
+  body.innerHTML = `
+    <div class="pf-head ${pl >= 0 ? 'win' : 'loss'}"><div><b>${money(s.value)}</b><span>${pl >= 0 ? '+' : '−'}$${Math.abs(pl).toLocaleString('en-US', { maximumFractionDigits: 0 })} · ${fmtPct(s.ret)} since ${esc(fmtDate(s.first))}</span></div>
+      <div class="pf-vs ${dirClass(s.vs)}">${s.vs >= 0 ? 'Ahead of' : 'Behind'} ${esc(ticker(benchCode()))} by ${Math.abs(s.vs).toFixed(2)} pts<span>${esc(ticker(benchCode()))} ${fmtPct(s.spyRet)}, the same cash at the open of the first day</span></div></div>
+    <div class="pf-chart" id="pfChart"></div>
+    <div class="pf-stats">
+      ${stat('Max drawdown', fmtPct(s.maxDD), s.maxDD < -10 ? 'down' : '', 'The largest fall from a high in the book’s return')}
+      ${stat('Closed trades', String(s.closed))}
+      ${stat('Win rate', s.winRate == null ? '—' : `${s.winRate.toFixed(0)}%`, s.winRate == null ? '' : s.winRate >= 50 ? 'up' : 'down')}
+      ${stat('Average win', s.avgWin == null ? '—' : fmtPct(s.avgWin), 'up')}
+      ${stat('Average loss', s.avgLoss == null ? '—' : fmtPct(s.avgLoss), 'down')}
+      ${stat('Profit factor', s.profitFactor == null ? '—' : s.profitFactor.toFixed(2), s.profitFactor == null ? '' : s.profitFactor >= 1 ? 'up' : 'down', 'Gross gains over gross losses on closed trades')}
+      ${stat('Open positions', String(s.open.length))}
+      ${stat('Invested', s.value > 0 ? `${((invested / s.value) * 100).toFixed(0)}%` : '—', '', 'Open positions as a share of the book (the rest is cash)')}
+    </div>
+    <div class="pf-cols">
+      <div><div class="td-sec">Exposure by sector</div>
+        ${sectors.length ? sectors.map(([name, v]) => `<div class="pf-bar"><span>${esc(name)}</span><i><b style="width:${((v / invested) * 100).toFixed(1)}%"></b></i><em>${((v / invested) * 100).toFixed(0)}%</em></div>`).join('') : '<p class="td-empty">No open positions.</p>'}</div>
+      <div><div class="td-sec">Recent closed trades</div>
+        ${s.trades.length ? `<div class="td-list">${s.trades.slice(0, 8).map((t) => `<button class="td-row" data-code="${esc(codeOf(t.ticker))}">${avatar(codeOf(t.ticker))}<span class="td-t"><b>${esc(t.ticker)}</b><small>${esc(fmtWhen(etDay(t.opened), { withTime: false }))} → ${esc(fmtWhen(etDay(t.closed), { withTime: false }))}</small></span><span class="td-v ${dirClass(t.pnl)}">${t.pct == null ? '' : fmtPct(t.pct)}<small>${t.pnl >= 0 ? '+' : '−'}$${Math.abs(t.pnl).toFixed(0)}</small></span></button>`).join('')}</div>` : '<p class="td-empty">No closed trades yet.</p>'}</div>
+    </div>
+    <p class="td-note">Replayed from the ledger, valued at each day's close (as of ${esc(fmtWhen(pf.asOf, { withTime: false }))}). The start is the cash before the first fill; ${esc(ticker(benchCode()))} gets the same cash at the open of the first day. A group adds each book's cash and ${esc(ticker(benchCode()))} on its own first day.</p>`;
+  drawPfChart(s);
+}
+function drawPfChart(s) {
+  const host = $('#pfChart');
+  if (!host || !LC) return;
+  readTheme();
+  pfChart?.remove();
+  pfChart = LC.createChart(host, {
+    autoSize: true,
+    layout: { background: { type: LC.ColorType.Solid, color: 'transparent' }, textColor: TH.muted, fontSize: 11, fontFamily: TH.fontNum, attributionLogo: false },
+    grid: { vertLines: { visible: false }, horzLines: { color: TH.grid } },
+    rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false, fixLeftEdge: true, fixRightEdge: true },
+    crosshair: { horzLine: { labelBackgroundColor: TH.text }, vertLine: { labelBackgroundColor: TH.text } },
+    handleScroll: false, handleScale: false,
+  });
+  const pct = { type: 'custom', formatter: (v) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}%`, minMove: 0.01 };
+  const book = pfChart.addSeries(LC.AreaSeries ?? LC.LineSeries, { lineColor: TH.accent, color: TH.accent, topColor: withAlpha(TH.accent, 0.22), bottomColor: withAlpha(TH.accent, 0.02), lineWidth: 2, priceFormat: pct, title: 'Book' });
+  const spy = pfChart.addSeries(LC.LineSeries, { color: TH.bench, lineWidth: 1.5, lineStyle: LC.LineStyle.Dashed, priceFormat: pct, title: ticker(benchCode()) });
+  book.setData(s.series.map((x) => ({ time: x.time, value: x.ret })));
+  spy.setData(s.series.map((x) => ({ time: x.time, value: x.spy })));
+  book.createPriceLine({ price: 0, color: TH.faint, lineWidth: 1, lineStyle: LC.LineStyle.Dotted, axisLabelVisible: false });
+  pfChart.timeScale().fitContent();
+}
+function bindPortfolio() {
+  $('#pfBtn').addEventListener('click', () => openPortfolio());
+  $('#pfClose').addEventListener('click', () => $('#pfDlg').close());
+  $('#pfDlg').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) { e.currentTarget.close(); return; }
+    const tab = e.target.closest('[data-pf]');
+    if (tab) { pfTab = tab.dataset.pf; store.set('pfTab', pfTab); renderPortfolio(); return; }
+    const row = e.target.closest('[data-code]');
+    if (row) { $('#pfDlg').close(); selectSymbol(row.dataset.code); document.dispatchEvent(new CustomEvent('chartdesk:open')); }
+  });
+}
+
 // ---------------------------------------------------------------- watchlists
 /** What another device changed (or the first pull brought): put it on screen. */
 function applySynced(keys, { initial = false } = {}) {
@@ -3027,11 +3268,12 @@ function loadLists() {
   if (!data?.lists?.length) {
     data = { active: state.provider.defaultLists()[0].id, lists: state.provider.defaultLists() };
   }
-  if (!/^(book|next|index|ext):/.test(String(data.active)) && !data.lists.some((l) => l.id === data.active)) data.active = data.lists[0].id;
+  if (!/^(book|next|index|ext|group):/.test(String(data.active)) && !data.lists.some((l) => l.id === data.active)) data.active = data.lists[0].id;
   state.lists = data;
 }
 const saveLists = () => store.set('lists.' + state.provider.kind, state.lists);
-const activeList = () => state.bookLists?.find((l) => l.id === state.lists.active)
+const activeList = () => (state.groupList?.id === state.lists.active ? state.groupList : null)
+  || state.bookLists?.find((l) => l.id === state.lists.active)
   || state.indexLists?.find((l) => l.id === state.lists.active)
   || state.nextLists?.find((l) => l.id === state.lists.active)
   || state.lists.lists.find((l) => l.id === state.lists.active) || state.lists.lists[0];
@@ -3250,6 +3492,7 @@ function renderDetails() {
   let html = `
     <div class="dt-head">${avatar(code)}<div class="dt-id"><div class="dt-sym">${esc(ticker(code))}</div><div class="dt-name">${esc(m.name)}</div></div></div>
     <div class="dt-ex">${esc([m.exchange === 'US' ? 'US listing' : m.exchange, m.type, m.currency].filter(Boolean).join(' · '))}</div>
+    ${groupLine(code)}
     <div class="dt-price"><span class="dt-big">${fmtNum(price, p)}</span><span class="dt-cur">${esc(m.currency || '')}</span>
       <span class="dt-chg ${dirClass(change)}">${fmtSigned(change, p)}&nbsp; ${fmtPct(changeP)}</span></div>
     <div class="dt-status"><i class="mkt-dot ${st.open ? 'open' : ''}"></i>${esc(statusText)}</div>${extDetail(code)}
@@ -3294,6 +3537,7 @@ function renderDetails() {
     const benchNow = benchRows?.length ? state.quotes.get(benchCode())?.price ?? benchRows[benchRows.length - 1].close : NaN;
     const bt = esc(ticker(benchCode()));
     html += bookHtml(price, p);
+    html += fundHtml(code);
     html += `<div class="dt-block"><div class="perf-h"><div class="dt-lbl">Returns${benchRows ? ` <span class="lbl-note">\u00b7 ${bt} below</span>` : ''}</div>
       <div class="perf-mode" role="group" aria-label="Returns">
         <button data-perf="price" aria-pressed="${mode === 'price'}" title="Price change, adjusted for splits">Price</button>
@@ -3740,6 +3984,7 @@ function bindUI() {
   bindHeat();
   bindPalette();
   bindSplitGrip();
+  bindPortfolio();
   // the phone: pull a list or Today down to refresh
   pullToRefresh($('#wlRows'), () => Promise.all([pollQuotes(), loadExt()]));
   pullToRefresh($('#todayScreenBody'), () => loadToday());

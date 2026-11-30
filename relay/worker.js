@@ -671,7 +671,7 @@ export function parseMembers(text) {
     const m = sym.match(/\{\{[^{}|]*\|\s*([A-Za-z0-9.\-]+)\s*(?:\|[^{}]*)?\}\}/) || sym.match(/\[\[(?:[^|\]]*\|)?([A-Z0-9.\-]+)\]\]/)
       || sym.match(/^([A-Z0-9.\-]+)$/);
     if (!m) continue;
-    out[m[1].toUpperCase().replace(/\./g, '-')] = [plain(cells[1]), plain(cells[2])];
+    out[m[1].toUpperCase().replace(/\./g, '-')] = [plain(cells[1]), plain(cells[2]), cells[3] ? plain(cells[3]) : ''];
   }
   return out;
 }
@@ -681,8 +681,8 @@ async function indexMembers(env, ctx, cors, url) {
   const ix = INDEXES[which];
   if (!ix) return json({ error: 'Unknown index.' }, 404, cors);
   const cache = typeof caches !== 'undefined' ? caches.default : null;
-  const freshKey = new Request(`https://relay.cache/index/${which}`);
-  const keptKey = new Request(`https://relay.cache/index-kept/${which}`);
+  const freshKey = new Request(`https://relay.cache/index2/${which}`);
+  const keptKey = new Request(`https://relay.cache/index2-kept/${which}`);
   const withCors = (res) => { const r = new Response(res.body, res); for (const [k, v] of Object.entries(cors)) r.headers.set(k, v); return r; };
   if (cache && !url.searchParams.has('fresh')) {
     const hit = await cache.match(freshKey);

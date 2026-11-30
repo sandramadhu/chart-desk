@@ -111,3 +111,22 @@ export function pastReports(sec, { eps4 = [], calendar = [], count = 8 } = {}) {
   }
   return out;
 }
+
+/**
+ * Quarterly growth, newest first: [{ end, eps: { val, prev, pct, derived }, rev: { ... } }], each quarter against the
+ * same quarter a year before (from the same SEC figures as the reports above). A year-ago loss has no growth %.
+ */
+export function growth(sec, count = 6) {
+  if (!sec) return [];
+  const eq = quarters(sec.eps, 'USD/shares');
+  const rq = revenueQuarters(sec.revenue);
+  const yoy = (list, end) => {
+    const cur = list.find((x) => x.end === end);
+    if (!cur) return { val: null, prev: null, pct: null };
+    const prev = list.find((x) => Math.abs(ms(x.end) - (ms(end) - 365 * DAY)) <= 20 * DAY);
+    const pct = prev && prev.val > 0 ? ((cur.val - prev.val) / prev.val) * 100 : null;
+    return { val: cur.val, prev: prev?.val ?? null, pct, derived: !!cur.derived };
+  };
+  const ends = [...new Set([...eq, ...rq].map((x) => x.end))].sort();
+  return ends.slice(-count).reverse().map((end) => ({ end, eps: yoy(eq, end), rev: yoy(rq, end) }));
+}
