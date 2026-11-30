@@ -1058,7 +1058,7 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
   --bg: #faf9f6; --surface: #faf9f6; --surface-2: #f1efea; --surface-3: #e8e5df; --line: #ebe8e2; --line-strong: #d8d4cc;
   --text: #1a1b1e; --muted: #5d6169; --faint: #6f737b; --grid: #f1efea; --crosshair: #9a9ea6;
   --up: #1d8a5b; --down: #c9472d; --amber: #b8730a; --own: #a86a00; --on-own: #ffffff;
-  --accent: #3d6fd6; --accent-soft: #e7eefb; --on-accent: #ffffff; --ma1: #4a63d9; --ma2: #7b55c9; --volma: #7387d9; --bench: #c77a1a;
+  --accent: #3d6fd6; --accent-soft: #e7eefb; --on-accent: #ffffff; --ma1: #4a63d9; --ma2: #c4284d; --volma: #7387d9; --bench: #c77a1a;
   --font-ui: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-num: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --shadow: 0 18px 48px rgba(20, 20, 24, .14), 0 2px 8px rgba(20, 20, 24, .06);
@@ -1069,7 +1069,7 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
     --bg: #0e0f11; --surface: #0e0f11; --surface-2: #16181b; --surface-3: #1c1f23; --line: #1a1c20; --line-strong: #2a2d32;
     --text: #ecedee; --muted: #9a9ea6; --faint: #7c818a; --grid: #141619; --crosshair: #5c6068;
     --up: #4cc38a; --down: #f0795b; --amber: #f0a35b; --own: #e8b45a; --on-own: #1a1408;
-    --accent: #7aa7f0; --accent-soft: #1a2333; --on-accent: #0a1020; --ma1: #9db4ff; --ma2: #a98bdb; --volma: #7f93cc; --bench: #e0a050;
+    --accent: #7aa7f0; --accent-soft: #1a2333; --on-accent: #0a1020; --ma1: #9db4ff; --ma2: #f0506e; --volma: #7f93cc; --bench: #e0a050;
     --shadow: 0 24px 60px rgba(0, 0, 0, .55), 0 2px 10px rgba(0, 0, 0, .4);
   }
 }
@@ -1077,7 +1077,7 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
   --bg: #0e0f11; --surface: #0e0f11; --surface-2: #16181b; --surface-3: #1c1f23; --line: #1a1c20; --line-strong: #2a2d32;
   --text: #ecedee; --muted: #9a9ea6; --faint: #7c818a; --grid: #141619; --crosshair: #5c6068;
   --up: #4cc38a; --down: #f0795b; --amber: #f0a35b; --own: #e8b45a; --on-own: #1a1408;
-  --accent: #7aa7f0; --accent-soft: #1a2333; --on-accent: #0a1020; --ma1: #9db4ff; --ma2: #a98bdb; --volma: #7f93cc; --bench: #e0a050;
+  --accent: #7aa7f0; --accent-soft: #1a2333; --on-accent: #0a1020; --ma1: #9db4ff; --ma2: #f0506e; --volma: #7f93cc; --bench: #e0a050;
   --shadow: 0 24px 60px rgba(0, 0, 0, .55), 0 2px 10px rgba(0, 0, 0, .4);
 }
 :root[data-look="studio"] body { font-feature-settings: 'tnum' 1, 'cv11' 1; letter-spacing: -.003em; }
@@ -1124,6 +1124,53 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
 @media (max-width: 640px) { #dtBtn { display: none !important; } }
 @keyframes dt-in { from { transform: translateX(28px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { :root[data-look="studio"] .app.dt-open #details { animation: none; } }
+
+/* ---------- Studio: the morning brief ---------- */
+.br-date { font-size: 13px; color: var(--muted); }
+.br-head { margin: 10px 0 26px; font: 300 30px/1.3 var(--font-ui); letter-spacing: -.01em; color: var(--text); max-width: 900px; text-wrap: pretty; }
+.today-body h2.br-head { margin: 10px 0 26px; font: 300 30px/1.3 var(--font-ui); letter-spacing: -.01em; color: var(--text); }
+.br-head em { font-style: normal; }
+.br-status.up .mh-dot { background: var(--up); } .br-status.down .mh-dot { background: var(--down); } .br-status.warn .mh-dot { background: var(--amber); }
+.br-head .up { color: var(--up); } .br-head .down { color: var(--down); } .br-head .warn { color: var(--amber); } .br-head .own { color: var(--own); }
+.br-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.br-card { background: var(--surface-2); border-radius: 16px; padding: 20px 22px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.br-card h3, .br-sec { margin: 0; font-size: 11px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.br-card dl { margin: 0; display: flex; flex-direction: column; gap: 9px; font-size: 13px; }
+.br-card dl div { display: flex; justify-content: space-between; gap: 10px; }
+.br-card dl div.total { border-top: 1px solid var(--line-strong); padding-top: 8px; }
+.br-card dt { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.br-card dd { margin: 0; text-align: right; }
+.br-card dd.up { color: var(--up); } .br-card dd.down { color: var(--down); }
+.br-card dd.br-spy { color: var(--faint); min-width: 84px; }
+.br-card dl div dd:first-of-type { margin-left: auto; }
+.br-status { align-self: flex-start; display: inline-flex; align-items: center; gap: 9px; padding: 0; border: 0; background: none; color: var(--text); font: 400 19px var(--font-ui); cursor: pointer; }
+.br-status .mh-dot { width: 8px; height: 8px; }
+.br-big { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.br-big b { font: 300 28px/1 var(--font-num); } .br-big b.up { color: var(--up); } .br-big b.down { color: var(--down); }
+.br-big span, .br-today { font-size: 12px; color: var(--muted); }
+.br-today.up { color: var(--up); } .br-today.down { color: var(--down); }
+.br-pick { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 0 -10px; padding: 9px 10px; border: 0; border-radius: 10px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.br-pick:hover { background: var(--surface-3); }
+.br-pick span { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.br-pick b { font-size: 15px; font-weight: 500; }
+.br-pick small { font-size: 12px; color: var(--muted); }
+.br-gap { align-items: flex-end; text-align: right; }
+.br-gap b { color: var(--own); font-weight: 400; }
+.br-sec { margin: 28px 0 12px; }
+.br-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.br-chip { padding: 8px 13px; border: 0; border-radius: 999px; background: var(--surface-2); color: var(--muted); font: 13px var(--font-ui); cursor: pointer; }
+.br-chip:hover { background: var(--surface-3); color: var(--text); }
+.br-chip b { color: var(--text); font-weight: 500; }
+.br-chip .up { color: var(--up); } .br-chip .down { color: var(--down); } .br-chip .warn { color: var(--amber); }
+.br-empty { margin: 0; font-size: 13px; color: var(--muted); }
+.br-links { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 22px; }
+.br-links .td-link { flex: 1 1 200px; }
+:root[data-look="studio"] .dlg-today { width: min(1120px, 94vw); max-height: 90vh; }
+:root[data-look="studio"] .dlg-today .today-body { padding: 8px 28px 24px; }
+@media (max-width: 900px) { .br-cards { grid-template-columns: minmax(0, 1fr); } .today-body h2.br-head { font-size: 24px; } }
+
+/* ---------- Studio on a phone: the peek and the details sheet ---------- */
+.m-peek, .m-dgrab, .m-dscrim { display: none; }
 
 /* ---------- accent colours (blue is the default) ---------- */
 :root[data-accent="violet"] { --accent: #6d3fe0; --accent-soft: #efe9fd; --ma1: #6d3fe0; --volma: #7d55e6; }

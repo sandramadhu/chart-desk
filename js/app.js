@@ -379,6 +379,46 @@ function costGap(cost) {
   const g = (last.close / cost - 1) * 100;
   return `<span class="bk-g ${dirClass(g)}">${fmtPct(g)}</span>`;
 }
+/** Studio on a phone: the peek under the chart (your position, RS, group); pull it up for the details as a sheet. */
+function renderPeek() {
+  const el = $('#mPeek');
+  if (!el) return;
+  const code = state.code;
+  const last = state.bars.at(-1);
+  const hs = holdingsOf(state.book, code);
+  let gain = null;
+  if (hs.length && last) {
+    let cost = 0;
+    let sh = 0;
+    for (const { lot } of hs) if (lot.avg) { cost += lot.avg * lot.shares; sh += lot.shares; }
+    if (sh > 0) gain = (last.close / (cost / sh) - 1) * 100;
+  }
+  const r = code ? rsRating(code) : null;
+  const g = code ? groupInfo(code) : null;
+  const e = code ? state.earnings.get(code) : null;
+  const ed = e ? daysUntil(e.date) : -1;
+  el.innerHTML = `<i class="m-peek-grab"></i><div class="m-peek-row">
+    <div><small>Position</small><b class="${gain == null ? 'mute' : dirClass(gain)}">${gain == null ? (hs.length ? 'Held' : 'Not held') : fmtPct(gain)}</b></div>
+    <div><small>RS</small><b>${r?.rating ?? '—'}${r && rsFading(code, r) != null ? ' <span class="warn">fading</span>' : ''}</b></div>
+    <div><small>${ed >= 0 && ed <= 21 ? 'Earnings' : 'Group'}</small><b>${ed >= 0 && ed <= 21 ? (ed === 0 ? 'Today' : `${ed} days`) : g ? `#${g.rank}` : '—'}</b></div></div>`;
+}
+function setPhoneSheet(on) {
+  $('#app').classList.toggle('m-dsheet', !!on);
+  if (on) renderDetails();
+}
+function bindPhoneSheet() {
+  const peek = $('#mPeek');
+  const grab = $('#mDGrab');
+  let y0 = null;
+  const start = (e) => { y0 = e.touches[0].clientY; };
+  peek.addEventListener('click', () => setPhoneSheet(true));
+  peek.addEventListener('touchstart', start, { passive: true });
+  peek.addEventListener('touchend', (e) => { if (y0 != null && e.changedTouches[0].clientY - y0 < -24) setPhoneSheet(true); y0 = null; });
+  grab.addEventListener('touchstart', start, { passive: true });
+  grab.addEventListener('touchend', (e) => { if (y0 != null && e.changedTouches[0].clientY - y0 > 30) setPhoneSheet(false); y0 = null; });
+  grab.addEventListener('click', () => setPhoneSheet(false));
+  $('#mDScrim').addEventListener('click', () => setPhoneSheet(false));
+}
 /** Studio: the latest price, large, with the day's change. */
 function heroHtml() {
   const bars = state.bars;
@@ -397,6 +437,7 @@ function renderStory() {
   const code = state.code;
   if (!studio() || !bars.length) { el.hidden = true; return; }
   const last = bars[bars.length - 1];
+  renderPeek();
   const key = [code, state.tf, bars.length, last.close, settings.bookLines, !!state.book, rsScores?.asOf, state.earnings.size, Object.keys(groupOf).length].join('|');
   if (key === storyKey) return;
   storyKey = key;
@@ -670,6 +711,7 @@ async function loadRsScores() {
   renderWatchlist();
   renderHealth();
   if (studio() && !state.hovering) renderStory();
+  if (studio() && todayOpen()) renderToday();
 }
 /** The RS score from daily rows on the relay's five dates (for stocks outside the two indexes). */
 function rsScoreFromRows(d) {
@@ -2556,8 +2598,124 @@ function bookFigures(books) {
   const sinceP = start > 0 ? (value / start - 1) * 100 : NaN;
   return { value, today, todayP: value - today > 0 ? (today / (value - today)) * 100 : NaN, start, first, sinceP, spyP, vs: sinceP - spyP, missing };
 }
+// ---------------------------------------------------------------- Studio: the morning brief
+let buyPts = null; // { key, list: [{ code, type, weeks, depth, pivot, gap }] }
+let buyPtsBusy = false;
+/** Leaders (RS 85+, within 15% of the high) in a base, closest to its pivot first. Worked out once a trading day. */
+async function loadBuyPoints() {
+  const prov = state.provider;
+  if (buyPtsBusy || prov?.kind !== 'eodhd' || !rsScores?.scores || !rsScores.stats) return;
+  const key = rsScores.asOf;
+  if (buyPts?.key === key) return;
+  const kept = store.get('buypts', null);
+  if (kept?.key === key) { buyPts = kept; renderToday(); return; }
+  buyPtsBusy = true;
+  try {
+    const cands = Object.entries(rsScores.stats)
+      .filter(([, st]) => st?.[0] > 0 && st[1] > 0 && st[0] / st[1] >= 0.85)
+      .map(([t]) => ({ t, r: rsRating(codeOf(t))?.rating ?? 0 }))
+      .filter((x) => x.r >= 85).sort((a, b) => b.r - a.r).slice(0, 16);
+    const list = [];
+    for (let k = 0; k < cands.length; k += 4) {
+      await Promise.all(cands.slice(k, k + 4).map(async ({ t }) => {
+        const code = codeOf(t);
+        try {
+          const rows = await prov.raw(code, 'd');
+          const bars = buildBars(rows.slice(-420), TIMEFRAMES.D, { kind: 'us', adjusted: true });
+          const b = findBases(bars, 'D').at(-1);
+          const last = bars.at(-1)?.close;
+          if (!b || b.broke || !(last > 0)) return;
+          const gap = (b.pivot / last - 1) * 100;
+          if (gap >= 0 && gap <= 8) list.push({ code, type: b.type, weeks: b.weeks, depth: b.depth, pivot: b.pivot, gap });
+        } catch { /* skip this one */ }
+      }));
+      if (prov !== state.provider) return;
+    }
+    list.sort((a, b) => a.gap - b.gap);
+    buyPts = { key, list: list.slice(0, 5) };
+    store.set('buypts', buyPts);
+  } finally {
+    buyPtsBusy = false;
+  }
+  renderToday();
+}
+/** The brief: one sentence, three cards (the market, your books against SPY, the leaders nearest a buy point), then what's worth a look. */
+function renderBrief(targets) {
+  const open = marketStatus('us').open;
+  const st = healthStatus();
+  const date = new Intl.DateTimeFormat('en-US', { timeZone: tzName(), weekday: 'long', month: 'long', day: 'numeric' }).format(new Date());
+  const books = state.book?.books || [];
+  const all = books.length ? bookFigures(books) : null;
+  const watch = [...(todayData?.weekly || new Map()).entries()].map(([code, x]) => {
+    const price = state.quotes.get(code)?.price;
+    return { code, x, away: Number.isFinite(price) ? (x.stop / price - 1) * 100 : NaN, momOk: x.mad == null || x.spyMad == null ? null : x.mad >= x.spyMad };
+  }).filter((r) => (Number.isFinite(r.away) && r.away > -6) || r.momOk === false);
+  const near = (buyPts?.list || []).filter((x) => x.gap <= 3);
+  // the sentence
+  const said = [];
+  if (st) said.push(`The market is ${{ up: 'in a <em class="up">confirmed uptrend</em>', warn: '<em class="warn">under pressure</em>', down: 'in a <em class="down">correction</em>' }[st.cls]}.`);
+  const then = [];
+  if (all && Number.isFinite(all.vs)) then.push(`Your books are ${all.vs >= 0 ? 'ahead of' : 'behind'} SPY by ${Math.abs(all.vs).toFixed(1)} points`);
+  if (watch.length) then.push(`<em class="own">${watch.length} weekly holding${watch.length === 1 ? ' is' : 's are'} near the stop</em>`);
+  else if (near.length) then.push(`<em class="own">${near.length === 1 ? 'one leader sits' : `${near.length} leaders sit`} within 3% of a buy point</em>`);
+  if (then.length) said.push(`${then.join(', and ')}.`.replace(/^./, (c) => c.toUpperCase()));
+  let h = `<div class="br-date">${esc(date)} · ${open ? 'Market open' : 'Market closed'} <span class="td-fresh" id="todayFresh">${todayAt ? `Updated ${ago(todayAt)}` : ''}</span></div>`;
+  h += `<h2 class="br-head">${said.join(' ') || 'Getting the day ready…'}</h2>`;
+  h += '<div class="br-cards">';
+  // the market
+  const spy = health?.SPY;
+  const b = rsScores?.breadth;
+  const lead = groupRanks()[0];
+  h += `<section class="br-card"><h3>Market</h3>${st ? `<button class="br-status ${st.cls}" data-health><i class="mh-dot"></i>${esc(st.label)}</button>` : '<p class="br-empty">Loading…</p>'}<dl>
+    ${spy?.sma200 ? `<div><dt>S&amp;P 500</dt><dd>${spy.close >= spy.sma50 && spy.close >= spy.sma200 ? 'above its 50 and 200-day' : spy.close >= spy.sma200 ? 'below its 50-day' : 'below its 200-day'}</dd></div>` : ''}
+    ${b?.n ? `<div><dt>Above the 50-day</dt><dd>${Math.round((b.above50 / b.n) * 100)}% of stocks</dd></div>` : ''}
+    ${st ? `<div><dt>Distribution days</dt><dd>${st.dd} in 25 sessions</dd></div>` : ''}
+    ${lead ? `<div><dt>Leading group</dt><dd>${esc(lead.name)}</dd></div>` : ''}</dl></section>`;
+  // your books against SPY
+  if (all) {
+    const groups = books.map((x) => ({ name: x.label, books: [x] }));
+    const monthly = books.filter((x) => x.kind === 'monthly');
+    if (monthly.length > 1) groups.push({ name: 'Monthly total', books: monthly, total: true });
+    const money = (v) => `${v >= 0 ? '+' : '−'}$${Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+    h += `<section class="br-card"><h3>Your books vs SPY</h3>
+      <div class="br-big"><b class="${dirClass(all.sinceP)}">${fmtPct(all.sinceP)}${all.missing ? '<sup>*</sup>' : ''}</b><span>SPY ${fmtPct(all.spyP)} over the same days</span></div>
+      <div class="br-today ${dirClass(all.today)}">${Number.isFinite(all.today) ? `${money(all.today)} ${open ? 'today' : 'last session'}` : ''}</div>
+      <dl>${groups.map((g) => { const f = bookFigures(g.books); return `<div${g.total ? ' class="total"' : ''}><dt>${esc(g.name)}</dt><dd class="${dirClass(f.sinceP)}">${fmtPct(f.sinceP)}</dd><dd class="br-spy">SPY ${fmtPct(f.spyP)}</dd></div>`; }).join('')}</dl></section>`;
+  } else {
+    h += `<section class="br-card"><h3>Your books vs SPY</h3><p class="br-empty">${state.bookError === 'not-configured' ? 'Your books aren’t set up on the relay.' : 'Your books are loading…'}</p></section>`;
+  }
+  // the leaders nearest a buy point
+  const p = (x) => precisionOf(x.code, x.pivot);
+  h += `<section class="br-card"><h3>Closest to a buy point</h3>${buyPts
+    ? (buyPts.list.length ? buyPts.list.slice(0, 3).map((x) => `<button class="br-pick" data-code="${esc(x.code)}"><span><b>${esc(ticker(x.code))}</b><small>${esc(x.type)} · ${x.weeks} weeks · −${Math.round(x.depth)}%</small></span><span class="br-gap"><b>${x.gap.toFixed(1)}% below</b><small>pivot ${fmtNum(x.pivot, p(x))}</small></span></button>`).join('')
+      : '<p class="br-empty">No leader (RS 85+) is within 8% of a base’s pivot.</p>')
+    : '<p class="br-empty">Looking for bases among the leaders…</p>'}</section>`;
+  h += '</div>';
+  // worth a look
+  const chips = [];
+  for (const r of watch) chips.push(`<button class="br-chip" data-code="${esc(r.code)}"><b>${esc(ticker(r.code))}</b> ${Number.isFinite(r.away) ? `${Math.abs(r.away).toFixed(1)}% above the stop` : 'momentum below SPY'}</button>`);
+  const held = holdingCodes();
+  for (const code of held) {
+    const e = state.earnings.get(code);
+    const d = e ? daysUntil(e.date) : -1;
+    if (d >= 0 && d <= 5) chips.push(`<button class="br-chip" data-code="${esc(code)}"><b>${esc(ticker(code))}</b> reports ${d === 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d} days`}${HOUR[e.hour] ? `, ${esc(HOUR[e.hour])}` : ''}</button>`);
+  }
+  const moves = held.map((code) => ({ code, q: state.quotes.get(code) })).filter((r) => Math.abs(r.q?.changeP) >= 2).sort((a, c) => Math.abs(c.q.changeP) - Math.abs(a.q.changeP)).slice(0, 4);
+  for (const r of moves) chips.push(`<button class="br-chip" data-code="${esc(r.code)}"><b>${esc(ticker(r.code))}</b> <span class="${dirClass(r.q.changeP)}">${fmtPct(r.q.changeP)}</span> ${open ? 'today' : 'last session'}</button>`);
+  for (const code of held) {
+    const r = rsRating(code);
+    if (r && rsFading(code, r) != null) chips.push(`<button class="br-chip" data-code="${esc(code)}"><b>${esc(ticker(code))}</b> RS ${r.rating}, <span class="warn">fading</span></button>`);
+  }
+  h += `<h3 class="br-sec">Worth a look</h3>${chips.length ? `<div class="br-chips">${chips.slice(0, 12).join('')}</div>` : '<p class="br-empty">Nothing needs you: no holding is near its stop, reporting soon or moving 2% or more.</p>'}`;
+  h += '<div class="br-links"><button class="td-link" data-pf-open>Portfolio analytics</button><button class="td-link" data-heat>Sector heatmap</button></div>';
+  if (all?.missing) h += `<p class="td-note">* ${all.missing} holding${all.missing === 1 ? ' has' : 's have'} no current price yet: counted at the last close where known, otherwise not at all.</p>`;
+  h += '<p class="td-note">Book returns start from each book’s cash before its first fill, compared with the same cash put into SPY at that day’s open, valued now.</p>';
+  for (const t of targets) t.innerHTML = h;
+  if (!buyPts && rsScores?.scores) loadBuyPoints();
+}
 function renderToday() {
   const targets = [$('#todayBody'), $('#todayScreenBody')].filter(Boolean);
+  if (studio()) { renderBrief(targets); return; }
   const open = marketStatus('us').open;
   const st = healthStatus();
   let h = `<div class="td-date">${esc(new Intl.DateTimeFormat('en-US', { timeZone: tzName(), weekday: 'long', month: 'long', day: 'numeric' }).format(new Date()))} · ${open ? 'Market open' : 'Market closed'} <span class="td-fresh" id="todayFresh">${todayAt ? `Updated ${ago(todayAt)}` : ''}</span></div>`;
@@ -4184,6 +4342,7 @@ function bindUI() {
   bindPalette();
   bindSplitGrip();
   bindPortfolio();
+  bindPhoneSheet();
   $('#dtBtn').addEventListener('click', () => toggleDetails());
   $('#lgStory').addEventListener('click', () => (isPhone() ? document.querySelector('.m-tabbar [data-tab="details"]')?.click() : toggleDetails(true)));
   $('#dtClose').addEventListener('click', () => toggleDetails(false));

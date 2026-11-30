@@ -402,3 +402,32 @@
 }
 
 @media (max-width: 640px) { .split-grip { display: none; } }
+
+/* ---------- Studio on a phone: a peek under the chart, pulled up into the details ---------- */
+@media (max-width: 640px) {
+  :root[data-look="studio"] .app.m-chart .chart-col { grid-template-rows: minmax(0, 1fr) 44px auto; }
+  :root[data-look="studio"] .app.m-chart .m-peek {
+    display: block; width: 100%; padding: 6px var(--m-gutter) 10px; border: 0; border-radius: 18px 18px 0 0;
+    background: var(--surface-2); color: var(--text); font: inherit; text-align: left; touch-action: pan-x;
+  }
+  .m-peek-grab, .m-dgrab::before { display: block; width: 36px; height: 5px; margin: 0 auto 8px; border-radius: 3px; background: var(--line-strong); content: ""; }
+  .m-peek-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .m-peek-row div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .m-peek-row small { font-size: 11px; color: var(--faint); }
+  .m-peek-row b { font: 400 17px var(--font-num); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .m-peek-row b.up { color: var(--up); } .m-peek-row b.down { color: var(--down); } .m-peek-row b.mute { color: var(--muted); }
+  .m-peek-row .warn { font-size: 12px; color: var(--amber); }
+  /* the sheet: the details over the chart, the top of the chart still showing */
+  :root[data-look="studio"] .app.m-chart.m-dsheet .panel {
+    display: flex; position: fixed; left: 0; right: 0; top: 16vh; bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px));
+    z-index: 60; border-radius: 22px 22px 0 0; background: var(--surface-2); box-shadow: var(--shadow);
+    animation: m-up .28s cubic-bezier(.2, .8, .2, 1);
+  }
+  :root[data-look="studio"] .app.m-chart.m-dsheet .wl, :root[data-look="studio"] .app.m-chart.m-dsheet .today-screen, :root[data-look="studio"] .app.m-chart.m-dsheet .split-grip { display: none; }
+  :root[data-look="studio"] .app.m-chart.m-dsheet .details { display: flex; background: transparent; }
+  :root[data-look="studio"] .app.m-chart.m-dsheet .m-dgrab { display: block; flex: none; padding: 10px 0 2px; touch-action: none; }
+  :root[data-look="studio"] .app.m-chart.m-dsheet .m-dscrim { display: block; position: fixed; inset: 0; z-index: 59; background: rgba(0, 0, 0, .35); animation: m-fade .2s; }
+}
+@keyframes m-up { from { transform: translateY(40px); opacity: 0; } }
+@keyframes m-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .app.m-dsheet .panel, .app.m-dsheet .m-dscrim { animation: none !important; } }

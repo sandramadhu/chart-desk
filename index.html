@@ -115,9 +115,11 @@
       <span class="clock" id="clock"></span>
       <button class="btn adj" id="adjBtn" title="Adjust daily prices for dividends and splits">ADJ</button>
     </footer>
+    <button type="button" class="m-peek" id="mPeek" aria-label="Show the details"></button>
   </main>
 
   <aside class="panel" id="panel" aria-label="Watchlist and symbol details">
+    <div class="m-dgrab" id="mDGrab" role="button" aria-label="Close the details"></div>
     <div class="panel-grip" id="panelGrip" role="separator" aria-orientation="vertical" aria-label="Resize the panel (double-click to reset)" tabindex="0"></div>
     <section class="card wl">
       <div class="wl-head">
@@ -150,6 +152,7 @@
     <section class="card today-screen" id="todayScreen"><div class="today-h"><h2>Today</h2></div><div class="today-body" id="todayScreenBody"></div></section>
   </aside>
   <div class="scrim" id="scrim"></div>
+  <div class="m-dscrim" id="mDScrim"></div>
 </div>
 
 <div class="menu" id="listMenu" role="menu" hidden></div>

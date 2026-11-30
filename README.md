@@ -194,6 +194,9 @@ Two chips in the legend (daily and weekly charts; also the palette, and the phon
   base or breakout, RS, its group, earnings soon and your position. Your fills and breakouts sit on one strip under the
   candles (your fills in amber: filled for a buy, a ring for a sale). The list has the panel to itself; Details slides
   in from the right (the Details button, I, or a click on the story; Esc closes it).
+  Today becomes a morning brief: one sentence on the market and your books, three cards (the market, each book against
+  SPY over the same days, the leaders nearest a buy point) and what's worth a look. On the phone, a peek under the chart
+  (your position, RS, group) pulls up into the details as a sheet.
 - **Freshness:** the list says when prices last updated ("Live" while trades stream); Today shows its last refresh.
   On the phone, pull the list or Today down to refresh.
 

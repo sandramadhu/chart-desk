@@ -43,7 +43,7 @@ function setTab(next) {
   if (next === 'more') { openMore(); return; }
   tab = next;
   put('tab', tab);
-  app.classList.remove('m-today', 'm-chart', 'm-list', 'm-details');
+  app.classList.remove('m-today', 'm-chart', 'm-list', 'm-details', 'm-dsheet');
   app.classList.add('m-' + tab);
   for (const b of document.querySelectorAll('.m-tabbar [data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
   // the list draws only the rows on screen: let it measure itself now that it's showing
