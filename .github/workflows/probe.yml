@@ -1,0 +1,19 @@
+# One-off probes of public market data (SNDK's prices; pre/post-market data). Actions > probe > Run workflow.
+name: probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      EODHD_API_KEY: ${{ secrets.EODHD_API_KEY }}
+      FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tools/probe.mjs
