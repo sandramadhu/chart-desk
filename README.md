@@ -148,7 +148,7 @@ phone so it opens quickly; prices and your books always come fresh from the rela
 - **Prices:** EODHD's US extended-hours quote (delayed), through the relay (`/ext`), every 2 minutes before the open
   and after the close for your holdings, the list on screen and the open chart; live trades from Finnhub, where it
   streams them outside the regular session, update them at once.
-- **Shown as:** a `Pre` / `AH` badge beside the ticker in lists, a purple pill in the chart legend, a dashed purple
+- **Shown as:** a purple pill in the chart legend, a dashed purple
   line on the chart at that price, and a block under the price in Details with the move from the regular close and
   the time.
 - **Pre-market movers / After-hours movers** (the list menu, under your books): everything your books hold, sorted

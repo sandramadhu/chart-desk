@@ -2784,7 +2784,7 @@ function renderWatchlist() {
     const st = marketStatus(marketKind(metaOf(code)));
     const note = list.notes?.[code];
     return `<div class="wl-row${code === state.code ? ' sel' : ''}${flash}${note?.dim ? ' dim' : ''}" role="option" aria-selected="${code === state.code}" data-code="${esc(code)}" tabindex="-1" title="${esc(note?.title || metaOf(code).name)}">
-      <span class="wl-sym">${avatar(code)}<span class="wl-tk">${esc(ticker(code))}</span>${note?.badge ? `<span class="wl-badge${note.badgeClass ? ' ' + note.badgeClass : ''}">${esc(note.badge)}</span>` : ''}${earningsBadge(code)}${boBadge(code)}${list.ext ? '' : extBadge(code)}<i class="mkt-dot ${st.open ? 'open' : ''}${isLive(code) ? ' live' : ''}" title="${isLive(code) ? 'Live' : st.open ? 'Market open' : 'Market closed'}"></i></span>
+      <span class="wl-sym">${avatar(code)}<span class="wl-tk">${esc(ticker(code))}</span>${note?.badge ? `<span class="wl-badge${note.badgeClass ? ' ' + note.badgeClass : ''}">${esc(note.badge)}</span>` : ''}${earningsBadge(code)}${boBadge(code)}<i class="mkt-dot ${st.open ? 'open' : ''}${isLive(code) ? ' live' : ''}" title="${isLive(code) ? 'Live' : st.open ? 'Market open' : 'Market closed'}"></i></span>
       ${list.ext ? extCells(code, q, p) : state.scan.view === 'scan' ? scanCells(code) : `${sparkline(code, q)}
       <span class="num last">${q ? `<span class="tick${flash ? (flash.includes('up') ? ' up' : ' down') : ''}">${fmtNum(q.price, p)}</span>` : '<span class="sk sk-num"></span>'}${dayRange(q)}</span>
       <span class="num chgp ${dirClass(q?.change)}" title="${q && Number.isFinite(q.change) ? esc(fmtSigned(q.change, p)) : ''}">${q ? fmtPct(q.changeP) : ''}</span>`}
