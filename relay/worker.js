@@ -82,6 +82,7 @@ export default {
     if (url.pathname === '/index') return indexMembers(env, ctx, cors, url);
     if (url.pathname === '/rs') return rsScores(env, ctx, cors, url);
     if (isPrefs) return prefs(request, env, cors);
+    if (url.pathname === '/ext') return extQuotes(env, ctx, cors, url);
 
     if (!ROUTES.some((r) => r.test(url.pathname))) return json({ error: 'Unknown route.' }, 404, cors);
     const kind = url.pathname.split('/')[2];
@@ -855,3 +856,36 @@ export class Prefs {
   fetch(request) { return prefsOn(this.storage, request); }
 }
 
+
+// ---------------------------------------------------------------- pre-market and after-hours prices
+/**
+ * /ext?s=AAPL,SNDK (US tickers, at most 50): each one's latest extended-hours trade from EODHD's US quote (delayed),
+ * { T: { p, t, v, base, baseDate } } where base is the regular close it moved from. Kept a minute.
+ */
+async function extQuotes(env, ctx, cors, url) {
+  const syms = [...new Set(String(url.searchParams.get('s') || '').split(',').map((x) => x.trim().toUpperCase()).filter((x) => /^[A-Z0-9.\-]{1,12}$/.test(x)))].sort().slice(0, 50);
+  if (!syms.length) return json({}, 200, cors);
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  const key = new Request(`https://relay.cache/ext/${syms.join(',')}`);
+  if (cache) {
+    const hit = await cache.match(key);
+    if (hit) { const r = new Response(hit.body, hit); for (const [k, v] of Object.entries(cors)) r.headers.set(k, v); return r; }
+  }
+  let res;
+  try {
+    res = await fetch(`https://eodhd.com/api/us-quote-delayed?s=${encodeURIComponent(syms.map((x) => x + '.US').join(','))}&fmt=json&api_token=${encodeURIComponent(env.EODHD_API_TOKEN)}`);
+  } catch { return json({ error: "The relay couldn't reach EODHD." }, 502, cors); }
+  if (!res.ok) return json({ error: res.status === 402 || res.status === 403 ? "Your EODHD plan doesn't include extended-hours quotes." : `EODHD answered ${res.status}.` }, 502, cors);
+  const data = (await res.json())?.data || {};
+  const out = {};
+  for (const [code, q] of Object.entries(data)) {
+    const p = Number(q.ethPrice);
+    const base = Number(q.previousClosePrice);
+    if (!(p > 0) || !(base > 0)) continue;
+    out[code.replace(/\.US$/, '')] = { p, t: Number(q.ethTime) || null, v: Number(q.ethVolume) || 0, base, baseDate: String(q.previousCloseDate || '').slice(0, 10) };
+  }
+  const body = new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=60' } });
+  if (cache) ctx?.waitUntil?.(cache.put(key, body.clone()));
+  for (const [k, v] of Object.entries(cors)) body.headers.set(k, v);
+  return body;
+}

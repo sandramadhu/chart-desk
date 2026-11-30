@@ -141,6 +141,20 @@ phone so it opens quickly; prices and your books always come fresh from the rela
 - **List pager on the phone's chart**: `‹ 3 of 42 ›`, following the list and its filters; swipe the chart's top strip
   sideways, or tap the arrows.
 
+## Pre-market and after hours
+
+- **Sessions (ET):** pre-market 4:00-9:30, after hours 16:00-20:00; nights and weekends keep the last session's
+  after-hours price, and during the regular session this morning's pre-market moves stay frozen.
+- **Prices:** EODHD's US extended-hours quote (delayed), through the relay (`/ext`), every 2 minutes before the open
+  and after the close for your holdings, the list on screen and the open chart; live trades from Finnhub, where it
+  streams them outside the regular session, update them at once.
+- **Shown as:** a `Pre` / `AH` badge beside the ticker in lists, a purple pill in the chart legend, a dashed purple
+  line on the chart at that price, and a block under the price in Details with the move from the regular close and
+  the time.
+- **Pre-market movers / After-hours movers** (the list menu, under your books): everything your books hold, sorted
+  by the extended-hours move, biggest gain first, with Ext price, Ext %, Day % and RS. The name follows the session.
+- Extended-hours candles aren't drawn: EODHD's intraday prices aren't in the current plan.
+
 ## Your setup on every device
 
 Settings, watchlists, drawn lines (per symbol), the scanner's filters, recent symbols and the magnet setting are

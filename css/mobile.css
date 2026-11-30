@@ -388,3 +388,15 @@
   .heat-top { flex-wrap: wrap; row-gap: 8px; padding: 10px 12px 8px; }
   .heat { margin: 0 6px; }
 }
+
+/* the movers list on a phone: ticker over company | ext % | ext price over day % | RS */
+@media (max-width: 640px) {
+  .wl-rows.ext .wl-row > .ex-c { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-size: 16px; }
+  .wl-rows.ext .wl-row > .ex-p { grid-column: 3; grid-row: 1; align-self: end; }
+  .wl-rows.ext .wl-row > .ex-d { grid-column: 3; grid-row: 2; align-self: start; font-size: 12px; }
+  .wl-rows.ext .wl-row > .wl-rs { grid-column: 4; grid-row: 1 / span 2; align-self: center; }
+  .wl-cols.ext > [data-sort="extc"] { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+  .wl-cols.ext > [data-sort="extp"] { grid-column: 3; grid-row: 1; justify-self: end; }
+  .wl-cols.ext > [data-sort="chgp"] { grid-column: 3; grid-row: 2; justify-self: end; }
+  .wl-cols.ext > [data-sort="sym"], .wl-cols.ext > [data-sort="rs"] { grid-row: 1 / span 2; align-self: center; }
+}

@@ -347,6 +347,7 @@ function updateLegend(param) {
   const pill = $('#lgStatus');
   pill.textContent = st.open ? (marketKind(m) === 'crypto' ? '24/7' : 'Open') : 'Closed';
   pill.className = 'pill ' + (st.open ? 'pill-open' : 'pill-closed');
+  renderExtLegend();
   renderSourcePill();
 
   if (!bars.length) { $('#lgOhlc').innerHTML = ''; $('#lgMas').innerHTML = ''; $('#volLegend').innerHTML = ''; return; }
@@ -823,6 +824,8 @@ async function loadChart() {
     state.curRows = rows;
     setBars(buildBars(rows, tf, { kind: marketKind(metaOf(code)), adjusted: settings.adj }));
     resetChart(); // every stock or timeframe opens on the reset view: the latest bars, both scales fitted
+    renderExtLine();
+    if (!extShown(code) && extSession() !== 'regular') loadExtOne(code);
     hideMsg();
     renderBookOverlay();
     applyCompare();
@@ -1015,7 +1018,7 @@ function onLiveStatus(st) {
 }
 function onTrade(code, price, volume, t) {
   const kind = marketKind(metaOf(code));
-  if (kind === 'us' && !marketStatus('us').open) return; // bars and changes cover the regular session
+  if (kind === 'us' && !marketStatus('us').open) { extTrade(code, price, t); return; } // bars cover the regular session
   state.liveAt.set(code, Date.now());
   let q = state.quotes.get(code);
   if (!q) {
@@ -1259,6 +1262,10 @@ async function loadBook({ fresh = false } = {}) {
     const all = [...new Set(books.flatMap((b) => Object.keys(b.holdings)))].sort().map(codeOf);
     state.bookLists.push({ id: 'book:all', name: 'All books', codes: all, readonly: true });
   }
+  if (books.length) {
+    const held = [...new Set(books.flatMap((b) => Object.keys(b.holdings)))].sort().map(codeOf);
+    state.bookLists.push({ id: 'ext:books', name: extListName(), codes: held, readonly: true, ext: true, follows: 'your books (pre-market and after-hours moves)' });
+  }
   // The first time the books arrive, open on the first one.
   if (state.bookLists.length && !store.get('books.seen', false)) {
     store.set('books.seen', true);
@@ -1271,6 +1278,7 @@ async function loadBook({ fresh = false } = {}) {
   renderBookOverlay();
   updateLegend(null);
   $('#todayBtn').hidden = !state.book;
+  if (books.length) loadExt(); // the holdings' pre-market and after-hours prices
   $('#heatBtn').hidden = false;
   if (todayOpen()) loadToday();
   if (activeList().readonly) pollQuotes(); else updateLiveCodes();
@@ -2011,15 +2019,21 @@ function renderScanBar(list) {
   if (f.sector && !sectors.includes(f.sector)) f.sector = '';
   sel.value = f.sector;
   sel.classList.toggle('on', !!f.sector);
-  if (scanHeadView !== f.view) {
-    scanHeadView = f.view;
-    $('.wl-cols').innerHTML = f.view === 'scan'
+  const view = list.ext ? 'ext' : f.view;
+  if (scanHeadView !== view) {
+    scanHeadView = view;
+    $('.wl-cols').innerHTML = view === 'ext'
+      ? `<button data-sort="sym">Symbol</button><button data-sort="extp" title="The latest pre-market or after-hours price">Ext price</button><button data-sort="extc" title="Move from the regular close">Ext %</button><button data-sort="chgp" title="The regular session's change">Day %</button><button data-sort="rs" title="RS Rating, 1 to 99">RS</button>`
+      : f.view === 'scan'
       ? '<button data-sort="sym">Symbol</button><button data-sort="offhi" title="% from the 52-week high; the dot is filled when the price is above its 50-day average">Off high</button><button data-sort="adr" title="Average daily range over 20 days">ADR%</button><button data-sort="earn" title="Days to the next earnings report">Earns</button><button data-sort="rs" title="RS Rating, 1 to 99">RS</button>'
       : '<button data-sort="sym">Symbol</button><span class="wl-h-spark" title="The last 20 trading days">20D</span><button data-sort="last">Last</button><button data-sort="chgp">Chg%</button><button data-sort="rs" title="RS Rating, 1 to 99: 12-month relative strength ranked among the S&amp;P 500 and S&amp;P 400">RS</button>';
     for (const h of $$('.wl-cols [data-sort]')) h.dataset.dir = state.sort.key === h.dataset.sort ? (state.sort.dir > 0 ? 'asc' : 'desc') : '';
   }
-  $('#wlRows').classList.toggle('scan', f.view === 'scan');
-  $('.wl-cols').classList.toggle('scan', f.view === 'scan');
+  $('#wlRows').classList.toggle('scan', view !== 'price');
+  $('.wl-cols').classList.toggle('scan', view !== 'price');
+  $('#wlFilter').hidden = !!list.ext;
+  $('#wlRows').classList.toggle('ext', view === 'ext');
+  $('.wl-cols').classList.toggle('ext', view === 'ext');
 }
 function bindScanBar() {
   $('#wlFilter').addEventListener('click', (e) => {
@@ -2573,6 +2587,143 @@ function noteSplits(code, rows, { quiet = false } = {}) {
   updateLegend(null);
 }
 
+// ---------------------------------------------------------------- pre-market and after-hours
+/** The time in New York: weekday, minutes after midnight, and the date. */
+function etParts(ms) {
+  const d = new Date(new Date(ms).toLocaleString('en-US', { timeZone: 'America/New_York' }));
+  const pad = (v) => String(v).padStart(2, '0');
+  return { day: d.getDay(), mins: d.getHours() * 60 + d.getMinutes(), date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` };
+}
+/** 'pre' 4:00-9:30 ET, 'regular' 9:30-16:00, 'post' 16:00-20:00, otherwise 'closed' (nights and weekends). */
+function extSession(ms = Date.now()) {
+  const e = etParts(ms);
+  if (e.day === 0 || e.day === 6) return 'closed';
+  if (e.mins >= 240 && e.mins < 570) return 'pre';
+  if (e.mins >= 570 && e.mins < 960) return 'regular';
+  if (e.mins >= 960 && e.mins < 1200) return 'post';
+  return 'closed';
+}
+const extListName = () => (['pre', 'regular'].includes(extSession()) ? 'Pre-market movers' : 'After-hours movers');
+const ext = new Map(); // ticker -> { kind: 'pre' | 'post', price, pct, time (ms), base, vol }
+let extPre = store.get('extPre', null); // { date, items }: this morning's pre-market, kept through the regular session
+let extTimer = null;
+function extEntry(t, q) {
+  if (!q?.p || !q?.base) return null;
+  const at = q.t || Date.now();
+  const e = etParts(at);
+  const kind = e.mins < 570 ? 'pre' : e.mins >= 960 ? 'post' : null;
+  if (!kind) return null;
+  return { kind, price: q.p, pct: (q.p / q.base - 1) * 100, time: at, base: q.base, vol: q.v || 0, date: e.date };
+}
+/** What to show now: pre-market moves before the open and (frozen) during the session; after-hours after the close. */
+function extShown(code) {
+  const t = tickerOf(code);
+  if (!t) return null;
+  const s = extSession();
+  const today = etParts(Date.now()).date;
+  if (s === 'pre' || s === 'regular') {
+    const e = ext.get(t);
+    if (e?.kind === 'pre' && e.date === today) return e;
+    return extPre?.date === today ? extPre.items[t] || null : null;
+  }
+  const e = ext.get(t);
+  return e?.kind === 'post' ? e : null;
+}
+/** Every two minutes before the open and after the close (once an hour at night): your holdings, the list, the chart. */
+async function loadExt() {
+  clearTimeout(extTimer);
+  const prov = state.provider;
+  if (prov?.kind !== 'eodhd') return;
+  const s = extSession();
+  const holdings = (state.book?.books || []).flatMap((b) => Object.keys(b.holdings));
+  const rows = (isBig() ? state.visibleCodes : activeList().codes).map(tickerOf).filter(Boolean);
+  const want = [...new Set([...holdings, ...rows, tickerOf(state.code)].filter(Boolean))];
+  const needPre = s === 'regular' && extPre?.date !== etParts(Date.now()).date;
+  if (want.length && (s !== 'regular' || needPre)) {
+    for (let i = 0; i < want.length; i += 50) {
+      try {
+        const r = await prov.get('/ext', { s: want.slice(i, i + 50).join(',') });
+        if (prov !== state.provider) return;
+        for (const [t, q] of Object.entries(r)) { const e = extEntry(t, q); if (e) ext.set(t, e); }
+      } catch { break; }
+    }
+    // keep this morning's pre-market moves for the rest of the day
+    const today = etParts(Date.now()).date;
+    const pre = Object.fromEntries([...ext.entries()].filter(([, e]) => e.kind === 'pre' && e.date === today));
+    if (Object.keys(pre).length) { extPre = { date: today, items: { ...(extPre?.date === today ? extPre.items : {}), ...pre } }; store.set('extPre', extPre); }
+    renderExtAll();
+  }
+  extTimer = setTimeout(loadExt, s === 'pre' || s === 'post' ? 2 * 60e3 : s === 'regular' ? 15 * 60e3 : 60 * 60e3);
+}
+/** A live trade outside the regular session (Finnhub, for streamed symbols): the extended-hours price, at once. */
+let extFlush = null;
+function extTrade(code, price, t) {
+  const tk = tickerOf(code);
+  const s = extSession();
+  if (!tk || (s !== 'pre' && s !== 'post')) return;
+  const old = ext.get(tk);
+  const base = old?.base ?? (s === 'post' ? state.quotes.get(code)?.price : state.quotes.get(code)?.prevClose);
+  if (!(base > 0)) return;
+  const e = etParts(t * 1000);
+  ext.set(tk, { kind: s, price, pct: (price / base - 1) * 100, time: t * 1000, base, vol: (old?.vol || 0), date: e.date });
+  if (!extFlush) extFlush = setTimeout(() => { extFlush = null; renderExtAll(); }, 1000);
+}
+function renderExtAll() {
+  renderWatchlist();
+  renderExtLegend();
+  renderExtLine();
+  if (state.code) renderDetails();
+}
+const extLabel = (e) => (e.kind === 'pre' ? 'Pre' : 'AH');
+const extTime = (e) => fmtWhen(e.time / 1000).split(', ')[1];
+function extBadge(code) {
+  if (extSession() === 'regular') return '';
+  const e = extShown(code);
+  if (!e) return '';
+  return `<span class="wl-ext ${e.pct >= 0 ? 'up' : 'down'}" title="${e.kind === 'pre' ? 'Pre-market' : 'After hours'} ${fmtNum(e.price, precisionOf(code, e.price))} (${fmtPct(e.pct)} from the regular close), ${esc(extTime(e))}">${extLabel(e)} ${fmtPct(e.pct)}</span>`;
+}
+function extCells(code, q, p) {
+  const e = extShown(code);
+  return `<span class="num ex-p">${e ? fmtNum(e.price, precisionOf(code, e.price)) : '—'}</span>
+      <span class="num ex-c ${e ? dirClass(e.pct) : ''}" title="${e ? esc(`${e.kind === 'pre' ? 'Pre-market' : 'After hours'}, ${extTime(e)}${e.vol ? ` · ${fmtVol(e.vol)} shares` : ''}`) : 'No extended-hours trade yet'}"><b>${e ? fmtPct(e.pct) : ''}</b></span>
+      <span class="num ex-d ${dirClass(q?.change)}">${q ? fmtPct(q.changeP) : ''}</span>`;
+}
+function extDetail(code) {
+  const e = extShown(code);
+  if (!e) return '';
+  const frozen = extSession() === 'regular';
+  return `<div class="dt-ext"><span>${e.kind === 'pre' ? 'Pre-market' : 'After hours'}${frozen ? ' (this morning)' : ''}</span><b>${fmtNum(e.price, precisionOf(code, e.price))}</b><span class="${dirClass(e.pct)}">${fmtSigned(e.price - e.base, precisionOf(code, e.price))} ${fmtPct(e.pct)}</span><small>${esc(extTime(e))}${e.vol ? ` · ${esc(fmtVol(e.vol))} sh` : ''}</small></div>`;
+}
+function renderExtLegend() {
+  const el = $('#lgExt');
+  if (!el) return;
+  const e = extSession() === 'regular' ? null : extShown(state.code);
+  el.hidden = !e;
+  if (!e) return;
+  el.className = `pill pill-ext ${e.pct >= 0 ? 'up' : 'down'}`;
+  el.textContent = `${e.kind === 'pre' ? 'Pre' : 'After hours'} ${fmtNum(e.price, precisionOf(state.code, e.price))} ${fmtPct(e.pct)}`;
+  el.title = `${e.kind === 'pre' ? 'Pre-market' : 'After-hours'} price, ${extTime(e)} (EODHD's delayed quote, or a live trade where Finnhub streams it)`;
+}
+let extPriceLine = null;
+function renderExtLine() {
+  if (!candles) return;
+  if (extPriceLine) { candles.removePriceLine(extPriceLine); extPriceLine = null; }
+  const e = extSession() === 'regular' ? null : extShown(state.code);
+  if (!e) return;
+  extPriceLine = candles.createPriceLine({ price: e.price, color: '#7c4dff', lineWidth: 1, lineStyle: LC.LineStyle.Dashed, axisLabelVisible: true, axisLabelColor: '#7c4dff', axisLabelTextColor: '#ffffff' });
+}
+
+/** One symbol's extended-hours price (a chart opened that isn't in the lists already fetched). */
+async function loadExtOne(code) {
+  const t = tickerOf(code);
+  if (!t || state.provider?.kind !== 'eodhd') return;
+  try {
+    const r = await state.provider.get('/ext', { s: t });
+    for (const [k, q] of Object.entries(r)) { const e = extEntry(k, q); if (e) ext.set(k, e); }
+    if (code === state.code) { renderExtLegend(); renderExtLine(); renderDetails(); }
+  } catch { /* none */ }
+}
+
 // ---------------------------------------------------------------- watchlists
 /** What another device changed (or the first pull brought): put it on screen. */
 function applySynced(keys, { initial = false } = {}) {
@@ -2588,7 +2739,7 @@ function applySynced(keys, { initial = false } = {}) {
   if (keys.some((k) => k.startsWith('lists.')) && state.lists) {
     const keep = state.lists.active; // the list open on this device stays open
     loadLists();
-    if (/^(book|next|index):/.test(keep) || state.lists.lists.some((l) => l.id === keep)) state.lists.active = keep;
+    if (/^(book|next|index|ext):/.test(keep) || state.lists.lists.some((l) => l.id === keep)) state.lists.active = keep;
   }
   if (keys.includes('drawings.' + state.code)) drawings.setSymbol(state.code);
   renderWatchlist();
@@ -2608,7 +2759,7 @@ function loadLists() {
   if (!data?.lists?.length) {
     data = { active: state.provider.defaultLists()[0].id, lists: state.provider.defaultLists() };
   }
-  if (!/^(book|next|index):/.test(String(data.active)) && !data.lists.some((l) => l.id === data.active)) data.active = data.lists[0].id;
+  if (!/^(book|next|index|ext):/.test(String(data.active)) && !data.lists.some((l) => l.id === data.active)) data.active = data.lists[0].id;
   state.lists = data;
 }
 const saveLists = () => store.set('lists.' + state.provider.kind, state.lists);
@@ -2625,7 +2776,8 @@ function sortedCodes() {
   if (f.above50) codes = codes.filter((c) => scanStats(c).above50 === true);
   if (f.sector) codes = codes.filter((c) => sectorOf[c] === f.sector);
   if (f.bo) codes = codes.filter((c) => breakoutOf(c));
-  const { key, dir } = state.sort;
+  // the movers list: biggest extended-hours gain first, unless another sort is picked
+  const { key, dir } = activeList().ext && !state.sort.key ? { key: 'extc', dir: -1 } : state.sort;
   if (!key) return codes;
   const val = (c) => {
     const q = state.quotes.get(c);
@@ -2634,6 +2786,8 @@ function sortedCodes() {
     if (key === 'offhi') return scanStats(c).offHigh;
     if (key === 'adr') return scanStats(c).adr;
     if (key === 'earn') { const d = scanStats(c).earnDays; return d == null ? null : -d; } // soonest first when descending
+    if (key === 'extc') return extShown(c)?.pct ?? null;
+    if (key === 'extp') return extShown(c)?.price ?? null;
     if (!q) return null;
     return key === 'last' ? q.price : q.changeP;
   };
@@ -2646,6 +2800,7 @@ function sortedCodes() {
 const prevPrice = new Map();
 function renderWatchlist() {
   const list = activeList();
+  if (list.ext) list.name = extListName();
   renderScanBar(list);
   renderPager();
   $('#listName').textContent = list.name;
@@ -2692,8 +2847,8 @@ function renderWatchlist() {
     const st = marketStatus(marketKind(metaOf(code)));
     const note = list.notes?.[code];
     return `<div class="wl-row${code === state.code ? ' sel' : ''}${flash}${note?.dim ? ' dim' : ''}" role="option" aria-selected="${code === state.code}" data-code="${esc(code)}" tabindex="-1" title="${esc(note?.title || metaOf(code).name)}">
-      <span class="wl-sym">${avatar(code)}<span class="wl-tk">${esc(ticker(code))}</span>${note?.badge ? `<span class="wl-badge${note.badgeClass ? ' ' + note.badgeClass : ''}">${esc(note.badge)}</span>` : ''}${earningsBadge(code)}${boBadge(code)}<i class="mkt-dot ${st.open ? 'open' : ''}${isLive(code) ? ' live' : ''}" title="${isLive(code) ? 'Live' : st.open ? 'Market open' : 'Market closed'}"></i></span>
-      ${state.scan.view === 'scan' ? scanCells(code) : `${sparkline(code, q)}
+      <span class="wl-sym">${avatar(code)}<span class="wl-tk">${esc(ticker(code))}</span>${note?.badge ? `<span class="wl-badge${note.badgeClass ? ' ' + note.badgeClass : ''}">${esc(note.badge)}</span>` : ''}${earningsBadge(code)}${boBadge(code)}${list.ext ? '' : extBadge(code)}<i class="mkt-dot ${st.open ? 'open' : ''}${isLive(code) ? ' live' : ''}" title="${isLive(code) ? 'Live' : st.open ? 'Market open' : 'Market closed'}"></i></span>
+      ${list.ext ? extCells(code, q, p) : state.scan.view === 'scan' ? scanCells(code) : `${sparkline(code, q)}
       <span class="num last">${q ? `<span class="tick${flash ? (flash.includes('up') ? ' up' : ' down') : ''}">${fmtNum(q.price, p)}</span>` : '<span class="sk sk-num"></span>'}${dayRange(q)}</span>
       <span class="num chgp ${dirClass(q?.change)}" title="${q && Number.isFinite(q.change) ? esc(fmtSigned(q.change, p)) : ''}">${q ? fmtPct(q.changeP) : ''}</span>`}
       ${rsCell(code)}
@@ -2825,7 +2980,7 @@ function renderDetails() {
     <div class="dt-ex">${esc([m.exchange === 'US' ? 'US listing' : m.exchange, m.type, m.currency].filter(Boolean).join(' · '))}</div>
     <div class="dt-price"><span class="dt-big">${fmtNum(price, p)}</span><span class="dt-cur">${esc(m.currency || '')}</span>
       <span class="dt-chg ${dirClass(change)}">${fmtSigned(change, p)}&nbsp; ${fmtPct(changeP)}</span></div>
-    <div class="dt-status"><i class="mkt-dot ${st.open ? 'open' : ''}"></i>${esc(statusText)}</div>
+    <div class="dt-status"><i class="mkt-dot ${st.open ? 'open' : ''}"></i>${esc(statusText)}</div>${extDetail(code)}
     ${updated ? `<div class="dt-upd">${liveQuote ? 'Last quote' : 'Last close'} ${esc(fmtWhen(updated, { withTime: !!liveQuote }))}</div>` : ''}
     ${earningsLine(code)}`;
 
@@ -3060,6 +3215,7 @@ $('#listMenu').addEventListener('click', (e) => {
   if (!b) return;
   if (b.dataset.list) {
     if (state.lists.active !== b.dataset.list) $('#wlRows').scrollTop = 0;
+    if (b.dataset.list === 'ext:books') { state.sort = { key: 'extc', dir: -1 }; loadExt(); }
     state.lists.active = b.dataset.list;
     saveLists();
     closeMenu();
@@ -3560,6 +3716,7 @@ async function startProvider() {
   loadIndexes();
   loadRsScores();
   loadHealth();
+  loadExt();
 }
 
 /** The deployed site's config.json names its relay, so you only enter the access key. */

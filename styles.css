@@ -985,3 +985,16 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
 .td-link span { color: var(--muted); font-weight: 400; font-size: 12px; }
 
 .ft-split { display: block; color: var(--faint); font-size: 11px; margin-top: 1px; }
+
+/* ---------- pre-market and after-hours ---------- */
+.wl-ext { font-size: 10px; font-weight: 650; padding: 1px 5px; border-radius: 5px; white-space: nowrap; background: color-mix(in srgb, #7c4dff 14%, transparent); color: #7c4dff; }
+.wl-ext.down { background: color-mix(in srgb, var(--down) 12%, transparent); color: var(--down); }
+.wl-ext.up { background: color-mix(in srgb, var(--up) 12%, transparent); color: var(--up); }
+.pill-ext { background: color-mix(in srgb, #7c4dff 14%, transparent); color: #7c4dff; }
+.pill-ext.up { color: var(--up); background: color-mix(in srgb, var(--up) 12%, transparent); }
+.pill-ext.down { color: var(--down); background: color-mix(in srgb, var(--down) 12%, transparent); }
+.dt-ext { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 6px 0 2px; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, #7c4dff 8%, var(--surface-2)); font-size: 13px; }
+.dt-ext > span:first-child { color: #7c4dff; font-weight: 650; }
+.dt-ext b { font-family: var(--font-num); font-size: 15px; }
+.dt-ext .up { color: var(--up); } .dt-ext .down { color: var(--down); }
+.dt-ext small { flex-basis: 100%; color: var(--faint); font-size: 11.5px; }
