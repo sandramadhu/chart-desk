@@ -410,7 +410,9 @@ function applyVisibleRange() {
     ts.setVisibleLogicalRange({ from: i - 0.5, to: n - 1 + Math.max(2, Math.round((n - i) * 0.04)) });
   } else if (studio() && FRAME[state.tf]) {
     // Studio: the same span of time on every chart (at least 4 px a bar), the newest bar a set distance from the axis
-    const count = Math.max(30, Math.min(FRAME[state.tf], Math.round(ts.width() / 4)));
+    // On the phone: a shorter span (3 months, 1 year, 5 years) at least 5 px a bar, so the recent candles read
+    const phone = isPhone();
+    const count = Math.max(30, Math.min((phone ? FRAME_PHONE : FRAME)[state.tf], Math.round(ts.width() / (phone ? 5 : 4))));
     const gap = Math.max(3, Math.round(count * 0.05));
     ts.setVisibleLogicalRange({ from: n - count - 0.5, to: n - 1 + gap });
   } else {
@@ -419,6 +421,7 @@ function applyVisibleRange() {
   }
 }
 const FRAME = { D: 126, W: 104, M: 120 }; // about 6 months of sessions, 2 years of weeks, 10 years of months
+const FRAME_PHONE = { D: 63, W: 52, M: 60 }; // about 3 months, 1 year, 5 years
 
 // ---------------------------------------------------------------- legend
 /** The price against a book's average cost, for the legend: +3.10% (green above the cost, red below). */
@@ -1188,7 +1191,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 21;
+const APP_VERSION = 22;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
