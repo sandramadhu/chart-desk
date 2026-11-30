@@ -400,3 +400,5 @@
   .wl-cols.ext > [data-sort="chgp"] { grid-column: 3; grid-row: 2; justify-self: end; }
   .wl-cols.ext > [data-sort="sym"], .wl-cols.ext > [data-sort="rs"] { grid-row: 1 / span 2; align-self: center; }
 }
+
+@media (max-width: 640px) { .split-grip { display: none; } }

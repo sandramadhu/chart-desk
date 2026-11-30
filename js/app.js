@@ -3739,6 +3739,7 @@ function bindUI() {
   bindToday();
   bindHeat();
   bindPalette();
+  bindSplitGrip();
   // the phone: pull a list or Today down to refresh
   pullToRefresh($('#wlRows'), () => Promise.all([pollQuotes(), loadExt()]));
   pullToRefresh($('#todayScreenBody'), () => loadToday());
@@ -3894,6 +3895,58 @@ function setPanelWidth(w, save = false) {
   const px = Math.round(Math.max(PANEL_MIN, Math.min(panelMax(), w)));
   $('#app').style.setProperty('--panel-w', `${px}px`);
   if (save) { settings.panelW = px; saveSettings(); }
+}
+/**
+ * The list's share of the panel's height (0.15 to 0.85), set by dragging the handle between the list and Details;
+ * null leaves it to fit its rows (the default). Kept on this device.
+ */
+function setSplit(frac, save = false) {
+  const panel = $('#panel');
+  if (frac == null) {
+    panel.style.removeProperty('--wl-h');
+    panel.classList.remove('split-set');
+  } else {
+    frac = Math.max(0.15, Math.min(0.85, frac));
+    panel.style.setProperty('--wl-h', `${(frac * 100).toFixed(2)}%`);
+    panel.classList.add('split-set');
+  }
+  if (save) { settings.splitFrac = frac; saveSettings(); }
+  // the list draws only the rows on screen: let it measure again
+  if (!state.lists) return; // at start-up, before the lists exist
+  requestAnimationFrame(() => $('#wlRows').dispatchEvent(new Event('scroll')));
+  renderWatchlist();
+}
+function bindSplitGrip() {
+  const grip = $('#splitGrip');
+  const panel = $('#panel');
+  if (settings.splitFrac != null) setSplit(settings.splitFrac);
+  const fracAt = (y) => {
+    const r = panel.getBoundingClientRect();
+    const top = $('.wl').getBoundingClientRect().top;
+    return (y - top) / (r.bottom - top);
+  };
+  grip.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    document.body.classList.add('resizing-v');
+    let last = null;
+    const move = (ev) => { last = fracAt(ev.clientY); setSplit(last); };
+    const up = () => {
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', up);
+      document.body.classList.remove('resizing-v');
+      if (last != null) setSplit(last, true);
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', up);
+  });
+  grip.addEventListener('dblclick', () => setSplit(null, true));
+  grip.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    const now = settings.splitFrac ?? $('.wl').getBoundingClientRect().height / panel.getBoundingClientRect().height;
+    setSplit(now + (e.key === 'ArrowUp' ? -0.05 : 0.05), true);
+  });
 }
 function bindPanelGrip() {
   const grip = $('#panelGrip');

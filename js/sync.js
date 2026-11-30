@@ -3,7 +3,7 @@
 // change wins, item by item. The relay address and access key, and this device's panel width, stay on this device.
 import { store } from './store.js';
 
-const LOCAL_SETTINGS = ['accessKey', 'relayUrl', 'source', 'live', 'panelW', 'panel'];
+const LOCAL_SETTINGS = ['accessKey', 'relayUrl', 'source', 'live', 'panelW', 'panel', 'splitFrac'];
 const synced = (k) => k === 'settings' || k === 'scan' || k === 'magnet' || k === 'books.seen'
   || /^lists\.[a-z]+$/.test(k) || /^recent\.[a-z]+$/.test(k) || /^drawings\./.test(k);
 const META = 'sync.meta'; // key -> time of its last change here (or of the copy taken from the relay)

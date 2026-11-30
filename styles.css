@@ -1096,3 +1096,14 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
 .ptr.busy i { animation: ptrspin .8s linear infinite; }
 @keyframes ptrspin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ptr.busy i { animation: none; } }
+
+/* ---------- the handle between the list and Details ---------- */
+.panel { gap: 0; }
+.split-grip { flex: none; height: 8px; position: relative; cursor: row-resize; touch-action: none; }
+.split-grip::after { content: ''; position: absolute; left: 50%; top: 3px; width: 36px; height: 2px; margin-left: -18px; border-radius: 1px; background: var(--line-strong); opacity: 0; transition: opacity .15s, background .15s; }
+.panel:hover .split-grip::after { opacity: .7; }
+.split-grip:hover::after, .split-grip:focus-visible::after, .resizing-v .split-grip::after { opacity: 1; background: var(--accent); }
+.split-grip:focus-visible { outline: none; }
+.resizing-v, .resizing-v * { cursor: row-resize !important; user-select: none !important; }
+.panel.split-set .wl { flex: 0 0 var(--wl-h); max-height: none; min-height: 120px; }
+.panel.split-set .details { min-height: 90px; }
