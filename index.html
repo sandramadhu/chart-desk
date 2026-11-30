@@ -31,6 +31,8 @@
 <link rel="apple-touch-startup-image" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="icons/launch/1170x2532-dark.png">
 <link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait) and (prefers-color-scheme: light)" href="icons/launch/750x1334-light.png">
 <link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait) and (prefers-color-scheme: dark)" href="icons/launch/750x1334-dark.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&amp;display=swap">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="css/mobile.css">
 </head>
@@ -49,6 +51,7 @@
     <button class="btn icon" id="undoBtn" title="Undo drawing change (Ctrl+Z)" data-icon="undo"></button>
     <div class="grow"></div>
     <button class="btn today-btn cmd-btn" id="cmdBtn" title="Command palette (⌘K)"><span data-icon="search" data-size="14"></span><kbd>⌘K</kbd></button>
+    <button class="btn today-btn" id="dtBtn" hidden aria-pressed="false" title="Details for this symbol (I)">Details</button>
     <button class="btn today-btn" id="heatBtn" hidden title="Sector heatmap of the S&amp;P 500 and 400">Heatmap</button>
     <button class="btn today-btn" id="pfBtn" hidden>Portfolio</button>
     <button class="btn today-btn" id="todayBtn" hidden>Today</button>
@@ -83,6 +86,8 @@
           <span class="pill pill-ext" id="lgExt" hidden></span>
           <span class="pill pill-src" id="lgSrc" hidden></span>
         </div>
+        <div class="lg-hero" id="lgHero"></div>
+        <button type="button" class="lg-story" id="lgStory" title="Open the details" hidden></button>
         <div class="lg-ohlc" id="lgOhlc"></div>
         <div class="lg-mas" id="lgMas"></div>
         <div class="lg-cmp" id="lgCmp" hidden></div>
@@ -141,6 +146,7 @@
     </section>
     <div class="split-grip" id="splitGrip" role="separator" aria-orientation="horizontal" aria-label="Resize the list and the details (double-click to reset)" tabindex="0"></div>
     <section class="card details" id="details"></section>
+    <button type="button" class="btn icon dt-close" id="dtClose" title="Close the details (Esc)" aria-label="Close the details" data-icon="x"></button>
     <section class="card today-screen" id="todayScreen"><div class="today-h"><h2>Today</h2></div><div class="today-body" id="todayScreenBody"></div></section>
   </aside>
   <div class="scrim" id="scrim"></div>
@@ -208,7 +214,7 @@
       <legend>Chart</legend>
       <label class="check"><input type="checkbox" name="hollow"><span>Hollow rising candles (green outline), as on TradingView</span></label>
       <div class="ma-row"><span class="ma-lbl">Look</span><select name="look" aria-label="Look">
-        <option value="classic">Classic</option><option value="midnight">Midnight (deep navy)</option><option value="paper">Paper (warm and soft)</option>
+        <option value="classic">Classic</option><option value="studio">Studio (quiet, the chart first)</option><option value="midnight">Midnight (deep navy)</option><option value="paper">Paper (warm and soft)</option>
       </select></div>
       <div class="ma-row"><span class="ma-lbl">Accent</span><span class="accents" role="radiogroup" aria-label="Accent colour">
         <label><input type="radio" name="accent" value="blue"><i style="--c:#2456d6"></i></label>

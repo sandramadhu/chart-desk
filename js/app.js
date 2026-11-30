@@ -121,9 +121,19 @@ function readTheme() {
     lineStrong: v('--line-strong'), grid: v('--grid'), crosshair: v('--crosshair'), accent: v('--accent'),
     up: v('--up'), down: v('--down'), amber: v('--amber'), onAccent: v('--on-accent'), ma1: v('--ma1'),
     ma2: v('--ma2'), volma: v('--volma'), bench: v('--bench'), fontNum: v('--font-num') || 'monospace',
+    own: v('--own') || v('--amber'), onOwn: v('--on-own') || v('--on-accent'),
   };
   TH.muted2 = TH.muted;
   return TH;
+}
+/** The Studio look: quiet, the chart first; details slide in on demand; events on one strip under the candles. */
+const studio = () => settings.look === 'studio';
+const priceMargins = () => (studio() ? { top: 0.26, bottom: 0.12 } : { top: 0.16, bottom: 0.06 });
+function toggleDetails(on = !$('#app').classList.contains('dt-open')) {
+  on = !!on && studio() && !isPhone();
+  $('#app').classList.toggle('dt-open', on);
+  $('#dtBtn').setAttribute('aria-pressed', String(on));
+  if (on) renderDetails();
 }
 function applyThemeSetting() {
   const root = document.documentElement;
@@ -131,6 +141,8 @@ function applyThemeSetting() {
   else root.dataset.theme = settings.theme;
   // the look (Classic, Midnight, Paper) and the accent colour, on top of light / dark
   if (settings.look && settings.look !== 'classic') root.dataset.look = settings.look; else delete root.dataset.look;
+  $('#dtBtn').hidden = !studio();
+  if (!studio()) toggleDetails(false);
   if (settings.accent && settings.accent !== 'blue') root.dataset.accent = settings.accent; else delete root.dataset.accent;
   $('#themeBtn').innerHTML = icon(settings.theme === 'dark' ? 'moon' : settings.theme === 'light' ? 'sun' : 'auto');
   $('#themeBtn').title = `Theme: ${settings.theme === 'auto' ? 'match system' : settings.theme}`;
@@ -154,7 +166,7 @@ function createChart() {
       vertLine: { color: TH.crosshair, labelBackgroundColor: TH.text, style: LC.LineStyle.Dashed },
       horzLine: { color: TH.crosshair, labelBackgroundColor: TH.text, style: LC.LineStyle.Dashed },
     },
-    rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.16, bottom: 0.06 } },
+    rightPriceScale: { borderVisible: false, scaleMargins: priceMargins() },
     timeScale: { borderVisible: false, rightOffset: 6, barSpacing: 7, minBarSpacing: 0.5 },
     kineticScroll: { mouse: false, touch: true },
   });
@@ -234,6 +246,8 @@ function themeChart() {
     crosshair: { vertLine: { color: TH.crosshair, labelBackgroundColor: TH.text }, horzLine: { color: TH.crosshair, labelBackgroundColor: TH.text } },
   });
   candles.applyOptions(candleColors());
+  chart.priceScale('right').applyOptions({ scaleMargins: priceMargins() });
+  storyKey = '';
   ma1.applyOptions({ color: TH.ma1 });
   ma2.applyOptions({ color: TH.ma2 });
   volMa.applyOptions({ color: TH.volma });
@@ -324,7 +338,7 @@ function setBars(bars, { keepRange = false } = {}) {
 /** Rising candles hollow (a green outline) as on TradingView, falling ones solid red; or both solid. */
 function candleColors() {
   return {
-    upColor: settings.hollow ? 'rgba(0, 0, 0, 0)' : TH.up, downColor: TH.down,
+    upColor: settings.hollow || studio() ? 'rgba(0, 0, 0, 0)' : TH.up, downColor: TH.down,
     borderVisible: true, borderUpColor: TH.up, borderDownColor: TH.down,
     wickUpColor: TH.up, wickDownColor: TH.down,
   };
@@ -365,6 +379,73 @@ function costGap(cost) {
   const g = (last.close / cost - 1) * 100;
   return `<span class="bk-g ${dirClass(g)}">${fmtPct(g)}</span>`;
 }
+/** Studio: the latest price, large, with the day's change. */
+function heroHtml() {
+  const bars = state.bars;
+  const b = bars[bars.length - 1];
+  const pv = bars[bars.length - 2] || b;
+  const p = precisionOf(state.code, b.close);
+  const chg = b.close - pv.close;
+  return `<span class="h-price">${fmtNum(b.close, p)}</span><span class="h-chg ${dirClass(chg)}">${fmtSigned(chg, p)}&ensp;${fmtPct((chg / pv.close) * 100)}</span>`;
+}
+let storyKey = '';
+let baseMemo = { key: '', bases: [] };
+/** Studio: the stock's story in one line: the base or breakout, RS, its group, earnings soon, and your position. */
+function renderStory() {
+  const el = $('#lgStory');
+  const bars = state.bars;
+  const code = state.code;
+  if (!studio() || !bars.length) { el.hidden = true; return; }
+  const last = bars[bars.length - 1];
+  const key = [code, state.tf, bars.length, last.close, settings.bookLines, !!state.book, rsScores?.asOf, state.earnings.size, Object.keys(groupOf).length].join('|');
+  if (key === storyKey) return;
+  storyKey = key;
+  const parts = [];
+  const p = precisionOf(code, last.close);
+  const n = bars.length - 1;
+  if (state.tf === 'D' || state.tf === 'W') {
+    const bk = `${code}|${state.tf}|${bars.length}|${bars[0].time}`;
+    if (baseMemo.key !== bk) baseMemo = { key: bk, bases: findBases(bars, state.tf) };
+    const b = baseMemo.bases[baseMemo.bases.length - 1];
+    const unit = state.tf === 'W' ? 'week' : 'day';
+    if (b?.broke && n - b.e <= (state.tf === 'W' ? 4 : 15)) {
+      const ago = n - b.e;
+      const vma = state.volMaVals?.[b.e];
+      const rv = vma > 0 ? bars[b.e].volume / vma : null;
+      const vs = (last.close / b.pivot - 1) * 100;
+      parts.push(`Broke out <b>${ago === 0 ? (unit === 'day' ? 'today' : 'this week') : `${ago} ${unit}${ago > 1 ? 's' : ''} ago`}</b> from a ${b.type.toLowerCase()}${rv >= 1.2 ? ` on ${rv.toFixed(1)}× volume` : ''}`);
+      parts.push(`${Math.abs(vs).toFixed(1)}% ${vs >= 0 ? 'above' : 'below'} the ${fmtNum(b.pivot, p)} pivot`);
+    } else if (b && !b.broke) {
+      const vs = (b.pivot / last.close - 1) * 100;
+      parts.push(`In a ${b.weeks}-week ${b.type.toLowerCase()}, <b>${vs.toFixed(1)}% below</b> its ${fmtNum(b.pivot, p)} pivot`);
+    }
+  }
+  if (!parts.length) {
+    const s = scanStats(code);
+    if (s.offHigh != null) parts.push(s.offHigh > -0.5 ? '<b>At its 52-week high</b>' : `${Math.abs(s.offHigh).toFixed(1)}% off its 52-week high`);
+  }
+  const r = rsRating(code);
+  if (r?.rating != null) parts.push(`RS <b>${r.rating}</b>${rsFading(code, r) != null ? ', <span class="st-fade">fading</span>' : ''}`);
+  const g = groupInfo(code);
+  if (g) parts.push(`its group <b>#${g.rank}</b> of ${groupRanks().length}`);
+  const e = state.earnings.get(code);
+  if (e) {
+    const d = daysUntil(e.date);
+    if (d >= 0 && d <= 21) parts.push(`<span class="st-earn">earnings ${d === 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d} days`}</span>`);
+  }
+  const hs = holdingsOf(state.book, code);
+  if (hs.length) {
+    let sh = 0;
+    let cost = 0;
+    let costed = 0;
+    for (const { lot } of hs) { sh += lot.shares; if (lot.avg) { cost += lot.avg * lot.shares; costed += lot.shares; } }
+    const gain = costed > 0 ? (last.close / (cost / costed) - 1) * 100 : null;
+    const shTxt = sh >= 10 ? Math.round(sh).toLocaleString('en-US') : +sh.toFixed(2);
+    parts.push(`<span class="st-own">you hold ${shTxt} share${sh === 1 ? '' : 's'}${gain != null ? `, <span class="${dirClass(gain)}">${fmtPct(gain)}</span>` : ''}</span>`);
+  }
+  el.innerHTML = parts.join('<span class="st-sep"> · </span>');
+  el.hidden = !parts.length;
+}
 function updateLegend(param) {
   const bars = state.bars;
   const code = state.code;
@@ -404,6 +485,8 @@ function updateLegend(param) {
         (settings.bookLines ? (state.bookLineInfo || []).map((l) =>
           `<span class="bk-item" title="${esc(l.title)}"><i class="bk-swatch ${l.style}" style="border-color:${l.color}"></i>${esc(l.label)}<span class="v">${fmtNum(l.price, p)}</span>${l.vsCost ? costGap(l.price) : ''}</span>`).join('') : '')
       : '');
+  $('.legend').classList.toggle('hov', !!(param && param.point));
+  if (studio()) { $('#lgHero').innerHTML = heroHtml(); if (!(param && param.point)) renderStory(); } else $('#lgStory').hidden = true;
   renderRsLegend(i);
   $('#volLegend').innerHTML = `<span class="k">Vol</span><span class="v ${cls}">${fmtVol(b.volume)}</span>` +
     `<span class="k">SMA ${settings.volMa}</span><span class="v vma">${fmtVol(state.volMaVals?.[i])}</span>`;
@@ -586,6 +669,7 @@ async function loadRsScores() {
   if (state.pendingGroup) { const g = state.pendingGroup; state.pendingGroup = null; openGroup(g); }
   renderWatchlist();
   renderHealth();
+  if (studio() && !state.hovering) renderStory();
 }
 /** The RS score from daily rows on the relay's five dates (for stocks outside the two indexes). */
 function rsScoreFromRows(d) {
@@ -721,6 +805,7 @@ function volumeKind(bars, i, vma) {
   return { kind, rv, hv };
 }
 function volumeColor(b, v) {
+  if (studio()) return withAlpha(b.close >= b.open ? TH.up : TH.down, v.kind === 'highUp' || v.kind === 'high' ? 0.75 : v.kind === 'low' ? 0.14 : 0.32);
   if (v.kind === 'highUp') return LIME;
   if (v.kind === 'high') return b.close >= b.open ? TH.up : TH.down;
   return withAlpha(b.close >= b.open ? TH.up : TH.down, v.kind === 'low' ? 0.25 : 0.45);
@@ -737,7 +822,7 @@ function drawVolumeMarks(times, vma) {
   // keeps its color but no label (zoom in to see it)
   const spacing = chart.timeScale().options().barSpacing || 7;
   volSpacing = spacing;
-  const gap = Math.max(3, Math.ceil(84 / spacing));
+  const gap = Math.max(3, Math.ceil((studio() ? 150 : 84) / spacing));
   const isHigh = (v) => v.kind === 'highUp' || v.kind === 'high' || v.hv;
   const order = state.bars.map((b, i) => i).filter((i) => isHigh(state.volKinds[i])).sort((a, b) => state.bars[b].volume - state.bars[a].volume);
   const labelled = [];
@@ -754,7 +839,7 @@ function drawVolumeMarks(times, vma) {
       if (!keep.has(i)) return;
       const pct = v.rv != null ? Math.round((v.rv - 1) * 100) : null;
       const text = `${v.hv ? 'HV ' : ''}${fmtVol(b.volume)}${pct != null && pct > 0 ? ` +${pct}%` : ''}`;
-      list.push({ time: times[i], position: 'aboveBar', shape: 'circle', size: 0, color: v.kind === 'highUp' ? TH.up : TH.muted, text });
+      list.push({ time: times[i], position: 'aboveBar', shape: 'circle', size: 0, color: studio() ? TH.faint : v.kind === 'highUp' ? TH.up : TH.muted, text });
     } else if (v.kind === 'low') {
       list.push({ time: times[i], position: 'aboveBar', shape: 'arrowDown', size: 0.6, color: TH.faint });
     }
@@ -1400,7 +1485,7 @@ function renderBookOverlay() {
   if (!markers) return;
   const bars = state.bars;
   const tf = TIMEFRAMES[state.tf];
-  if (!show || !bars.length) { markers.setMarkers([]); return; }
+  if (!show || !bars.length) { markers.setMarkers([]); state.fillsAt = new Map(); earningsMarks.requestUpdate?.(); return; }
   const tz = tzName();
   const shift = tf.intraday ? (t) => t + tzOffset(t, tz) : (t) => t;
   const list = [];
@@ -1431,7 +1516,8 @@ function renderBookOverlay() {
     }
   }
   list.sort((a, b) => a.time - b.time);
-  setMarkersSafe(markers, list);
+  setMarkersSafe(markers, studio() ? [] : list);
+  earningsMarks.requestUpdate?.();
 }
 const ACT = { buy: 'Buy', add: 'Add', trim: 'Trim', sell: 'Sell' };
 const ACT_SYMBOL = { buy: 'B', add: '+', trim: 'T', sell: 'S' };
@@ -1721,6 +1807,45 @@ const earningsMarks = {
     return [this.view];
   },
   spots: [],
+  /** Studio: one strip along the bottom of the price pane: breakouts (a ring), your fills (filled: bought; ring: sold). */
+  drawRail(ctx, size) {
+    const ts = chart.timeScale();
+    const cy = size.height - 12;
+    ctx.save();
+    ctx.strokeStyle = TH.line;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, Math.round(cy - 14) + 0.5);
+    ctx.lineTo(size.width, Math.round(cy - 14) + 0.5);
+    ctx.stroke();
+    const glyph = (x, text, fill, stroke, color) => {
+      ctx.beginPath();
+      ctx.arc(x, cy, 8.5, 0, Math.PI * 2);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.25; ctx.stroke(); }
+      ctx.fillStyle = color;
+      ctx.font = `600 10px ${TH.fontNum}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, x, cy + 0.5);
+    };
+    const xAt = (i) => { const x = ts.logicalToCoordinate(i); return x == null || x < -10 || x > size.width + 10 ? null : x; };
+    for (const bo of state.breakouts || []) { const x = xAt(bo.i); if (x != null) glyph(x, '\u25b2', TH.surface, TH.faint, TH.muted); }
+    if (settings.bookLines && state.book && state.fillsAt) {
+      const sym = (g) => (g.some((f) => f.act === 'buy') ? 'B' : g.some((f) => f.act === 'sell') ? 'S' : g[0].side === 'buy' ? '+' : 'T');
+      for (const [i, fs] of state.fillsAt) {
+        const x = xAt(i);
+        if (x == null) continue;
+        const buys = fs.filter((f) => f.side === 'buy');
+        const sells = fs.filter((f) => f.side !== 'buy');
+        const both = buys.length && sells.length;
+        if (buys.length) glyph(both ? x - 6 : x, sym(buys), TH.own, null, TH.onOwn);
+        if (sells.length) glyph(both ? x + 6 : x, sym(sells), TH.surface, TH.own, TH.own);
+      }
+    }
+    ctx.restore();
+  },
   draw(ctx, size) {
     this.spots = [];
     if (!state.bars.length || !drawings) return;
@@ -1737,6 +1862,7 @@ const earningsMarks = {
     }
     const e = state.earnings.get(state.code);
     if (e && !items.some((x) => x.date === e.date)) items.push({ date: e.date, color: TH.amber, upcoming: e, dashed: true });
+    if (studio()) this.drawRail(ctx, size);
     ctx.save();
     for (const it of items) {
       const x = xOf(it.date);
@@ -2004,6 +2130,7 @@ async function loadIndexes() {
   }
   renderWatchlist();
   if ($('#heatDlg')?.open) renderHeat();
+  if (studio() && !state.hovering) renderStory();
   if (activeList().id?.startsWith('index:')) pollQuotes();
   indexTimer = setTimeout(loadIndexes, 3 * 3600e3);
 }
@@ -2281,7 +2408,7 @@ function drawBreakouts(times, vma) {
   if (!boMarks) return;
   const show = settings.breakouts !== false && state.hasVol && (state.tf === 'D' || state.tf === 'W');
   state.breakouts = show ? breakoutBars(state.bars, vma) : [];
-  setMarkersSafe(boMarks, state.breakouts.map((x) => ({
+  setMarkersSafe(boMarks, studio() ? [] : state.breakouts.map((x) => ({
     time: times[x.i], position: 'belowBar', shape: 'arrowUp', color: '#7c4dff', size: 0.9, text: 'BO',
   })));
 }
@@ -2967,7 +3094,7 @@ function paletteCommands() {
   }
   add('Filter', `Columns: ${state.scan.view === 'scan' ? 'Prices' : 'Scan'}`, () => { state.scan.view = state.scan.view === 'scan' ? 'price' : 'scan'; store.set('scan', state.scan); renderWatchlist(); });
   for (const [v, name] of [['auto', 'match the system'], ['light', 'light'], ['dark', 'dark']]) add('Theme', `Theme: ${name}`, () => { settings.theme = v; saveSettings(); applyThemeSetting(); });
-  for (const [v, name] of [['classic', 'Classic'], ['midnight', 'Midnight'], ['paper', 'Paper']]) add('Theme', `Look: ${name}`, () => { settings.look = v; saveSettings(); applyThemeSetting(); });
+  for (const [v, name] of [['classic', 'Classic'], ['studio', 'Studio'], ['midnight', 'Midnight'], ['paper', 'Paper']]) add('Theme', `Look: ${name}`, () => { settings.look = v; saveSettings(); applyThemeSetting(); });
   for (const v of ['blue', 'violet', 'teal', 'amber', 'rose']) add('Theme', `Accent: ${v}`, () => { settings.accent = v; saveSettings(); applyThemeSetting(); });
   if (state.book) add('Books', 'Sync the books now', () => $('#syncBtn').click());
   return out;
@@ -3536,6 +3663,7 @@ function periodReturn(rows, period, mode, now) {
 function renderDetails() {
   const el = $('#details');
   const code = state.code;
+  if (studio() && !state.hovering) renderStory(); // the story line reads the same figures
   if (!code) { el.innerHTML = ''; return; }
   const m = metaOf(code);
   const kind = marketKind(m);
@@ -4056,6 +4184,14 @@ function bindUI() {
   bindPalette();
   bindSplitGrip();
   bindPortfolio();
+  $('#dtBtn').addEventListener('click', () => toggleDetails());
+  $('#lgStory').addEventListener('click', () => (isPhone() ? document.querySelector('.m-tabbar [data-tab="details"]')?.click() : toggleDetails(true)));
+  $('#dtClose').addEventListener('click', () => toggleDetails(false));
+  document.addEventListener('keydown', (e) => {
+    if (!studio() || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || document.querySelector('dialog[open]')) return;
+    if (e.key === 'i' || e.key === 'I') { e.preventDefault(); e.stopImmediatePropagation(); toggleDetails(); }
+    else if (e.key === 'Escape' && $('#app').classList.contains('dt-open')) { e.stopImmediatePropagation(); toggleDetails(false); }
+  }, true);
   document.addEventListener('chartdesk:pattern', (e) => togglePattern(e.detail));
   window.chartDeskPatterns = () => ({ bases: !!settings.showBases, tight: !!settings.showTight });
   // the phone: pull a list or Today down to refresh

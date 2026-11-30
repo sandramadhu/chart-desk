@@ -188,8 +188,12 @@ Two chips in the legend (daily and weekly charts; also the palette, and the phon
   (your lists first, then EODHD's search), open a list, Today, the heatmap or Settings, switch timeframe or range,
   change the theme, look or accent, toggle the RS pane, volume labels, breakouts, book lines and compare, set the
   scanner's filters, reset the chart or sync the books.
-- **Looks:** Classic, Midnight (deep navy) and Paper (warm and soft), each in light and dark, with five accent
+- **Looks:** Classic, Studio, Midnight (deep navy) and Paper (warm and soft), each in light and dark, with five accent
   colours (Settings, or the palette).
+- **Studio:** quiet, with the chart first. The price is large, with one line beneath that tells the stock's story: its
+  base or breakout, RS, its group, earnings soon and your position. Your fills and breakouts sit on one strip under the
+  candles (your fills in amber: filled for a buy, a ring for a sale). The list has the panel to itself; Details slides
+  in from the right (the Details button, I, or a click on the story; Esc closes it).
 - **Freshness:** the list says when prices last updated ("Live" while trades stream); Today shows its last refresh.
   On the phone, pull the list or Today down to refresh.
 
