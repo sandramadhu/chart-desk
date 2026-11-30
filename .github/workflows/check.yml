@@ -119,3 +119,13 @@ jobs:
           code=$(curl -s -o x.json -w '%{http_code}' -H "X-Access-Key: $CHARTS_ACCESS_KEY" "$RELAY_URL/ext?s=AAPL,SNDK")
           echo "Extended hours: $code $(jq -c 'to_entries | map({(.key): {p: .value.p, base: .value.base, at: (.value.t / 1000 | todate)}}) | add' x.json 2>/dev/null)"
           rm -f x.json
+      - name: Check the index members
+        if: ${{ !inputs.soak }}
+        # Public data: how many members, how many industry groups, and three examples.
+        run: |
+          [ -n "$RELAY_URL" ] || exit 0
+          for w in sp500 sp400; do
+            code=$(curl -s -o m.json -w '%{http_code}' -H "X-Access-Key: $CHARTS_ACCESS_KEY" "$RELAY_URL/index?which=$w")
+            echo "Index $w: $code $(jq -c '{members: (.members | length), groups: ([.members[] | .[2]] | unique | length), sample: ([.members | to_entries[] | select(.key == "NVDA" or .key == "AAPL" or .key == "TTMI" or .key == "AA")] | map({(.key): .value}) | add)}' m.json 2>/dev/null)"
+          done
+          rm -f m.json
