@@ -17,5 +17,15 @@ export const store = {
     } catch {
       /* storage unavailable: keep working in memory */
     }
+    store.onSet?.(key, value);
   },
+  /** Every key under the namespace (without it). */
+  keys() {
+    try {
+      return Object.keys(localStorage).filter((k) => k.startsWith(NS)).map((k) => k.slice(NS.length));
+    } catch {
+      return [];
+    }
+  },
+  onSet: null,
 };

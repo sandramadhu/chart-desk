@@ -14,6 +14,7 @@
 //   BOOK_REPO        text, optional: owner/name of the repository whose `book` branch holds them
 //   BOOK_CONFIG      text, optional: its sigrunner config file (default config.github.toml), for strategy names
 //   LIVE_HUB         Durable Object binding (wrangler.toml): the one shared Finnhub connection
+//   PREFS            Durable Object binding (wrangler.toml): your settings, watchlists and drawings, for every device
 
 const ROUTES = [/^\/api\/eod\/[^/]+$/, /^\/api\/intraday\/[^/]+$/, /^\/api\/real-time\/[^/]+$/, /^\/api\/search\/[^/]+$/,
   /^\/api\/calendar\/earnings$/, /^\/api\/fundamentals\/[^/]+$/];
@@ -41,8 +42,8 @@ export default {
     const cors = origin && originOk
       ? {
           'Access-Control-Allow-Origin': origin,
-          'Access-Control-Allow-Headers': 'X-Access-Key',
-          'Access-Control-Allow-Methods': 'GET, OPTIONS',
+          'Access-Control-Allow-Headers': 'X-Access-Key, Content-Type',
+          'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
           'Access-Control-Max-Age': '86400',
           Vary: 'Origin',
         }
@@ -50,7 +51,8 @@ export default {
 
     if (request.method === 'OPTIONS') return new Response(null, { status: originOk ? 204 : 403, headers: cors });
     if (!originOk) return json({ error: `This relay doesn't accept requests from ${origin}. Add it to ALLOWED_ORIGINS.` }, 403, cors);
-    if (request.method !== 'GET') return json({ error: 'Only GET requests are allowed.' }, 405, cors);
+    const isPrefs = new URL(request.url).pathname === '/prefs';
+    if (request.method !== 'GET' && !(isPrefs && request.method === 'POST')) return json({ error: 'Only GET requests are allowed.' }, 405, cors);
     if (!env.EODHD_API_TOKEN || !env.ACCESS_KEY) {
       return json({ error: 'The relay is missing EODHD_API_TOKEN or ACCESS_KEY. Set both in the Worker settings.' }, 500, cors);
     }
@@ -79,6 +81,7 @@ export default {
     if (url.pathname === '/results') return results(env, ctx, cors, url);
     if (url.pathname === '/index') return indexMembers(env, ctx, cors, url);
     if (url.pathname === '/rs') return rsScores(env, ctx, cors, url);
+    if (isPrefs) return prefs(request, env, cors);
 
     if (!ROUTES.some((r) => r.test(url.pathname))) return json({ error: 'Unknown route.' }, 404, cors);
     const kind = url.pathname.split('/')[2];
@@ -800,4 +803,48 @@ async function rsScores(env, ctx, cors, url) {
   });
   if (cache) ctx?.waitUntil?.(cache.put(key, out.clone()));
   return withCors(out);
+}
+
+// ---------------------------------------------------------------- your setup, for every device
+/**
+ * GET /prefs: every saved item, { items: { key: { v, t } } }. POST /prefs { items }: keeps each item whose time is
+ * newer than the one held (the latest change wins, item by item: one symbol's drawings, one setting group). Only the
+ * page's own keys are taken; the relay address and access key never come here (the page keeps those on each device).
+ */
+const PREF_KEY = /^(settings|scan|magnet|books\.seen|lists\.[a-z]+|recent\.[a-z]+|drawings\.[A-Za-z0-9._\-^=:]{1,40})$/;
+const memPrefs = new Map(); // the local dev server, which has no Durable Object
+async function prefs(request, env, cors) {
+  if (env.PREFS) {
+    const res = await env.PREFS.get(env.PREFS.idFromName('prefs')).fetch(request);
+    const out = new Response(res.body, res);
+    for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
+    return out;
+  }
+  return prefsOn({ list: async () => memPrefs, get: async (keys) => new Map(keys.filter((k) => memPrefs.has(k)).map((k) => [k, memPrefs.get(k)])), put: async (o) => { for (const [k, v] of Object.entries(o)) memPrefs.set(k, v); } }, request, cors);
+}
+async function prefsOn(storage, request, cors = {}) {
+  if (request.method === 'GET') {
+    const all = await storage.list();
+    return json({ items: Object.fromEntries(all) }, 200, cors);
+  }
+  const text = await request.text();
+  if (text.length > 2e6) return json({ error: 'Too large.' }, 413, cors);
+  let body;
+  try { body = JSON.parse(text); } catch { return json({ error: 'Not JSON.' }, 400, cors); }
+  const items = body?.items && typeof body.items === 'object' ? body.items : {};
+  const keys = Object.keys(items).filter((k) => PREF_KEY.test(k)).slice(0, 120);
+  const held = await storage.get(keys);
+  const put = {};
+  for (const k of keys) {
+    const it = items[k];
+    if (!it || typeof it.t !== 'number' || JSON.stringify(it.v ?? null).length > 120000) continue;
+    const old = held.get(k);
+    if (!old || it.t > old.t) put[k] = { v: it.v ?? null, t: it.t };
+  }
+  if (Object.keys(put).length) await storage.put(put);
+  return json({ saved: Object.keys(put).length }, 200, cors);
+}
+export class Prefs {
+  constructor(state) { this.storage = state.storage; }
+  fetch(request) { return prefsOn(this.storage, request); }
 }

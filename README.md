@@ -141,6 +141,16 @@ phone so it opens quickly; prices and your books always come fresh from the rela
 - **List pager on the phone's chart**: `‹ 3 of 42 ›`, following the list and its filters; swipe the chart's top strip
   sideways, or tap the arrows.
 
+## Your setup on every device
+
+Settings, watchlists, drawn lines (per symbol), the scanner's filters, recent symbols and the magnet setting are
+kept on your relay as well as in the browser, and shared by every device that uses it (desktop, the iPhone app,
+Safari). Each device pulls when it opens, when it comes back to the foreground and every minute, and sends its own
+changes a few seconds after they're made. The latest change wins, item by item (one symbol's lines, one list set).
+The relay address and access key, and the panel width, stay on each device: enter the key once on a new device and
+everything else follows. Settings shows when it last synced. Stored in a Durable Object (`PREFS`), on Cloudflare's
+free plan.
+
 ## Data
 
 - **History and delayed quotes: EODHD**, through the relay: US stocks and ETFs (`SPY`), currencies (`EURUSD.FOREX`),

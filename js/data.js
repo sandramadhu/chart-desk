@@ -124,6 +124,16 @@ export class EodhdProvider {
     this.fhNext = at + gap;
     return new Promise((resolve) => setTimeout(resolve, at - Date.now())).then(run);
   }
+  /** POST JSON to the relay (only /prefs takes it). */
+  async post(path, body, keepalive = false) {
+    const res = await fetch(this.base + path, {
+      method: 'POST', keepalive,
+      headers: { 'X-Access-Key': this.key, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`The relay answered ${res.status}.`);
+    return res.json();
+  }
   async get(path, params = {}) {
     let url;
     try {

@@ -16,3 +16,12 @@ class_name = "LiveHub"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["LiveHub"]
+
+# Your settings, watchlists and drawings, shared by every device (relay/worker.js Prefs).
+[[durable_objects.bindings]]
+name = "PREFS"
+class_name = "Prefs"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Prefs"]

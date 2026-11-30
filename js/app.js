@@ -8,6 +8,7 @@ import { LiveFeed } from './live.js';
 import { parseBooks, holdingsOf, fillsOf, codeOf, tickerOf, weeklyExit, STOP_DESIGNS } from './book.js';
 import { nextInLine, rankMove, parseScreener, return63to21 } from './next.js';
 import { pastReports } from './results.js';
+import { startSync, syncState } from './sync.js';
 import { initMobile } from './mobile.js';
 
 const LC = window.LightweightCharts;
@@ -2314,6 +2315,34 @@ function bindToday() {
 }
 
 // ---------------------------------------------------------------- watchlists
+/** What another device changed (or the first pull brought): put it on screen. */
+function applySynced(keys, { initial = false } = {}) {
+  if (!keys.length) return;
+  if (keys.includes('settings')) {
+    Object.assign(settings, store.get('settings', {}));
+    applyThemeSetting();
+    if (!initial && state.bars.length) { themeChart(); setBars(state.bars, { keepRange: true }); }
+  }
+  if (keys.includes('scan')) state.scan = { view: 'price', rs80: false, near: false, above50: false, bo: false, sector: '', ...store.get('scan', {}) };
+  if (keys.includes('magnet') && drawings) drawings.magnet = store.get('magnet', true); // not setMagnet: that would save it again
+  if (initial) return;
+  if (keys.some((k) => k.startsWith('lists.')) && state.lists) {
+    const keep = state.lists.active; // the list open on this device stays open
+    loadLists();
+    if (/^(book|next|index):/.test(keep) || state.lists.lists.some((l) => l.id === keep)) state.lists.active = keep;
+  }
+  if (keys.includes('drawings.' + state.code)) drawings.setSymbol(state.code);
+  renderWatchlist();
+  renderSyncInfo();
+}
+function renderSyncInfo() {
+  const el = $('#syncInfo');
+  if (!el) return;
+  el.textContent = state.provider?.kind !== 'eodhd' ? 'Your setup is kept in this browser only (sample data).'
+    : syncState.error ? `Not synced: ${syncState.error}`
+      : syncState.at ? `Your settings, watchlists and drawings are saved on your relay and shared with your other devices (last synced ${fmtWhen(syncState.at / 1000).split(', ')[1]}).`
+        : 'Your settings, watchlists and drawings are saved on your relay and shared with your other devices.';
+}
 function loadLists() {
   const key = 'lists.' + state.provider.kind;
   let data = store.get(key, null);
@@ -2915,6 +2944,7 @@ $('#searchDlg').addEventListener('click', (e) => { if (e.target === e.currentTar
 // Settings
 function openSettings(message) {
   const f = $('#settingsForm');
+  renderSyncInfo();
   f.source.value = settings.source;
   f.relayUrl.value = settings.relayUrl;
   f.accessKey.value = settings.accessKey;
@@ -3250,6 +3280,12 @@ async function startProvider() {
   }
   state.provider = prov;
   state.providerMeta = prov.meta();
+  // your setup from the relay (settings, watchlists, drawings, filters) before the page builds on it
+  if (prov.kind === 'eodhd') {
+    const changed = await startSync({ get: (path) => prov.get(path), post: (path, body, k) => prov.post(path, body, k) }, (keys) => applySynced(keys));
+    if (prov !== state.provider) return;
+    applySynced(changed, { initial: true });
+  }
   loadLists();
   if (prov.kind === 'eodhd' && settings.live) {
     state.live = new LiveFeed({ base: prov.base, key: settings.accessKey, onTrade, onStatus: onLiveStatus });

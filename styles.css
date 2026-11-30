@@ -943,3 +943,5 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
 .td-sec-cols { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .9fr); gap: 10px; padding: 0 12px; }
 .td-sec-cols span:not(:first-child) { text-align: right; text-transform: none; letter-spacing: 0; font-size: 11px; }
 .td-bv small, .td-bs small { white-space: nowrap; }
+
+.sync-info { margin: 2px 0 0; color: var(--faint); font-size: 12px; line-height: 1.45; }
