@@ -111,3 +111,11 @@ jobs:
           code=$(curl -s -o p.json -w '%{http_code}' -H "X-Access-Key: $CHARTS_ACCESS_KEY" "$RELAY_URL/prefs")
           echo "Saved setup: $code, $(jq -r '.items | length' p.json 2>/dev/null) items"
           rm -f p.json
+      - name: Check extended-hours prices
+        if: ${{ !inputs.soak }}
+        # Public market data: the latest pre-market or after-hours price for two tickers.
+        run: |
+          [ -n "$RELAY_URL" ] || exit 0
+          code=$(curl -s -o x.json -w '%{http_code}' -H "X-Access-Key: $CHARTS_ACCESS_KEY" "$RELAY_URL/ext?s=AAPL,SNDK")
+          echo "Extended hours: $code $(jq -c 'to_entries | map({(.key): {p: .value.p, base: .value.base, at: (.value.t / 1000 | todate)}}) | add' x.json 2>/dev/null)"
+          rm -f x.json
