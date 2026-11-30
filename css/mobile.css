@@ -431,3 +431,17 @@
 @keyframes m-up { from { transform: translateY(40px); opacity: 0; } }
 @keyframes m-fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .app.m-dsheet .panel, .app.m-dsheet .m-dscrim { animation: none !important; } }
+
+/* ---------- a phone on its side: the chart alone, edge to edge ---------- */
+@media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+  .app, .app.panel-hidden {
+    display: grid !important; grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: minmax(0, 1fr) !important;
+    height: 100dvh; padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px) !important;
+  }
+  .topbar, .toolrail, .panel, .rangebar, .m-tabbar, .m-peek, .m-fab, #pager, .lg-story, .lg-mas, .lg-cmp, #lgSrc, #lgExt, .vol-legend, .rs-legend { display: none !important; }
+  .chart-col { display: grid !important; grid-column: 1 / -1; grid-row: 1 / -1; grid-template-rows: minmax(0, 1fr) !important; }
+  .legend { top: 6px; left: 12px; gap: 0; }
+  .h-price { font-size: 26px; }
+  .h-chg { font-size: 13px; }
+  .lg-title .lg-name { display: none; }
+}

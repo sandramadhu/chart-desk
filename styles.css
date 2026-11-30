@@ -1172,6 +1172,62 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
 /* ---------- Studio on a phone: the peek and the details sheet ---------- */
 .m-peek, .m-dgrab, .m-dscrim { display: none; }
 
+/* ---------- Studio polish: legend, axis tags, list, dialogs, top bar, motion, RS ---------- */
+.views-btn, .wl-own, .line-tip { display: none; }
+/* 1. the legend: one quiet row */
+:root[data-look="studio"] .lg-mas { flex-wrap: nowrap; overflow: hidden; gap: 14px; }
+:root[data-look="studio"] .ma-chip { color: var(--muted); }
+:root[data-look="studio"] .ma-chip i { width: 8px; height: 8px; border-radius: 50%; }
+:root[data-look="studio"] .line-tip:not([hidden]) {
+  display: flex; align-items: center; gap: 6px; position: absolute; right: 76px; z-index: 5; pointer-events: none;
+  padding: 5px 9px; border-radius: 8px; background: var(--surface-2); box-shadow: var(--shadow); font-size: 12px; color: var(--muted); white-space: nowrap;
+}
+.line-tip b { color: var(--text); font-weight: 500; font-family: var(--font-num); }
+/* 3. the list: no letter circles, RS as a thin bar, your holdings marked */
+:root[data-look="studio"] .wl-row .av { display: none; }
+:root[data-look="studio"] .wl-row { min-height: 46px; }
+:root[data-look="studio"] .wl-row .num.last { font-size: 14px; }
+:root[data-look="studio"] .wl-own { display: inline-block; width: 5px; height: 5px; margin-left: 5px; border-radius: 50%; background: var(--own); flex: none; }
+:root[data-look="studio"] .wl-rs { background: none; font-weight: 500; padding: 0; }
+:root[data-look="studio"] .wl-rs[style]::after {
+  content: ""; display: block; height: 2px; margin-top: 3px; border-radius: 1px;
+  background: linear-gradient(to right, currentColor calc(var(--rs) * 1%), var(--line-strong) 0);
+}
+:root[data-look="studio"] .wl-rs.up { color: var(--accent); }
+:root[data-look="studio"] .sk { opacity: .45; animation: none; }
+/* 4. dialogs: space, small-capital headings, no boxes */
+:root[data-look="studio"] .dlg { background: var(--surface-2); border: 0; border-radius: 18px; box-shadow: var(--shadow); }
+:root[data-look="studio"] .dlg::backdrop { background: rgba(8, 9, 11, .45); backdrop-filter: blur(3px); }
+:root[data-look="studio"] .dlg fieldset { border: 0; padding: 4px 20px 14px; margin: 0; }
+:root[data-look="studio"] .dlg fieldset.sub { padding: 0; }
+:root[data-look="studio"] .dlg legend { padding: 0 0 8px; font-size: 11px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+:root[data-look="studio"] .dlg h2 { font-weight: 500; letter-spacing: -.005em; }
+:root[data-look="studio"] .s-input, :root[data-look="studio"] .dlg input:not([type="radio"]):not([type="checkbox"]), :root[data-look="studio"] .dlg select { background: var(--surface); border-color: transparent; }
+:root[data-look="studio"] .heat-top, :root[data-look="studio"] .s-head, :root[data-look="studio"] .s-foot { border-color: transparent; }
+:root[data-look="studio"] .grp-table th { font-weight: 500; color: var(--faint); }
+/* 5. the top bar: Views gathers Today, Portfolio and the heatmap; the market's health as a dot and a word */
+:root[data-look="studio"] .views-btn { display: inline-flex; align-items: center; gap: 4px; }
+:root[data-look="studio"] #todayBtn, :root[data-look="studio"] #pfBtn, :root[data-look="studio"] #heatBtn { display: none; }
+:root[data-look="studio"] .mkt-health .mh-idx, :root[data-look="studio"] .mkt-health .mh-b { display: none; }
+@media (max-width: 640px) { :root[data-look="studio"] .views-btn { display: none; } }
+/* 6. motion that means something */
+:root[data-look="studio"] .h-price.roll-up { animation: rollUp .45s cubic-bezier(.2, .8, .2, 1); }
+:root[data-look="studio"] .h-price.roll-down { animation: rollDown .45s cubic-bezier(.2, .8, .2, 1); }
+@keyframes rollUp { from { transform: translateY(8px); opacity: .35; color: var(--up); } }
+@keyframes rollDown { from { transform: translateY(-8px); opacity: .35; color: var(--down); } }
+:root[data-look="studio"] .h-price { display: inline-block; }
+:root[data-look="studio"] .flash-up { animation: glowUp 1.6s ease-out; }
+:root[data-look="studio"] .flash-down { animation: glowDown 1.6s ease-out; }
+@keyframes glowUp { from { background: color-mix(in srgb, var(--up) 10%, transparent); } }
+@keyframes glowDown { from { background: color-mix(in srgb, var(--down) 10%, transparent); } }
+:root[data-look="studio"] .dlg[open] { animation: dlgIn .24s cubic-bezier(.2, .8, .2, 1); }
+:root[data-look="studio"] .menu:not([hidden]) { animation: dlgIn .16s ease-out; }
+@keyframes dlgIn { from { transform: translateY(8px) scale(.985); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-look="studio"] .h-price, :root[data-look="studio"] .flash-up, :root[data-look="studio"] .flash-down,
+  :root[data-look="studio"] .dlg[open], :root[data-look="studio"] .menu { animation: none !important; }
+}
+
 /* ---------- accent colours (blue is the default) ---------- */
 :root[data-accent="violet"] { --accent: #6d3fe0; --accent-soft: #efe9fd; --ma1: #6d3fe0; --volma: #7d55e6; }
 :root[data-accent="teal"] { --accent: #0d8a7f; --accent-soft: #e2f4f2; --ma1: #0d8a7f; --volma: #1a9a8e; }

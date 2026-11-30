@@ -51,6 +51,7 @@
     <button class="btn icon" id="undoBtn" title="Undo drawing change (Ctrl+Z)" data-icon="undo"></button>
     <div class="grow"></div>
     <button class="btn today-btn cmd-btn" id="cmdBtn" title="Command palette (⌘K)"><span data-icon="search" data-size="14"></span><kbd>⌘K</kbd></button>
+    <button class="btn today-btn views-btn" id="viewsBtn" aria-haspopup="menu" aria-expanded="false">Views<span data-icon="chevron" data-size="14"></span></button>
     <button class="btn today-btn" id="dtBtn" hidden aria-pressed="false" title="Details for this symbol (I)">Details</button>
     <button class="btn today-btn" id="heatBtn" hidden title="Sector heatmap of the S&amp;P 500 and 400">Heatmap</button>
     <button class="btn today-btn" id="pfBtn" hidden>Portfolio</button>
@@ -104,6 +105,7 @@
       </form>
       <div class="chart-msg" id="chartMsg" hidden></div>
       <div class="fill-tip" id="fillTip" role="tooltip" hidden></div>
+      <div class="line-tip" id="lineTip" role="tooltip" hidden></div>
     </div>
     <footer class="rangebar">
       <div class="seg seg-flat" id="rangeGroup" role="group" aria-label="Date range">
@@ -158,6 +160,7 @@
 <div class="menu" id="listMenu" role="menu" hidden></div>
 <div class="menu" id="clearMenu" hidden></div>
 <div class="menu mh-menu" id="healthMenu" hidden></div>
+<div class="menu" id="viewsMenu" role="menu" hidden></div>
 <dialog id="cmdDlg" class="dlg dlg-search dlg-cmd" aria-label="Command palette">
   <div class="s-input"><span class="s-glass" data-icon="search"></span><input id="cmdInput" placeholder="Jump to a symbol, list or action" autocomplete="off" spellcheck="false" aria-label="Command"><kbd class="cmd-esc">esc</kbd></div>
   <div class="s-list cmd-list" id="cmdList" role="listbox"></div>
@@ -216,6 +219,8 @@
     <fieldset>
       <legend>Chart</legend>
       <label class="check"><input type="checkbox" name="hollow"><span>Hollow rising candles (green outline), as on TradingView</span></label>
+      <label class="check"><input type="checkbox" name="showBases"><span>Bases and their pivots (daily and weekly charts)</span></label>
+      <label class="check"><input type="checkbox" name="showTight"><span>Tightness: inside bars, tight closes, volume dry-up, 3WT</span></label>
       <div class="ma-row"><span class="ma-lbl">Look</span><select name="look" aria-label="Look">
         <option value="classic">Classic</option><option value="studio">Studio (quiet, the chart first)</option><option value="midnight">Midnight (deep navy)</option><option value="paper">Paper (warm and soft)</option>
       </select></div>

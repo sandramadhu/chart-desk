@@ -207,6 +207,7 @@ function createChart() {
 
   chart.subscribeCrosshairMove((p) => {
     state.hovering = !!p.point;
+    renderLineTip(p);
     if (!renderEarnTip(p)) renderFillTip(p);
     updateLegend(p);
   });
@@ -248,6 +249,7 @@ function themeChart() {
   candles.applyOptions(candleColors());
   chart.priceScale('right').applyOptions({ scaleMargins: priceMargins() });
   storyKey = '';
+  syncRsShade(null);
   ma1.applyOptions({ color: TH.ma1 });
   ma2.applyOptions({ color: TH.ma2 });
   volMa.applyOptions({ color: TH.volma });
@@ -419,6 +421,7 @@ function bindPhoneSheet() {
   grab.addEventListener('click', () => setPhoneSheet(false));
   $('#mDScrim').addEventListener('click', () => setPhoneSheet(false));
 }
+let heroLast = { code: null, price: null, roll: '', at: 0 };
 /** Studio: the latest price, large, with the day's change. */
 function heroHtml() {
   const bars = state.bars;
@@ -426,7 +429,10 @@ function heroHtml() {
   const pv = bars[bars.length - 2] || b;
   const p = precisionOf(state.code, b.close);
   const chg = b.close - pv.close;
-  return `<span class="h-price">${fmtNum(b.close, p)}</span><span class="h-chg ${dirClass(chg)}">${fmtSigned(chg, p)}&ensp;${fmtPct((chg / pv.close) * 100)}</span>`;
+  let roll = '';
+  if (heroLast.code === state.code && heroLast.price != null && b.close !== heroLast.price) roll = b.close > heroLast.price ? ' roll-up' : ' roll-down';
+  heroLast = { code: state.code, price: b.close, roll: roll || (Date.now() - heroLast.at < 600 ? heroLast.roll : ''), at: roll ? Date.now() : heroLast.at };
+  return `<span class="h-price${heroLast.roll}">${fmtNum(b.close, p)}</span><span class="h-chg ${dirClass(chg)}">${fmtSigned(chg, p)}&ensp;${fmtPct((chg / pv.close) * 100)}</span>`;
 }
 let storyKey = '';
 let baseMemo = { key: '', bases: [] };
@@ -519,7 +525,7 @@ function updateLegend(param) {
     `<i style="background:${j ? TH.ma2 : TH.ma1}"></i>${cfg.label}` +
     (cfg.on ? `<span class="v">${fmtNum(state.maVals?.[j]?.[i], p)}</span>` : '') + '</button>').join('') +
     patternChips() +
-    (holdingsOf(state.book, code).length
+    (studio() ? '' : holdingsOf(state.book, code).length
       ? `<button class="ma-chip${settings.bookLines ? '' : ' off'}" data-booklines title="${settings.bookLines ? 'Hide' : 'Show'} your cost, stop and fills">` +
         `<i style="background:${TH.down}"></i>In your books</button>` +
         // the book lines' names live here, not on the lines (where they covered the candles)
@@ -595,6 +601,7 @@ async function drawRS({ live = false } = {}) {
   // Mansfield needs a 52-week average: daily, weekly and monthly charts (intraday ones show the RS line)
   const kind = settings.rsMode === 'mansfield' && !TIMEFRAMES[state.tf].intraday ? 'mansfield' : 'line';
   ensureRsSeries(on, kind);
+  if (!on || kind !== 'line') syncRsShade(null);
   if (!on) return;
   const seq = ++rsSeq;
   const tf = TIMEFRAMES[state.tf];
@@ -642,7 +649,7 @@ async function drawRS({ live = false } = {}) {
   rsLine.setData(bars.map((b, i) => {
     if (vals[i] == null) return { time: shift(b.time) };
     const pt = { time: shift(b.time), value: vals[i] };
-    if (both && m[i] != null) pt.color = m[i] > 0 ? TH.up : TH.down;
+    if (both && m[i] != null && !studio()) pt.color = m[i] > 0 ? TH.up : TH.down;
     return pt;
   }));
   if (rsMarks) {
@@ -652,12 +659,32 @@ async function drawRS({ live = false } = {}) {
         if (vals[i] == null) continue;
         let hi = true;
         for (let k = i - span; k < i; k++) if (vals[k] != null && vals[k] >= vals[i]) { hi = false; break; }
-        if (hi) dots.push({ time: shift(bars[i].time), position: 'inBar', shape: 'circle', size: 0.5, color: '#2962ff' });
+        if (hi) dots.push({ time: shift(bars[i].time), position: 'inBar', shape: 'circle', size: studio() ? 0.35 : 0.5, color: studio() ? TH.accent : '#2962ff' });
       }
     }
     setMarkersSafe(rsMarks, dots);
   }
+  syncRsShade(studio() && both && span ? bars.map((b, i) => (m[i] == null ? { time: shift(b.time) } : { time: shift(b.time), value: m[i] })) : null);
   renderRsLegend(state.hovering ? null : bars.length - 1);
+}
+let rsShade = null;
+/** Studio: Mansfield RS as a faint shading behind the RS line (green above its 52-week trend, coral below). */
+function syncRsShade(data) {
+  if (!data) {
+    if (rsShade) { try { chart.removeSeries(rsShade); } catch { /* gone */ } rsShade = null; }
+    return;
+  }
+  if (!rsShade) {
+    rsShade = chart.addSeries(LC.BaselineSeries, {
+      priceScaleId: 'mans', baseValue: { type: 'price', price: 0 }, lineWidth: 1,
+      topLineColor: 'rgba(0, 0, 0, 0)', bottomLineColor: 'rgba(0, 0, 0, 0)',
+      topFillColor1: withAlpha(TH.up, 0.16), topFillColor2: withAlpha(TH.up, 0.02),
+      bottomFillColor1: withAlpha(TH.down, 0.02), bottomFillColor2: withAlpha(TH.down, 0.16),
+      priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+    }, 2);
+    rsShade.priceScale().applyOptions({ visible: false, scaleMargins: { top: 0.1, bottom: 0.05 } });
+  }
+  rsShade.setData(data);
 }
 /** A live trade: move only the RS line's newest point (and its colour). False when a full redraw is needed. */
 function rsLiveUpdate() {
@@ -680,7 +707,10 @@ function rsLiveUpdate() {
     state.mansVals[n - 1] = m;
   }
   if (rsKind === 'mansfield') { if (m != null) rsLine.update({ time, value: m }); }
-  else rsLine.update({ time, value: vals[n - 1], ...(settings.rsMode === 'both' && m != null ? { color: m > 0 ? TH.up : TH.down } : {}) });
+  else {
+    rsLine.update({ time, value: vals[n - 1], ...(settings.rsMode === 'both' && m != null && !studio() ? { color: m > 0 ? TH.up : TH.down } : {}) });
+    if (rsShade && m != null) rsShade.update({ time, value: m });
+  }
   renderRsLegend(state.hovering ? null : n - 1);
   return true;
 }
@@ -751,11 +781,11 @@ function rsCell(code) {
   const r = rsRating(code, null);
   const fade = rsFading(code, r);
   if (fade != null) {
-    return `<span class="wl-rs fade" title="RS Rating ${r.rating}, but fading: ${fade.toFixed(1)}% against SPY over the last 3 months. The rating looks back a year, so it stays high after a leader breaks down.">${r.rating}<i>↓</i></span>`;
+    return `<span class="wl-rs fade" style="--rs:${r.rating}" title="RS Rating ${r.rating}, but fading: ${fade.toFixed(1)}% against SPY over the last 3 months. The rating looks back a year, so it stays high after a leader breaks down.">${r.rating}<i>↓</i></span>`;
   }
   if (!r) return `<span class="wl-rs" title="${rsScores?.sorted ? 'RS Rating needs a year of daily prices' : 'RS Rating loading'}">·</span>`;
   const cls = r.rating >= 80 ? ' up' : r.rating < 40 ? ' down' : '';
-  return `<span class="wl-rs${cls}" title="RS Rating ${r.rating} (score ${r.score.toFixed(3)}, ranked among the S&amp;P 500 and S&amp;P 400, ${esc(fmtDate(rsScores.asOf))})">${r.rating}</span>`;
+  return `<span class="wl-rs${cls}" style="--rs:${r.rating}" title="RS Rating ${r.rating} (score ${r.score.toFixed(3)}, ranked among the S&amp;P 500 and S&amp;P 400, ${esc(fmtDate(rsScores.asOf))})">${r.rating}</span>`;
 }
 function renderRsLegend(i) {
   const el = $('#rsLegend');
@@ -1496,7 +1526,27 @@ function weeklyFor(code) {
     || (held.lot.since ? new Date((held.lot.since - 86400) * 1000).toISOString().slice(0, 10) : null);
   return weeklyExit(splitAdjusted(state.curDaily), signal, splitAdjusted(state.benchDailyRaw));
 }
+/** Studio: a book line's name, by the price axis, while pointing at the line (no labels over the candles). */
+function renderLineTip(p) {
+  const tip = $('#lineTip');
+  const lines = studio() && p?.point ? state.bookLineInfo || [] : [];
+  let hit = null;
+  for (const l of lines) {
+    const y = candles.priceToCoordinate(l.price);
+    if (y != null && Math.abs(y - p.point.y) <= 5) { hit = { l, y }; break; }
+  }
+  if (!hit) { tip.hidden = true; return; }
+  const pr = precisionOf(state.code, hit.l.price);
+  tip.innerHTML = `<i class="bk-swatch ${hit.l.style}" style="border-color:${hit.l.color}"></i>${esc(hit.l.label)} <b>${fmtNum(hit.l.price, pr)}</b>${hit.l.vsCost ? costGap(hit.l.price) : ''}`;
+  tip.hidden = false;
+  tip.style.top = `${Math.round(hit.y - tip.offsetHeight - 6)}px`;
+}
 /** Cost lines, the weekly stop and buy/sell markers for the open symbol. */
+/** A tag's ground: the colour faint on the chart's ground (a solid colour, so the axis stays crisp). */
+function softTag(c) {
+  const hex = (x) => (/^#[0-9a-f]{6}$/i.test(x) ? x : null);
+  return hex(TH.surface) && hex(c) ? mixHex(TH.surface, c, 0.2) : withAlpha(c, 0.2);
+}
 function renderBookOverlay() {
   if (!candles) return;
   for (const l of bookLines) candles.removePriceLine(l);
@@ -1507,18 +1557,19 @@ function renderBookOverlay() {
   if (show) {
     for (const { book, lot } of holdingsOf(state.book, state.code)) {
       if (lot.avg) {
+        const c = studio() ? TH.own : TH.muted;
         bookLines.push(candles.createPriceLine({
-          price: lot.avg, color: TH.muted, lineWidth: 1, lineStyle: LS.Dotted, axisLabelVisible: true,
-          axisLabelColor: TH.muted, axisLabelTextColor: TH.surface,
+          price: lot.avg, color: c, lineWidth: 1, lineStyle: LS.Dotted, axisLabelVisible: true,
+          axisLabelColor: studio() ? softTag(c) : c, axisLabelTextColor: studio() ? c : TH.surface,
         }));
-        state.bookLineInfo.push({ label: `${book.label} cost`, price: lot.avg, color: TH.muted, style: 'dotted', title: `${book.label}: average cost of the shares held`, vsCost: true });
+        state.bookLineInfo.push({ label: `${book.label} cost`, price: lot.avg, color: c, style: 'dotted', title: `${book.label}: average cost of the shares held`, vsCost: true });
       }
     }
     const x = weeklyFor(state.code);
     if (x) {
       bookLines.push(candles.createPriceLine({
         price: x.stop, color: TH.down, lineWidth: 1, lineStyle: LS.Dashed, axisLabelVisible: true,
-        axisLabelColor: TH.down, axisLabelTextColor: TH.onAccent,
+        axisLabelColor: studio() ? softTag(TH.down) : TH.down, axisLabelTextColor: studio() ? TH.down : TH.onAccent,
       }));
       state.bookLineInfo.push({ label: `Stop ${x.k}\u00d7ATR40`, price: x.stop, color: TH.down, style: 'dashed', title: `The weekly design's stop: the peak close less ${x.k} x ATR40` });
     }
@@ -3575,11 +3626,15 @@ function drawPatterns(times, vma) {
 /** The two legend chips (daily and weekly charts). */
 function patternChips() {
   if (state.tf !== 'D' && state.tf !== 'W') return '';
+  if (studio()) { // only the ones switched on (the palette and Settings switch them)
+    const on = (k) => settings[k];
+    if (!on('showBases') && !on('showTight')) return '';
+  }
   const cur = settings.showBases ? state.bases?.find((b) => !b.broke) : null;
   const last = state.bars[state.bars.length - 1];
   const gap = cur && last ? (cur.pivot / last.close - 1) * 100 : null;
-  return `<button class="ma-chip${settings.showBases ? '' : ' off'}" data-pat="showBases" title="${settings.showBases ? 'Hide' : 'Show'} bases with their pivot (buy point): flat, cup, cup with handle, with depth, length and volatility contraction"><i class="pat-sw bases"></i>Bases${cur ? `<span class="v">pivot ${fmtNum(cur.pivot, precisionOf(state.code, cur.pivot))}${gap != null ? ` (${gap >= 0 ? '' : '−'}${Math.abs(gap).toFixed(1)}% ${gap >= 0 ? 'above' : 'below'})` : ''}</span>` : ''}</button>`
-    + `<button class="ma-chip${settings.showTight ? '' : ' off'}" data-pat="showTight" title="${settings.showTight ? 'Hide' : 'Show'} tightness: inside ${state.tf === 'W' ? 'weeks and three weeks tight (3WT)' : 'days (dots), tight closes and volume dry-up (VDU)'}"><i class="pat-sw tight"></i>Tight</button>`;
+  return (studio() && !settings.showBases ? '' : `<button class="ma-chip${settings.showBases ? '' : ' off'}" data-pat="showBases" title="${settings.showBases ? 'Hide' : 'Show'} bases with their pivot (buy point): flat, cup, cup with handle, with depth, length and volatility contraction"><i class="pat-sw bases"></i>Bases${cur ? `<span class="v">pivot ${fmtNum(cur.pivot, precisionOf(state.code, cur.pivot))}${gap != null ? ` (${gap >= 0 ? '' : '−'}${Math.abs(gap).toFixed(1)}% ${gap >= 0 ? 'above' : 'below'})` : ''}</span>` : ''}</button>`)
+    + (studio() && !settings.showTight ? '' : `<button class="ma-chip${settings.showTight ? '' : ' off'}" data-pat="showTight" title="${settings.showTight ? 'Hide' : 'Show'} tightness: inside ${state.tf === 'W' ? 'weeks and three weeks tight (3WT)' : 'days (dots), tight closes and volume dry-up (VDU)'}"><i class="pat-sw tight"></i>Tight</button>`);
 }
 function togglePattern(key) {
   settings[key] = !settings[key];
@@ -3717,7 +3772,7 @@ function renderWatchlist() {
     const st = marketStatus(marketKind(metaOf(code)));
     const note = list.notes?.[code];
     return `<div class="wl-row${code === state.code ? ' sel' : ''}${flash}${note?.dim ? ' dim' : ''}" role="option" aria-selected="${code === state.code}" data-code="${esc(code)}" tabindex="-1" title="${esc(note?.title || metaOf(code).name)}">
-      <span class="wl-sym">${avatar(code)}<span class="wl-tk">${esc(ticker(code))}</span>${note?.badge ? `<span class="wl-badge${note.badgeClass ? ' ' + note.badgeClass : ''}">${esc(note.badge)}</span>` : ''}${earningsBadge(code)}${boBadge(code)}<i class="mkt-dot ${st.open ? 'open' : ''}${isLive(code) ? ' live' : ''}" title="${isLive(code) ? 'Live' : st.open ? 'Market open' : 'Market closed'}"></i></span>
+      <span class="wl-sym">${avatar(code)}<span class="wl-tk">${esc(ticker(code))}</span>${state.book && holdingsOf(state.book, code).length ? '<i class="wl-own" title="In your books"></i>' : ''}${note?.badge ? `<span class="wl-badge${note.badgeClass ? ' ' + note.badgeClass : ''}">${esc(note.badge)}</span>` : ''}${earningsBadge(code)}${boBadge(code)}<i class="mkt-dot ${st.open ? 'open' : ''}${isLive(code) ? ' live' : ''}" title="${isLive(code) ? 'Live' : st.open ? 'Market open' : 'Market closed'}"></i></span>
       ${list.ext ? extCells(code, q, p) : state.scan.view === 'scan' ? scanCells(code) : `${sparkline(code, q)}
       <span class="num last">${q ? `<span class="tick${flash ? (flash.includes('up') ? ' up' : ' down') : ''}">${fmtNum(q.price, p)}</span>` : '<span class="sk sk-num"></span>'}${dayRange(q)}</span>
       <span class="num chgp ${dirClass(q?.change)}" title="${q && Number.isFinite(q.change) ? esc(fmtSigned(q.change, p)) : ''}">${q ? fmtPct(q.changeP) : ''}</span>`}
@@ -4238,6 +4293,8 @@ function openSettings(message) {
   f.live.checked = settings.live !== false;
   f.tz.value = ['local', 'America/Los_Angeles', 'America/New_York', 'UTC'].includes(settings.tz) ? settings.tz : 'local';
   f.hollow.checked = settings.hollow !== false;
+  f.showBases.checked = !!settings.showBases;
+  f.showTight.checked = !!settings.showTight;
   f.look.value = settings.look || 'classic';
   f.accent.value = settings.accent || 'blue';
   f.ma1w.value = settings.maWeeks[0];
@@ -4287,6 +4344,8 @@ $('#settingsForm').addEventListener('submit', async (e) => {
   settings.accessKey = f.accessKey.value.trim();
   settings.live = f.live.checked;
   settings.tz = f.tz.value;
+  settings.showBases = f.showBases.checked;
+  settings.showTight = f.showTight.checked;
   settings.hollow = f.hollow.checked;
   settings.look = f.look.value;
   settings.accent = f.accent.value || 'blue';
@@ -4356,6 +4415,19 @@ function bindUI() {
   // the phone: pull a list or Today down to refresh
   pullToRefresh($('#wlRows'), () => Promise.all([pollQuotes(), loadExt()]));
   pullToRefresh($('#todayScreenBody'), () => loadToday());
+  $('#viewsBtn').addEventListener('click', (e) => {
+    if (openMenu?.anchor === e.currentTarget) { closeMenu(); return; }
+    const item = (id, label, sub) => ($(id).hidden ? '' : `<button class="menu-item" data-view="${id}"><span>${label}</span><small>${sub}</small></button>`);
+    $('#viewsMenu').innerHTML = item('#todayBtn', 'Today', 'the morning brief') + item('#pfBtn', 'Portfolio', 'books vs SPY')
+      + item('#heatBtn', 'Heatmap', 'sectors and groups') + '<div class="menu-sep"></div><button class="menu-item" data-view="#cmdBtn"><span>Everything else</span><small>⌘K</small></button>';
+    showMenu($('#viewsMenu'), e.currentTarget, 'right');
+  });
+  $('#viewsMenu').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-view]');
+    if (!b) return;
+    closeMenu();
+    $(b.dataset.view).click();
+  });
   $('#mktHealth').addEventListener('click', (e) => {
     if (openMenu?.anchor === e.currentTarget) { closeMenu(); return; }
     renderHealthMenu();
