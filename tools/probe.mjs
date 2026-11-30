@@ -11,7 +11,7 @@ const get = async (label, url) => {
 };
 const show = (x, f = (j) => j) => console.log(`\n== ${x.label}: ${x.status ?? x.error}\n${JSON.stringify(f(x.j), null, 0)?.slice(0, 1500)}`);
 const from = new Date(Date.now() - 400 * 86400e3).toISOString().slice(0, 10);
-show(await get('EODHD real-time SNDK', `https://eodhd.com/api/real-time/SNDK.US?fmt=json&api_token=${E}`));
+// show(await get('EODHD real-time SNDK', `https://eodhd.com/api/real-time/SNDK.US?fmt=json&api_token=${E}`));
 show(await get('EODHD eod SNDK (last 6, and close/adjusted ratio jumps)', `https://eodhd.com/api/eod/SNDK.US?from=${from}&fmt=json&api_token=${E}`), (j) => {
   if (!Array.isArray(j)) return j;
   const jumps = [];
@@ -25,7 +25,8 @@ show(await get('EODHD splits SNDK', `https://eodhd.com/api/splits/SNDK.US?fmt=js
 // pre/post market
 show(await get('EODHD us-quote-delayed (extended quote) AAPL,SNDK', `https://eodhd.com/api/us-quote-delayed?s=AAPL.US,SNDK.US&fmt=json&api_token=${E}`));
 const t1 = Math.floor(Date.now() / 1000); const t0 = t1 - 4 * 86400;
-show(await get('EODHD intraday 5m AAPL, last 4 days: bars outside 9:30-16:00 ET?', `https://eodhd.com/api/intraday/AAPL.US?interval=5m&from=${t0}&to=${t1}&fmt=json&api_token=${E}`), (j) => {
+for (const [label, q] of [['5m, from 45 days back (as the app asks)', `interval=5m&from=${t1 - 45 * 86400}`], ['1h, from 30 days back', `interval=1h&from=${t1 - 30 * 86400}`]])
+show(await get(`EODHD intraday AAPL ${label}: bars outside 9:30-16:00 ET?`, `https://eodhd.com/api/intraday/AAPL.US?${q}&fmt=json&api_token=${E}`), (j) => {
   if (!Array.isArray(j)) return j;
   const et = (ts) => new Date(ts * 1000).toLocaleString('en-US', { timeZone: 'America/New_York', hour12: false, weekday: 'short', hour: '2-digit', minute: '2-digit' });
   const mins = (ts) => { const p = new Date(ts * 1000).toLocaleString('en-US', { timeZone: 'America/New_York', hour12: false, hour: '2-digit', minute: '2-digit' }).split(':'); return +p[0] * 60 + +p[1]; };
