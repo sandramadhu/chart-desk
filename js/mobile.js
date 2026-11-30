@@ -140,7 +140,10 @@ function installHint() {
 function registerWorker() {
   if (!('serviceWorker' in navigator)) return;
   if (location.protocol !== 'https:' && location.hostname !== 'localhost') return;
-  navigator.serviceWorker.register('sw.js').catch(() => { /* the page works without it */ });
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    // back from the background (an app on the Home Screen is often resumed, not opened): look for a new version
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => { /* the page works without it */ });
 }
 
 /** Called once by app.js after the chart and controls exist. */

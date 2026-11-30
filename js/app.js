@@ -1185,6 +1185,10 @@ async function ensureMeta(code) {
   } catch { /* names are optional */ }
 }
 
+/** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
+const APP_VERSION = 19;
+{ const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
+
 // ---------------------------------------------------------------- fetching, shown on the phone
 /** What each phone screen ('list' or 'today') is fetching now: a thin line over its rows, and a word at its foot. */
 const busy = { list: new Map(), today: new Map() };

@@ -1,7 +1,7 @@
 // Chart Desk's service worker: keeps the app's own files (the page, styles, scripts, icons and the chart library) so
 // it opens from the Home Screen quickly and even offline. Prices, books and everything else from the relay are never
 // stored here: those requests go to another address, or are fetch() calls, and pass straight through.
-const CACHE = 'chart-desk-shell-v18';
+const CACHE = 'chart-desk-shell-v19'; // keep in step with APP_VERSION in js/app.js
 const SHELL = ['./', 'index.html', 'styles.css', 'css/mobile.css', 'manifest.webmanifest', 'icons/favicon.svg', 'icons/icon-192.png'];
 const LIB = 'https://cdn.jsdelivr.net/npm/lightweight-charts@';
 
@@ -25,8 +25,11 @@ function isShell(req, url) {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (!isShell(e.request, url)) return;
+  // cache: 'no-cache' asks the server each time (a quick 304 when nothing changed), never the browser's own
+  // 10-minute copy, so a new version shows the next time the app opens
+  const fresh = e.request.mode === 'navigate' ? fetch(url.href, { cache: 'no-cache', credentials: 'same-origin' }) : fetch(e.request, { cache: 'no-cache' });
   e.respondWith(
-    fetch(e.request).then((res) => {
+    fresh.then((res) => {
       if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
       return res;
     }).catch(() => caches.match(e.request).then((hit) => hit || (e.request.mode === 'navigate' ? caches.match('index.html') : Response.error()))),
