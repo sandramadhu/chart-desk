@@ -448,18 +448,34 @@ function bindPhoneSheet() {
   grab.addEventListener('click', () => setPhoneSheet(false));
   $('#mDScrim').addEventListener('click', () => setPhoneSheet(false));
 }
-let heroLast = { code: null, price: null, roll: '', at: 0 };
+let heroLast = { code: null, price: null, timer: 0 };
 /** Studio: the latest price, large, with the day's change. */
-function heroHtml() {
+function renderHero() {
   const bars = state.bars;
   const b = bars[bars.length - 1];
   const pv = bars[bars.length - 2] || b;
   const p = precisionOf(state.code, b.close);
   const chg = b.close - pv.close;
-  let roll = '';
-  if (heroLast.code === state.code && heroLast.price != null && b.close !== heroLast.price) roll = b.close > heroLast.price ? ' roll-up' : ' roll-down';
-  heroLast = { code: state.code, price: b.close, roll: roll || (Date.now() - heroLast.at < 600 ? heroLast.roll : ''), at: roll ? Date.now() : heroLast.at };
-  return `<span class="h-price${heroLast.roll}">${fmtNum(b.close, p)}</span><span class="h-chg ${dirClass(chg)}">${fmtSigned(chg, p)}&ensp;${fmtPct((chg / pv.close) * 100)}</span>`;
+  const el = $('#lgHero');
+  // the elements stay; only their text changes (rebuilding them restarted any effect and made the price jump)
+  if (!el.firstElementChild) el.innerHTML = '<span class="h-price"></span><span class="h-chg"></span>';
+  const [price, ch] = el.children;
+  const txt = fmtNum(b.close, p);
+  if (price.textContent !== txt) {
+    if (heroLast.code === state.code && heroLast.price != null && b.close !== heroLast.price) {
+      // a soft tint in the direction of the trade, fading back (no movement)
+      price.classList.remove('tint-up', 'tint-down');
+      price.classList.add(b.close > heroLast.price ? 'tint-up' : 'tint-down');
+      clearTimeout(heroLast.timer);
+      heroLast.timer = setTimeout(() => price.classList.remove('tint-up', 'tint-down'), 450);
+    }
+    price.textContent = txt;
+  }
+  heroLast.code = state.code;
+  heroLast.price = b.close;
+  const chTxt = `${fmtSigned(chg, p)} ${fmtPct((chg / pv.close) * 100)}`;
+  if (ch.textContent !== chTxt) ch.textContent = chTxt;
+  ch.className = `h-chg ${dirClass(chg)}`;
 }
 let storyKey = '';
 let baseMemo = { key: '', bases: [] };
@@ -561,7 +577,7 @@ function updateLegend(param) {
       : '');
   $('.legend').classList.toggle('hov', !!(param && param.point));
   $('.chart-wrap').classList.toggle('hov', !!(param && param.point));
-  if (studio()) { $('#lgHero').innerHTML = heroHtml(); if (!(param && param.point)) renderStory(); } else $('#lgStory').hidden = true;
+  if (studio()) { renderHero(); if (!(param && param.point)) renderStory(); } else $('#lgStory').hidden = true;
   renderRsLegend(i);
   $('#volLegend').innerHTML = `<span class="k">Vol</span><span class="v ${cls}">${fmtVol(b.volume)}</span>` +
     `<span class="k">SMA ${settings.volMa}</span><span class="v vma">${fmtVol(state.volMaVals?.[i])}</span>`;

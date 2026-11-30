@@ -1089,7 +1089,10 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
 /* the legend: the price large, the story beneath; the bar's prices only while pointing at one */
 :root[data-look="studio"] .legend { top: 12px; left: 18px; gap: 6px; }
 :root[data-look="studio"] .lg-hero { display: flex; align-items: baseline; gap: 14px; margin-top: 2px; }
-.h-price { font: 300 40px/1 var(--font-num); letter-spacing: -.02em; color: var(--text); }
+.h-price { font: 300 40px/1 var(--font-num); letter-spacing: -.02em; color: var(--text); font-variant-numeric: tabular-nums; transition: color .45s ease-out; }
+.h-chg { font-variant-numeric: tabular-nums; }
+.h-price.tint-up { color: color-mix(in srgb, var(--up) 55%, var(--text)); transition: none; }
+.h-price.tint-down { color: color-mix(in srgb, var(--down) 55%, var(--text)); transition: none; }
 .h-chg { font: 500 15px var(--font-num); }
 .h-chg.up { color: var(--up); } .h-chg.down { color: var(--down); }
 :root[data-look="studio"] .lg-story:not([hidden]) {
@@ -1211,10 +1214,6 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
 :root[data-look="studio"] .mkt-health .mh-idx, :root[data-look="studio"] .mkt-health .mh-b { display: none; }
 @media (max-width: 640px) { :root[data-look="studio"] .views-btn { display: none; } }
 /* 6. motion that means something */
-:root[data-look="studio"] .h-price.roll-up { animation: rollUp .45s cubic-bezier(.2, .8, .2, 1); }
-:root[data-look="studio"] .h-price.roll-down { animation: rollDown .45s cubic-bezier(.2, .8, .2, 1); }
-@keyframes rollUp { from { transform: translateY(8px); opacity: .35; color: var(--up); } }
-@keyframes rollDown { from { transform: translateY(-8px); opacity: .35; color: var(--down); } }
 :root[data-look="studio"] .h-price { display: inline-block; }
 :root[data-look="studio"] .flash-up { animation: glowUp 1.6s ease-out; }
 :root[data-look="studio"] .flash-down { animation: glowDown 1.6s ease-out; }
@@ -1224,7 +1223,7 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
 :root[data-look="studio"] .menu:not([hidden]) { animation: dlgIn .16s ease-out; }
 @keyframes dlgIn { from { transform: translateY(8px) scale(.985); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  :root[data-look="studio"] .h-price, :root[data-look="studio"] .flash-up, :root[data-look="studio"] .flash-down,
+  :root[data-look="studio"] .h-price.tint-up, :root[data-look="studio"] .h-price.tint-down, :root[data-look="studio"] .flash-up, :root[data-look="studio"] .flash-down,
   :root[data-look="studio"] .dlg[open], :root[data-look="studio"] .menu { animation: none !important; }
 }
 
