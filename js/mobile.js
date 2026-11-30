@@ -173,7 +173,16 @@ export function initMobile(h = {}) {
   bar.className = 'm-tabbar';
   bar.setAttribute('role', 'tablist');
   bar.innerHTML = TABS.map(([id, label]) => `<button data-tab="${id}" role="tab" aria-selected="false">${svg(ICON[id], 25)}<span>${label}</span></button>`).join('');
-  bar.addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) setTab(b.dataset.tab); });
+  // a double tap on Watchlist: the next of your lists, biggest gainers first
+  let lastListTap = 0;
+  bar.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tab]');
+    if (!b) return;
+    const was = tab;
+    setTab(b.dataset.tab);
+    if (b.dataset.tab !== 'list') return;
+    if (was === 'list' && Date.now() - lastListTap < 400) { lastListTap = 0; hooks.nextList?.(); } else lastListTap = Date.now();
+  });
   document.body.append(bar);
 
   // the drawing button on the chart

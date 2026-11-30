@@ -122,7 +122,9 @@ Home Screen**. It opens full screen with its own icon, and keeps your settings a
 On a phone the page becomes one screen at a time, chosen from a tab bar: **Chart** (timeframes first; the pencil
 button opens the drawing tools, including a line at a typed price), **Watchlist** (big rows with the company, the
 20-day line, price, change and RS; tap a row for its chart, tap the title to switch lists), **Details**, and **More**
-(compare with SPY, theme, settings). Pinch and drag to zoom and scroll the chart. The app's own files are kept on the
+(compare with SPY, theme, settings). Double-tap **Watchlist** to page through your lists: each double tap opens the
+next of your watchlists and book lists (not the indexes or Coming up), biggest % change first, and its name shows
+briefly at the bottom ("N6 · 5 of 8"). Pinch and drag to zoom and scroll the chart. The app's own files are kept on the
 phone so it opens quickly; prices and your books always come fresh from the relay.
 
 While the Watchlist or Today screen is fetching, a thin line runs along the top of its rows. During the slow update

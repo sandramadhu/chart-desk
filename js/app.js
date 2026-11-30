@@ -1220,7 +1220,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 23;
+const APP_VERSION = 24;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -4618,6 +4618,29 @@ $('#listMenu').addEventListener('click', (e) => {
   }
 });
 
+/** The phone's double tap on Watchlist: the next of your watchlists and book lists, in the menu's order, biggest % change first. */
+function nextList() {
+  const lists = [...state.lists.lists, ...state.bookLists].filter((l) => l.codes.length);
+  if (!lists.length) return;
+  const i = lists.findIndex((l) => l.id === state.lists.active);
+  const next = lists[(i + 1) % lists.length]; // from an index or another list: the first of yours
+  $('#wlRows').scrollTop = 0;
+  state.lists.active = next.id;
+  saveLists();
+  state.sort = { key: 'chgp', dir: -1 };
+  if (state.scan.view === 'scan') { state.scan.view = 'price'; store.set('scan', state.scan); } // the Chg% column on screen
+  renderWatchlist();
+  pollQuotes({ now: true });
+  pageToast(`${next.name} · ${lists.indexOf(next) + 1} of ${lists.length}`);
+}
+/** One toast for paging: each new list replaces the last one's name. */
+let pageToastEl = null;
+function pageToast(text) {
+  if (pageToastEl?.isConnected) pageToastEl.classList.add('out');
+  toast(text, 1400);
+  pageToastEl = $('#toasts').lastElementChild;
+}
+
 // Search
 let searchMode = 'open';
 let searchHits = [];
@@ -5252,7 +5275,7 @@ async function boot() {
     showMsg("The chart library didn't load. Check your connection and reload the page.", 'error');
     return;
   }
-  initMobile({ resizePanes: () => sizePanes(), showToday: () => loadToday() });
+  initMobile({ resizePanes: () => sizePanes(), showToday: () => loadToday(), nextList });
   createChart();
   bindUI();
   renderTools('cursor');
