@@ -316,7 +316,7 @@
   #settingsDlg form { height: 100%; display: flex; flex-direction: column; }
   #settingsDlg input, #settingsDlg select { font-size: 16px; }
 
-  .menu { max-width: calc(100vw - 16px); }
+  .menu { max-width: calc(100vw - 16px); max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 16px); overflow-y: auto; overscroll-behavior: contain; }
   .menu .menu-item { min-height: 44px; font-size: 15px; }
   .toasts { bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 12px); }
 }
@@ -467,7 +467,7 @@
   --g-sel: rgba(40, 60, 120, .09);
   --g-bar: 64px;   /* the tab bar's height */
   --g-gap: max(10px, calc(env(safe-area-inset-bottom, 0px) - 6px)); /* under it, just above the home indicator */
-  --g-clear: calc(var(--g-bar) + var(--g-gap) + 10px); /* what the content leaves free under its last line */
+  --g-clear: calc(var(--g-bar) + var(--g-gap) + 22px); /* what the content leaves free under its last line */
 }
 @media (prefers-color-scheme: dark) {
   :root[data-look="studio"]:not([data-theme="light"]) {
@@ -490,7 +490,7 @@
 
   /* the tab bar: a glass capsule; the tab you're on sits in a lozenge */
   :root[data-look="studio"] .m-tabbar {
-    z-index: 61; /* over the screens (the panel is a flex item at 40) and the details sheet */
+    z-index: 41; /* over the screens (the panel is a flex item at 40), under the menus (50) */
     left: 14px; right: 14px; bottom: var(--g-gap); top: auto; height: var(--g-bar); padding: 5px;
     border: 0; border-radius: 32px; background: var(--g-bg);
     -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: var(--g-edge), var(--g-shadow);
@@ -518,6 +518,7 @@
     -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: var(--g-edge), var(--g-shadow);
   }
   /* the details pulled up: a sheet to the bottom, its end clear of the tab bar */
+  :root[data-look="studio"] .app.m-dsheet ~ .m-tabbar { z-index: 61; } /* and over the details sheet (60) */
   :root[data-look="studio"] .app.m-chart.m-dsheet .panel { bottom: 0; padding-bottom: var(--g-clear); border-radius: 28px 28px 0 0; }
 
   /* the list: its switches are glass; its "updated" line is a small glass pill just above the tab bar */
@@ -529,10 +530,17 @@
     background: var(--g-bg-strong); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: var(--g-edge), var(--g-lift);
   }
   :root[data-look="studio"] #wlFresh:empty { display: none; }
+  :root[data-look="studio"] body:has(.toast:not(.out)) #wlFresh { opacity: 0; } /* one pill at a time: a notice ("N6 · 5 of 8") takes the place */
+  :root[data-look="studio"] #wlFresh { transition: opacity .2s; }
+  :root[data-look="studio"] .menu { border: 0; border-radius: 18px; background: var(--g-bg-strong); -webkit-backdrop-filter: blur(30px) saturate(190%); backdrop-filter: blur(30px) saturate(190%); box-shadow: var(--g-edge), var(--g-shadow); }
 
   /* sheets, notices and the install hint */
   :root[data-look="studio"] .m-sheet { border-radius: 30px; background: var(--g-bg-strong); -webkit-backdrop-filter: blur(30px) saturate(190%); backdrop-filter: blur(30px) saturate(190%); box-shadow: var(--g-edge), 0 -10px 40px rgba(0, 0, 0, .25); }
   :root[data-look="studio"] .toasts { bottom: calc(var(--g-bar) + var(--g-gap) + 48px); }
   :root[data-look="studio"] .toast { border-radius: 20px; background: var(--g-bg-strong); color: var(--text); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: var(--g-edge), var(--g-shadow); }
-  :root[data-look="studio"] .m-hint { bottom: calc(var(--g-bar) + var(--g-gap) + 10px); }
+  :root[data-look="studio"] .m-hint {
+    bottom: calc(var(--g-bar) + var(--g-gap) + 10px); border-radius: 22px; background: var(--g-bg-strong); color: var(--text);
+    -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: var(--g-edge), var(--g-shadow);
+  }
+  :root[data-look="studio"] body:has(.m-hint) .toasts { bottom: calc(var(--g-bar) + var(--g-gap) + 76px); } /* notices above the hint */
 }

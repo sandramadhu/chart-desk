@@ -1220,7 +1220,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 25;
+const APP_VERSION = 26;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -4537,7 +4537,7 @@ function showMenu(el, anchor, align = 'left') {
   let left = align === 'right' ? r.right - w : r.left;
   left = Math.max(8, Math.min(window.innerWidth - w - 8, left));
   el.style.left = `${left}px`;
-  el.style.top = `${Math.min(r.bottom + 6, window.innerHeight - el.offsetHeight - 8)}px`;
+  el.style.top = `${Math.max(8, Math.min(r.bottom + 6, window.innerHeight - el.offsetHeight - 8))}px`; // a menu taller than the space scrolls
   anchor.setAttribute('aria-expanded', 'true');
   openMenu = { el, anchor };
 }
