@@ -129,7 +129,10 @@ While the Watchlist or Today screen is fetching, a thin line runs along the top 
 of the S&P lists it fills as the prices come in, and the foot of the list says what's loading ("Updating prices ·
 120 of 503"). Rows still waiting for a price shimmer. If a fetch fails, the line turns amber and the foot says
 *Couldn't update · Tap to retry*. Fetches that finish within 300 ms don't show the line. After a pull to refresh or a
-list switch it shows at once and stays at least 1.2 s. The desktop doesn't show it.
+list switch it shows at once and stays at least 1.2 s. The chart view has the same line along its top while a stock you
+opened loads; until its bars come, the header shows its ticker with a grey placeholder for the price (not the last
+stock's figures), and a stock found by search, in none of your lists, fetches its price at once rather than at the next
+minute's poll. The desktop doesn't show the line.
 
 ## Today, breakouts and the list pager
 

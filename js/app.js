@@ -461,7 +461,7 @@ function renderPeek() {
   const el = $('#mPeek');
   if (!el) return;
   const code = state.code;
-  const last = state.bars.at(-1);
+  const last = state.barsCode && state.barsCode !== code ? null : state.bars.at(-1); // not the last stock's price
   const hs = holdingsOf(state.book, code);
   let gain = null;
   if (hs.length && last) {
@@ -506,7 +506,7 @@ function renderHero() {
   const chg = b.close - pv.close;
   const el = $('#lgHero');
   // the elements stay; only their text changes (rebuilding them restarted any effect and made the price jump)
-  if (!el.firstElementChild) el.innerHTML = '<span class="h-price"></span><span class="h-chg"></span>';
+  if (!el.querySelector('.h-price')) el.innerHTML = '<span class="h-price"></span><span class="h-chg"></span>';
   const [price, ch] = el.children;
   const txt = fmtNum(b.close, p);
   if (price.textContent !== txt) {
@@ -533,6 +533,7 @@ let storyKey = '';
 let baseMemo = { key: '', bases: [] };
 /** Studio: the stock's story in one line: the base or breakout, RS, its group, earnings soon, and your position. */
 function renderStory() {
+  if (state.barsCode && state.barsCode !== state.code) { $('#lgStory').hidden = true; renderPeek(); return; } // still loading
   const el = $('#lgStory');
   const bars = state.bars;
   const code = state.code;
@@ -604,6 +605,13 @@ function updateLegend(param) {
   renderExtLegend();
   renderSourcePill();
 
+  if (state.barsCode && state.barsCode !== code) { // the bars on screen are the last stock's: no figures yet
+    $('#lgHero').innerHTML = '<span class="sk sk-hero"></span>';
+    $('#lgStory').hidden = true;
+    $('#lgOhlc').innerHTML = ''; $('#lgMas').innerHTML = ''; $('#volLegend').innerHTML = ''; $('#rsLegend').innerHTML = '';
+    if (studio()) renderStory();
+    return;
+  }
   if (!bars.length) { $('#lgOhlc').innerHTML = ''; $('#lgMas').innerHTML = ''; $('#volLegend').innerHTML = ''; return; }
   let i = bars.length - 1;
   if (param && param.logical != null && param.point) i = Math.max(0, Math.min(bars.length - 1, Math.round(param.logical)));
@@ -892,7 +900,7 @@ function renderRsLegend(i) {
     const ps = chart.panes();
     if (ps[2]) el.style.top = `${ps[0].getHeight() + ps[1].getHeight() + 2 + 6}px`;
   } catch { /* not laid out yet */ }
-  if (!rsLine || !state.rsVals) { el.innerHTML = ''; return; }
+  if (!rsLine || !state.rsVals || (state.barsCode && state.barsCode !== state.code)) { el.innerHTML = ''; return; }
   const k = i == null ? state.rsVals.length - 1 : i;
   const v = state.rsVals[k];
   const r = state.code === benchCode() ? null : rsRating();
@@ -1109,13 +1117,17 @@ async function loadChart() {
   const seq = ++state.loadSeq;
   const code = state.code;
   const tf = TIMEFRAMES[state.tf];
+  const fresh = state.barsCode !== code; // a new stock, not just another timeframe
   showMsg(`Loading ${ticker(code)}…`, 'loading');
+  if (fresh) updateLegend(null); // its name at once, with no price until its bars come
+  const job = busyStart('chart', 'chart', '', { now: fresh });
   try {
     const rows = await state.provider.raw(code, tf.src, { full: wantsFull(code) });
     if (seq !== state.loadSeq) return;
     foldLatest(code, rows, tf.src); // open on the price the list shows, not the one the history was fetched with
     state.curRows = rows;
     if (tf.src === 'd' && wantsFull(code)) state.curDaily = rows;
+    state.barsCode = code;
     setBars(buildBars(rows, tf, { kind: marketKind(metaOf(code)), adjusted: settings.adj }));
     resetChart(); // every stock or timeframe opens on the reset view: the latest bars, both scales fitted
     renderExtLine();
@@ -1125,8 +1137,25 @@ async function loadChart() {
     applyCompare();
   } catch (err) {
     if (seq !== state.loadSeq) return;
+    state.barsCode = code;
     setBars([]);
     showMsg(err.message || String(err), 'error');
+  } finally {
+    job.end(); // a failure shows in the chart's own message
+  }
+}
+/** A stock found by search (in no list) has no price until the next poll, up to a minute away: fetch it now. */
+async function quoteNow(code) {
+  const prov = state.provider;
+  if (!prov || state.quotes.has(code)) return;
+  const job = busyStart('chart', 'quote', '');
+  try {
+    const [q] = await prov.quotes([code]);
+    if (prov !== state.provider || !q || state.quotes.has(code)) return;
+    state.quotes.set(code, q);
+    if (code === state.code) { if (prov.live) await applyLive(q); else updateLegend(null); renderDetails(); }
+  } catch { /* the minute's poll tries again */ } finally {
+    job.end();
   }
 }
 async function loadDetails() {
@@ -1174,7 +1203,7 @@ async function selectSymbol(code, { fromList = false } = {}) {
   renderWatchlist();
   if (!fromList) scrollRowIntoView();
   loadResults(code);
-  await Promise.all([loadChart(), loadDetails(), ensureMeta(code)]);
+  await Promise.all([loadChart(), loadDetails(), ensureMeta(code), quoteNow(code)]);
 }
 async function ensureMeta(code) {
   if (state.meta[code] || state.indexMeta[code] || state.providerMeta?.[code] || state.provider.kind !== 'eodhd') return;
@@ -1191,13 +1220,13 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 22;
+const APP_VERSION = 23;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
 /** What each phone screen ('list' or 'today') is fetching now: a thin line over its rows, and a word at its foot. */
-const busy = { list: new Map(), today: new Map() };
-const busyErr = { list: new Map(), today: new Map() };
+const busy = { list: new Map(), today: new Map(), chart: new Map() };
+const busyErr = { list: new Map(), today: new Map(), chart: new Map() };
 const busyUi = {};
 let busySeq = 0;
 /**
@@ -1221,7 +1250,7 @@ function busyStart(view, source, label, { total = 0, now = false, retry = null }
 }
 function busyBar(view) {
   if (busyUi[view]) return busyUi[view];
-  const host = view === 'list' ? $('#wlRows') : $('#todayScreenBody');
+  const host = { list: $('#wlRows'), today: $('#todayScreenBody'), chart: $('#chart') }[view];
   if (!host) return null;
   const el = document.createElement('div');
   el.className = 'm-load';
