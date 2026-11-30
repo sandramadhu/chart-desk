@@ -1963,7 +1963,7 @@ async function loadIndexes() {
     // (a copy kept from before the members carried their industry is read again)
     if (!kept || Date.now() - kept.at > INDEX_CHECK || Object.values(kept.members || {})[0]?.length < 3) {
       try {
-        const r = await prov.get('/index', { which });
+        const r = await prov.get('/index', { which, v: 2 }); // v: a new address, past copies the browser kept without the industries
         if (prov !== state.provider) return;
         const before = kept?.members ? new Set(Object.keys(kept.members)) : null;
         const now = Object.keys(r.members || {});
@@ -2003,6 +2003,7 @@ async function loadIndexes() {
     if (rsScores?.scores) openGroup(name); else state.pendingGroup = name;
   }
   renderWatchlist();
+  if ($('#heatDlg')?.open) renderHeat();
   if (activeList().id?.startsWith('index:')) pollQuotes();
   indexTimer = setTimeout(loadIndexes, 3 * 3600e3);
 }
@@ -2622,7 +2623,13 @@ function renderHeat() {
 /** The groups ranked: rank, group, sector, stocks, average RS, the day's change, the three strongest members. */
 function renderGroups(box) {
   const list = groupRanks();
-  if (!list.length) { box.innerHTML = '<div class="heat-empty">Loading the groups…</div>'; return; }
+  if (!list.length) {
+    const why = !rsScores?.scores || !state.indexLists.length ? 'Loading the groups…'
+      : !Object.keys(groupOf).length ? 'The industry of each member hasn’t arrived yet. It comes with the S&amp;P member lists; they are read again now.' : 'No group has RS scores yet.';
+    box.innerHTML = `<div class="heat-empty">${why}</div>`;
+    if (!Object.keys(groupOf).length && rsScores?.scores && !renderGroups.retried) { renderGroups.retried = true; for (const w of ['sp500', 'sp400']) store.set('index.' + w, null); loadIndexes(); }
+    return;
+  }
   box.innerHTML = `<div class="grp-scroll"><table class="grp-table"><thead><tr><th>#</th><th>Group</th><th>Stocks</th><th title="The members' average RS score, as a 1-99 rank among the groups">Group RS</th><th>Day</th><th>Strongest</th></tr></thead><tbody>
     ${list.map((g) => {
       const top = [...g.codes].sort((a, b) => (rsScores.scores[ticker(b)] ?? 0) - (rsScores.scores[ticker(a)] ?? 0)).slice(0, 3);
@@ -3069,7 +3076,7 @@ let groupMemo = null;
 /** Every group of the S&P 500 and 400, ranked by its members' average RS score: [{ name, sector, codes, avg, rank, pct, day }] */
 function groupRanks() {
   if (!rsScores?.scores || !state.indexLists.length) return [];
-  const key = `${rsScores.asOf}|${state.indexLists.map((l) => l.codes.length).join(',')}`;
+  const key = `${rsScores.asOf}|${state.indexLists.map((l) => l.codes.length).join(',')}|${Object.keys(groupOf).length}`;
   if (groupMemo?.key === key) return groupMemo.list;
   const by = new Map();
   for (const l of state.indexLists) {
@@ -3089,7 +3096,7 @@ function groupRanks() {
   }
   list.sort((a, b) => b.avg - a.avg);
   list.forEach((g, i) => { g.rank = i + 1; g.pct = Math.round(99 - (98 * i) / Math.max(1, list.length - 1)); });
-  groupMemo = { key, list };
+  groupMemo = list.length ? { key, list } : null;
   return list;
 }
 const groupInfo = (code) => groupRanks().find((g) => g.name === groupOf[code]) || null;
