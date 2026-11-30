@@ -56,7 +56,7 @@ jobs:
           [ -n "$RELAY_URL" ] || { echo "No relay address."; exit 0; }
           code=$(curl -s -o book.json -w '%{http_code}' -H "X-Access-Key: $CHARTS_ACCESS_KEY" "$RELAY_URL/book?fresh=1")
           if [ "$code" = 200 ]; then
-            jq -r '"Books: read OK, \([.ledgers[] | .books | length] | add // 0) books, weekly design entries: \(.design.entries // {} | length), strategy config read: \(.config != null), monthly design state: \(.monthlyDesign != null)"' book.json
+            jq -r '"Books: read OK, \([.ledgers[] | .books | length] | add // 0) books, weekly design entries: \(.design.entries // {} | length), strategy config read: \(.config != null), monthly design state: \(.monthlyDesign != null), splits since the books began: \(.splits // {} | to_entries | map("\(.key) \(.value | map("\(.date) \(.ratio)") | join(", "))") | join("; "))"' book.json
           else
             echo "Books: the relay answered $code: $(jq -r '.error // "no message"' book.json 2>/dev/null)"
           fi
