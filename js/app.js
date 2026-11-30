@@ -820,6 +820,7 @@ async function loadRsScores() {
     return;
   }
   rsScoresLoading = true;
+  const job = busyStart('list', 'rs', 'Loading RS ratings\u2026', { retry: loadRsScores });
   try {
     const r = await prov.get('/rs');
     store.set('rsScores', { v: 5, at: Date.now(), asOf: r.asOf, dates: r.dates, universe: r.universe, scores: r.scores, rel3: r.rel3, stats: r.stats, breadth: r.breadth });
@@ -829,6 +830,7 @@ async function loadRsScores() {
     rsScores = kept?.scores ? { ...kept, sorted: Object.values(kept.scores).sort((a, b) => a - b) } : { error: err.message };
   } finally {
     rsScoresLoading = false;
+    job.end(rsScores?.error ? new Error(rsScores.error) : null);
   }
   renderRsLegend(null);
   if (state.pendingGroup) { const g = state.pendingGroup; state.pendingGroup = null; openGroup(g); }
@@ -1183,9 +1185,90 @@ async function ensureMeta(code) {
   } catch { /* names are optional */ }
 }
 
+// ---------------------------------------------------------------- fetching, shown on the phone
+/** What each phone screen ('list' or 'today') is fetching now: a thin line over its rows, and a word at its foot. */
+const busy = { list: new Map(), today: new Map() };
+const busyErr = { list: new Map(), today: new Map() };
+const busyUi = {};
+let busySeq = 0;
+/**
+ * Mark a fetch for a screen. `label` is a string, or a function of { done, total } for one that counts;
+ * `total` makes the line fill as it goes; `now` shows it at once; `retry` runs it again after a failure.
+ * Returns { step(done), end(err) }.
+ */
+function busyStart(view, source, label, { total = 0, now = false, retry = null } = {}) {
+  const id = ++busySeq;
+  busy[view].set(id, { source, label, total, done: 0, now, at: Date.now() });
+  busyErr[view].delete(source);
+  renderBusy(view);
+  return {
+    step(done) { const x = busy[view].get(id); if (x) { x.done = done; renderBusy(view); } },
+    end(err) {
+      if (!busy[view].delete(id)) return;
+      if (err) busyErr[view].set(source, { msg: String(err.message || err), retry });
+      renderBusy(view);
+    },
+  };
+}
+function busyBar(view) {
+  if (busyUi[view]) return busyUi[view];
+  const host = view === 'list' ? $('#wlRows') : $('#todayScreenBody');
+  if (!host) return null;
+  const el = document.createElement('div');
+  el.className = 'm-load';
+  el.setAttribute('aria-hidden', 'true');
+  el.innerHTML = '<i></i>';
+  host.before(el);
+  return (busyUi[view] = { el, shownAt: 0, t: 0 });
+}
+/** The line: hidden for a fetch done within 300 ms; once up, it stays half a second, then fades. */
+function renderBusy(view) {
+  const b = busyBar(view);
+  if (!b) return;
+  const items = [...busy[view].values()];
+  const on = b.el.classList.contains('on');
+  clearTimeout(b.t);
+  const det = items.find((x) => x.total > 0);
+  if (items.length) b.el.classList.toggle('det', !!det);
+  if (det) b.el.style.setProperty('--p', String(Math.min(1, Math.max(0.04, det.done / det.total))));
+  else if (!items.length && b.el.classList.contains('det')) b.el.style.setProperty('--p', '1');
+  b.el.classList.toggle('err', !items.length && busyErr[view].size > 0);
+  if (items.length && !on) {
+    const wait = items.some((x) => x.now) ? 0 : Math.max(0, 300 - (Date.now() - Math.min(...items.map((x) => x.at))));
+    b.t = setTimeout(() => { if (busy[view].size) { b.el.classList.add('on'); b.shownAt = Date.now(); } renderFreshness(); }, wait);
+  } else if (!items.length && on) {
+    b.t = setTimeout(() => { b.el.classList.remove('on'); renderFreshness(); }, Math.max(0, 500 - (Date.now() - b.shownAt)));
+  }
+  renderFreshness();
+}
+/** The foot of a phone screen while it fetches (or after it failed), or null for the usual "updated" line. */
+function busyFoot(view) {
+  if (!isPhone()) return null;
+  const items = [...busy[view].values()];
+  if (items.length && busyUi[view]?.el.classList.contains('on')) {
+    const x = items.find((i) => i.total > 0) || items[items.length - 1];
+    const label = typeof x.label === 'function' ? x.label(x) : x.label;
+    return `<span class="m-spin"></span>${esc(label)}`;
+  }
+  if (!items.length && busyErr[view].size) {
+    const msg = [...busyErr[view].values()][0].msg;
+    return `<button type="button" class="m-retry" data-retry="${view}" title="${esc(msg)}">Couldn’t update · <b>Tap to retry</b></button>`;
+  }
+  return null;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-retry]');
+  if (!b) return;
+  const view = b.dataset.retry;
+  const runs = new Set([...busyErr[view].values()].map((x) => x.retry).filter(Boolean));
+  busyErr[view].clear();
+  renderBusy(view);
+  for (const run of runs) run();
+});
+
 // ---------------------------------------------------------------- live quotes
 let pollTimer = null;
-async function pollQuotes() {
+async function pollQuotes({ now = false } = {}) {
   clearTimeout(pollTimer);
   const prov = state.provider;
   if (!prov) return;
@@ -1196,6 +1279,8 @@ async function pollQuotes() {
   lastPoll = Date.now();
   updateLiveCodes();
   if (big) sweepQuotes(list);
+  const job = busyStart('list', 'quotes', 'Updating prices…', { now: now === true, retry: () => pollQuotes({ now: true }) });
+  let jobErr = null;
   try {
     const qs = await prov.quotes(codes);
     if (prov !== state.provider) return;
@@ -1217,9 +1302,12 @@ async function pollQuotes() {
     }
     if (isLive(state.code)) await refreshHistory();
   } catch (err) {
+    jobErr = err;
     if (prov !== state.provider) return;
     if (!state.srcError) toast(err.message || String(err));
     state.srcError = err.message || String(err);
+  } finally {
+    job.end(prov === state.provider ? jobErr : null);
   }
   renderWatchlist();
   renderDetails();
@@ -2225,6 +2313,8 @@ async function loadSparks(codes) {
   if (!todo.length) return;
   sparkBusy = true;
   const prov = state.provider;
+  const job = busyStart('list', 'sparks', (x) => `Loading charts · ${x.done} of ${x.total}`, { total: todo.length });
+  let done = 0;
   // four at a time (each is one daily-history request, cached at the relay)
   const one = async (code) => {
     try {
@@ -2242,8 +2332,9 @@ async function loadSparks(codes) {
     }
   };
   const queue = [...todo];
-  await Promise.all(Array.from({ length: 4 }, async () => { while (queue.length) await one(queue.shift()); }));
+  await Promise.all(Array.from({ length: 4 }, async () => { while (queue.length) { await one(queue.shift()); job.step(++done); } }));
   sparkBusy = false;
+  job.end();
   // always draw again: this also starts the rows that came on screen (or a list that loaded) while these were loading
   if (prov === state.provider) renderWatchlist();
 }
@@ -2295,8 +2386,10 @@ async function loadIndexes() {
     let kept = store.get('index.' + which, null);
     // (a copy kept from before the members carried their industry is read again)
     if (!kept || Date.now() - kept.at > INDEX_CHECK || Object.values(kept.members || {})[0]?.length < 3) {
+      const job = busyStart('list', 'index', `Loading the ${name} list\u2026`, { retry: loadIndexes });
       try {
         const r = await prov.get('/index', { which, v: 2 }); // v: a new address, past copies the browser kept without the industries
+        job.end();
         if (prov !== state.provider) return;
         const before = kept?.members ? new Set(Object.keys(kept.members)) : null;
         const now = Object.keys(r.members || {});
@@ -2312,7 +2405,8 @@ async function loadIndexes() {
         for (const t of Object.keys(added)) if (Date.now() - added[t] > 30 * 86400e3 || !r.members[t]) delete added[t];
         kept = { at: Date.now(), readAt: r.readAt, members: r.members, added };
         store.set('index.' + which, kept);
-      } catch {
+      } catch (err) {
+        job.end(kept ? null : err);
         if (!kept) continue; // no list yet; try again at the next check
       }
     }
@@ -2371,10 +2465,13 @@ async function sweepQuotes(list) {
   if (kept && Date.now() - kept.at < (open ? 30 * 60e3 : 12 * 3600e3)) return;
   sweeping = true;
   const got = [];
+  let job = null;
   try {
     const todo = list.codes.filter((c) => !isLive(c));
+    job = busyStart('list', 'sweep', (x) => `Updating prices · ${x.done} of ${x.total}`, { total: todo.length });
     for (let i = 0; i < todo.length; i += 15) {
       const qs = await prov.quotes(todo.slice(i, i + 15)).catch(() => []);
+      job.step(Math.min(i + 15, todo.length));
       if (prov !== state.provider) return;
       for (const q of qs) {
         got.push(q);
@@ -2385,6 +2482,7 @@ async function sweepQuotes(list) {
     if (got.length) store.set(key, { at: Date.now(), quotes: got.map(({ code, price, prevClose, change, changeP, open: o, high, low, volume, time }) => ({ code, price, prevClose, change, changeP, open: o, high, low, volume, time })) });
   } finally {
     sweeping = false;
+    job?.end();
   }
   renderWatchlist();
 }
@@ -2697,11 +2795,13 @@ async function loadToday() {
   const prov = state.provider;
   if (prov?.kind !== 'eodhd' || !state.book) { renderToday(); return; }
   renderToday();
+  const job = busyStart('today', 'today', 'Updating\u2026', { retry: loadToday });
+  let jobErr = null;
   const codes = [...new Set([...holdingCodes(), benchCode()])];
   try {
     const qs = await prov.quotes(codes);
     for (const q of qs) if (!isLive(q.code)) state.quotes.set(q.code, q);
-  } catch { /* the figures already held */ }
+  } catch (err) { jobErr = err; /* the figures already held */ }
   try {
     const spy = splitAdjusted(await prov.raw(benchCode(), 'd'));
     todayData = { weekly: new Map(), spy };
@@ -2719,8 +2819,9 @@ async function loadToday() {
       }
     }
   } catch { /* SPY's history didn't load */ }
-  todayAt = Date.now();
+  if (!jobErr) todayAt = Date.now();
   renderToday();
+  job.end(jobErr);
   renderFreshness();
   if (todayOpen()) todayTimer = setTimeout(loadToday, 60e3);
 }
@@ -3375,13 +3476,16 @@ async function loadExt() {
   const want = [...new Set([...holdings, ...rows, tickerOf(state.code)].filter(Boolean))];
   const needPre = s === 'regular' && extPre?.date !== etParts(Date.now()).date;
   if (want.length && (s !== 'regular' || needPre)) {
+    const job = busyStart('list', 'ext', 'Updating extended-hours prices\u2026', { retry: loadExt });
+    let jobErr = null;
     for (let i = 0; i < want.length; i += 50) {
       try {
         const r = await prov.get('/ext', { s: want.slice(i, i + 50).join(',') });
-        if (prov !== state.provider) return;
+        if (prov !== state.provider) { job.end(); return; }
         for (const [t, q] of Object.entries(r)) { const e = extEntry(t, q); if (e) ext.set(t, e); }
-      } catch { break; }
+      } catch (err) { jobErr = activeList().ext ? err : null; break; }
     }
+    job.end(jobErr);
     // keep this morning's pre-market moves for the rest of the day
     const today = etParts(Date.now()).date;
     const pre = Object.fromEntries([...ext.entries()].filter(([, e]) => e.kind === 'pre' && e.date === today));
@@ -3469,15 +3573,25 @@ function renderFreshness() {
   if (!el) return;
   const live = state.tradeAt && Date.now() - state.tradeAt < 120e3;
   const at = Math.max(state.quoteAt || 0, live ? state.tradeAt : 0);
-  el.textContent = !state.provider || state.provider.kind !== 'eodhd' ? '' : live ? `Live · last trade ${ago(state.tradeAt)}` : at ? `Prices updated ${ago(at)}` : 'Loading prices…';
+  const fl = busyFoot('list');
+  el.classList.toggle('busy', !!fl);
+  if (fl) { if (el.dataset.f !== fl) { el.innerHTML = fl; el.dataset.f = fl; } } // the same words: leave them (the spinner keeps turning)
+  else {
+    delete el.dataset.f;
+    el.textContent = !state.provider || state.provider.kind !== 'eodhd' ? '' : live ? `Live · last trade ${ago(state.tradeAt)}` : at ? `Prices updated ${ago(at)}` : 'Loading prices…';
+  }
   const t = $('#todayFresh');
-  if (t) t.textContent = todayAt ? `Updated ${ago(todayAt)}` : '';
+  if (t) {
+    const ft = busyFoot('today');
+    t.classList.toggle('busy', !!ft);
+    if (ft) { if (t.dataset.f !== ft) { t.innerHTML = ft; t.dataset.f = ft; } } else { delete t.dataset.f; t.textContent = todayAt ? `Updated ${ago(todayAt)}` : ''; }
+  }
 }
 setInterval(() => { if (document.visibilityState === 'visible') renderFreshness(); }, 5000);
 
 // ---------------------------------------------------------------- pull to refresh (the phone's lists and Today)
 /** Pull a scrolled-to-the-top list down past 70 px and let go: `refresh()` runs, with a small indicator meanwhile. */
-function pullToRefresh(el, refresh) {
+function pullToRefresh(el, refresh, view) {
   if (!el) return;
   const tip = document.createElement('div');
   tip.className = 'ptr';
@@ -3501,12 +3615,12 @@ function pullToRefresh(el, refresh) {
     y0 = null;
     if (dy > 120 && !busy) {
       busy = true;
-      tip.classList.add('busy');
-      tip.style.height = '44px';
-      tip.querySelector('span').textContent = 'Refreshing…';
+      tip.style.height = '0px';
+      tip.classList.remove('ready');
+      const job = busyStart(view, 'pull', 'Refreshing\u2026', { now: true });
       try { await refresh(); } catch { /* the next refresh */ }
+      job.end();
       busy = false;
-      tip.classList.remove('busy', 'ready');
       renderFreshness();
     }
     tip.style.height = '0px';
@@ -3526,7 +3640,7 @@ function paletteCommands() {
   for (const [tf, name] of [['D', 'Daily'], ['W', 'Weekly'], ['M', 'Monthly']]) add('Timeframe', `${name} chart`, () => setTf(tf), tf);
   for (const r of RANGES) add('Range', `Show ${r.id}`, () => setRange(r.id));
   const lists = [...state.lists.lists, ...state.bookLists, ...state.indexLists, ...state.nextLists];
-  for (const l of lists) add('List', `Open list: ${l.name}`, () => { if (state.lists.active !== l.id) $('#wlRows').scrollTop = 0; state.lists.active = l.id; saveLists(); if (l.ext) state.sort = { key: 'extc', dir: -1 }; renderWatchlist(); pollQuotes(); document.dispatchEvent(new CustomEvent('chartdesk:list')); }, `${l.codes.length}`);
+  for (const l of lists) add('List', `Open list: ${l.name}`, () => { if (state.lists.active !== l.id) $('#wlRows').scrollTop = 0; state.lists.active = l.id; saveLists(); if (l.ext) state.sort = { key: 'extc', dir: -1 }; renderWatchlist(); pollQuotes({ now: true }); document.dispatchEvent(new CustomEvent('chartdesk:list')); }, `${l.codes.length}`);
   if (state.book) add('Open', 'Today', () => { if (isPhone()) document.querySelector('.m-tabbar [data-tab="today"]')?.click(); else $('#todayBtn').click(); });
   if (state.indexLists.length) add('Open', 'Sector heatmap', () => openHeat());
   if (state.indexLists.length) add('Open', 'Industry groups ranked by RS', () => { heat.view = 'groups'; openHeat(); });
@@ -4039,7 +4153,7 @@ function renderWatchlist() {
       <span class="wl-sym">${avatar(code)}<span class="wl-tk">${esc(ticker(code))}</span>${state.book && holdingsOf(state.book, code).length ? '<i class="wl-own" title="In your books"></i>' : ''}${note?.badge ? `<span class="wl-badge${note.badgeClass ? ' ' + note.badgeClass : ''}">${esc(note.badge)}</span>` : ''}${earningsBadge(code)}${boBadge(code)}<i class="mkt-dot ${st.open ? 'open' : ''}${isLive(code) ? ' live' : ''}" title="${isLive(code) ? 'Live' : st.open ? 'Market open' : 'Market closed'}"></i></span>
       ${list.ext ? extCells(code, q, p) : state.scan.view === 'scan' ? scanCells(code) : `${sparkline(code, q)}
       <span class="num last">${q ? `<span class="tick${flash ? (flash.includes('up') ? ' up' : ' down') : ''}">${fmtNum(q.price, p)}</span>` : '<span class="sk sk-num"></span>'}${dayRange(q)}</span>
-      <span class="num chgp ${dirClass(q?.change)}" title="${q && Number.isFinite(q.change) ? esc(fmtSigned(q.change, p)) : ''}">${q ? fmtPct(q.changeP) : ''}</span>`}
+      <span class="num chgp ${dirClass(q?.change)}" title="${q && Number.isFinite(q.change) ? esc(fmtSigned(q.change, p)) : ''}">${q ? fmtPct(q.changeP) : '<span class="sk sk-chg"></span>'}</span>`}
       ${rsCell(code)}
       ${list.readonly ? '' : `<button class="wl-x" data-remove="${esc(code)}" title="Remove ${esc(ticker(code))} from ${esc(list.name)}" aria-label="Remove ${esc(ticker(code))}">${icon('x', 14)}</button>`}
     </div>`;
@@ -4427,7 +4541,7 @@ $('#listMenu').addEventListener('click', (e) => {
     saveLists();
     closeMenu();
     renderWatchlist();
-    pollQuotes();
+    pollQuotes({ now: true });
   } else if (b.dataset.act === 'density') {
     closeMenu();
     toggleDensity();
@@ -4711,8 +4825,8 @@ function bindUI() {
   document.addEventListener('chartdesk:pattern', (e) => togglePattern(e.detail));
   window.chartDeskPatterns = () => ({ bases: !!settings.showBases, tight: !!settings.showTight });
   // the phone: pull a list or Today down to refresh
-  pullToRefresh($('#wlRows'), () => Promise.all([pollQuotes(), loadExt()]));
-  pullToRefresh($('#todayScreenBody'), () => loadToday());
+  pullToRefresh($('#wlRows'), () => Promise.all([pollQuotes(), loadExt()]), 'list');
+  pullToRefresh($('#todayScreenBody'), () => loadToday(), 'today');
   $('#viewsBtn').addEventListener('click', (e) => {
     if (openMenu?.anchor === e.currentTarget) { closeMenu(); return; }
     const item = (id, label, sub) => ($(id).hidden ? '' : `<button class="menu-item" data-view="${id}"><span>${label}</span><small>${sub}</small></button>`);

@@ -1326,6 +1326,31 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
   .ew-est { grid-column: 2 / -1; grid-row: 1; display: none; }
 }
 
+/* ---------- fetching, on the phone: a thin line over the rows, a word at the foot ---------- */
+.m-load, .sk-chg { display: none; }
+@media (max-width: 640px) {
+  .sk-chg { display: inline-block; width: 52px; height: 18px; border-radius: 5px; vertical-align: middle; }
+  .m-load { display: block; flex: none; position: relative; z-index: 2; height: 2px; margin-bottom: -2px; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .25s ease; }
+  .m-load.on, .m-load.err { opacity: 1; }
+  .m-load i { position: absolute; inset: 0 auto 0 0; width: 34%; border-radius: 2px; background: var(--accent); }
+  .m-load.on:not(.det):not(.err) i { animation: mload 1.15s cubic-bezier(.45, .05, .55, .95) infinite; }
+  .m-load.det i { width: 100%; transform-origin: left; transform: scaleX(var(--p, 0)); transition: transform .3s ease; }
+  .m-load.det::before { content: ''; position: absolute; inset: 0; background: var(--accent); opacity: .14; }
+  .m-load.err i { width: 100%; transform: none; animation: none; background: var(--amber); }
+  @keyframes mload { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+  .wl-fresh.busy, .td-fresh.busy { color: var(--muted); }
+  .wl-fresh .m-spin, .td-fresh .m-spin { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; border: 1.5px solid var(--line-strong); border-top-color: var(--accent); border-radius: 50%; animation: ptrspin .8s linear infinite; }
+  .m-retry { font: inherit; color: var(--amber); background: none; border: 0; padding: 4px 8px; margin: -4px 0; cursor: pointer; }
+  .m-retry b { font-weight: 650; text-decoration: underline; text-underline-offset: 2px; }
+  :root[data-look="studio"] .wl-rows .sk { opacity: 1; animation: skpulse 1.6s ease-in-out infinite; }
+  @keyframes skpulse { 50% { opacity: .45; } }
+}
+@media (max-width: 640px) and (prefers-reduced-motion: reduce) {
+  .m-load.on:not(.det):not(.err) i { animation: mfade 1.6s ease-in-out infinite; width: 100%; transform: none; }
+  @keyframes mfade { 50% { opacity: .35; } }
+  .wl-fresh .m-spin, .td-fresh .m-spin, :root[data-look="studio"] .wl-rows .sk { animation: none; }
+}
+
 /* ---------- accent colours (blue is the default) ---------- */
 :root[data-accent="violet"] { --accent: #6d3fe0; --accent-soft: #efe9fd; --ma1: #6d3fe0; --volma: #7d55e6; }
 :root[data-accent="teal"] { --accent: #0d8a7f; --accent-soft: #e2f4f2; --ma1: #0d8a7f; --volma: #1a9a8e; }
