@@ -364,3 +364,20 @@
   .legend { pointer-events: auto; touch-action: pan-y; padding-bottom: 6px; }
   .pager { display: inline-flex; }
 }
+
+/* under the iPhone's status bar: one solid colour matching the screen, so iOS 26's frosted status-bar backdrop has
+   nothing to blur and reads as a clean edge */
+@media (max-width: 640px) {
+  html { background: var(--surface); }
+  html.standalone body::before {
+    content: '';
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: env(safe-area-inset-top, 0px);
+    background: var(--surface);
+    z-index: 60;
+    pointer-events: none;
+  }
+}
