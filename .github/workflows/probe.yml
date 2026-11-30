@@ -1,4 +1,4 @@
-# One-off probes of public market data (SNDK's prices; pre/post-market data). Actions > probe > Run workflow.
+# One-off probes of market data (Alpaca's 15-minute bars; SNDK's prices; pre/post-market data). Actions > probe > Run workflow.
 name: probe
 on:
   workflow_dispatch:
@@ -11,9 +11,12 @@ jobs:
     env:
       EODHD_API_KEY: ${{ secrets.EODHD_API_KEY }}
       FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+      ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+      ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: node tools/probe-alpaca.mjs
       - run: node tools/probe.mjs
