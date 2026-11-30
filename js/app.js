@@ -1220,7 +1220,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 28;
+const APP_VERSION = 29;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -3605,8 +3605,11 @@ function renderExtLegend() {
   const el = $('#lgExt');
   if (!el) return;
   const e = extSession() === 'regular' ? null : extShown(state.code);
+  const line = $('#lgExtLine'); // the phone's: its own line under the price, where the title row has no room
   el.hidden = !e;
+  line.hidden = !e;
   if (!e) return;
+  line.innerHTML = `<span class="k">${e.kind === 'pre' ? 'Pre-market' : 'After hours'}</span> <span class="v">${fmtNum(e.price, precisionOf(state.code, e.price))}</span> <span class="v ${dirClass(e.pct)}">${fmtPct(e.pct)}</span>`;
   el.className = `pill pill-ext ${e.pct >= 0 ? 'up' : 'down'}`;
   el.textContent = `${e.kind === 'pre' ? 'Pre' : 'After hours'} ${fmtNum(e.price, precisionOf(state.code, e.price))} ${fmtPct(e.pct)}`;
   el.title = `${e.kind === 'pre' ? 'Pre-market' : 'After-hours'} price, ${extTime(e)} (EODHD's delayed quote, or a live trade where Finnhub streams it)`;

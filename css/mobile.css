@@ -452,7 +452,10 @@
 @media (max-width: 640px) {
   .chart-wrap:has(#pager:not([hidden])) .lg-title { padding-right: 150px; overflow: hidden; }
   .lg-title .pill { flex: none; }
-  .lg-title #lgExt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lg-title #lgExt { display: none !important; } /* on its own line under the price instead */
+  .lg-ext:not([hidden]) { display: block; margin-top: -2px; font-size: 14px; color: var(--muted); white-space: nowrap; }
+  .lg-ext .v { font-family: var(--font-num); font-variant-numeric: tabular-nums; color: var(--text); }
+  .lg-ext .v.up { color: var(--up); } .lg-ext .v.down { color: var(--down); }
 }
 
 /* ---------- Studio on a phone: glass controls ----------

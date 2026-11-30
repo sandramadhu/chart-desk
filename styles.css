@@ -996,6 +996,7 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
 .wl-ext { font-size: 10px; font-weight: 650; padding: 1px 5px; border-radius: 5px; white-space: nowrap; background: color-mix(in srgb, #7c4dff 14%, transparent); color: #7c4dff; }
 .wl-ext.down { background: color-mix(in srgb, var(--down) 12%, transparent); color: var(--down); }
 .wl-ext.up { background: color-mix(in srgb, var(--up) 12%, transparent); color: var(--up); }
+.lg-ext { display: none; }
 .pill-ext { background: color-mix(in srgb, #7c4dff 14%, transparent); color: #7c4dff; }
 .pill-ext.up { color: var(--up); background: color-mix(in srgb, var(--up) 12%, transparent); }
 .pill-ext.down { color: var(--down); background: color-mix(in srgb, var(--down) 12%, transparent); }
