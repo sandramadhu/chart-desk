@@ -486,7 +486,7 @@
   :root[data-look="studio"] .app, :root[data-look="studio"] .app.panel-hidden { padding-bottom: 0; }
   :root[data-look="studio"] #wlRows { padding-bottom: calc(var(--g-clear) + 40px); }
   :root[data-look="studio"] #todayScreenBody, :root[data-look="studio"] .app.m-details .details { padding-bottom: var(--g-clear); }
-  :root[data-look="studio"] .app.m-chart .chart-col { padding-bottom: var(--g-clear); }
+  :root[data-look="studio"] .app.m-chart .chart-col { padding-bottom: calc(var(--g-bar) + var(--g-gap) + 8px); } /* the peek card close over the tab bar: the chart gets the height */
 
   /* the tab bar: a glass capsule; the tab you're on sits in a lozenge */
   :root[data-look="studio"] .m-tabbar {
