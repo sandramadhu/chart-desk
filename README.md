@@ -128,8 +128,8 @@ phone so it opens quickly; prices and your books always come fresh from the rela
 While the Watchlist or Today screen is fetching, a thin line runs along the top of its rows. During the slow update
 of the S&P lists it fills as the prices come in, and the foot of the list says what's loading ("Updating prices ·
 120 of 503"). Rows still waiting for a price shimmer. If a fetch fails, the line turns amber and the foot says
-*Couldn't update · Tap to retry*. Fetches that finish within 300 ms don't show the line, and the desktop doesn't
-show it.
+*Couldn't update · Tap to retry*. Fetches that finish within 300 ms don't show the line. After a pull to refresh or a
+list switch it shows at once and stays at least 1.2 s. The desktop doesn't show it.
 
 ## Today, breakouts and the list pager
 

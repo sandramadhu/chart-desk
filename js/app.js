@@ -1221,7 +1221,7 @@ function busyBar(view) {
   host.before(el);
   return (busyUi[view] = { el, shownAt: 0, t: 0 });
 }
-/** The line: hidden for a fetch done within 300 ms; once up, it stays half a second, then fades. */
+/** The line: hidden for a fetch done within 300 ms; once up, it stays 0.7 s (1.2 s after a pull or a list picked), then fades. */
 function renderBusy(view) {
   const b = busyBar(view);
   if (!b) return;
@@ -1233,12 +1233,14 @@ function renderBusy(view) {
   if (det) b.el.style.setProperty('--p', String(Math.min(1, Math.max(0.04, det.done / det.total))));
   else if (!items.length && b.el.classList.contains('det')) b.el.style.setProperty('--p', '1');
   b.el.classList.toggle('err', !items.length && busyErr[view].size > 0);
+  // one you asked for (a pull, a list picked) shows at once and stays long enough to be seen
+  if (items.some((x) => x.now)) b.hold = 1200;
   if (items.length && !on) {
-    const wait = items.some((x) => x.now) ? 0 : Math.max(0, 300 - (Date.now() - Math.min(...items.map((x) => x.at))));
+    const wait = b.hold ? 0 : Math.max(0, 300 - (Date.now() - Math.min(...items.map((x) => x.at))));
     b.t = setTimeout(() => { if (busy[view].size) { b.el.classList.add('on'); b.shownAt = Date.now(); } renderFreshness(); }, wait);
   } else if (!items.length && on) {
-    b.t = setTimeout(() => { b.el.classList.remove('on'); renderFreshness(); }, Math.max(0, 500 - (Date.now() - b.shownAt)));
-  }
+    b.t = setTimeout(() => { b.el.classList.remove('on'); b.hold = 0; renderFreshness(); }, Math.max(0, (b.hold || 700) - (Date.now() - b.shownAt)));
+  } else if (!items.length) b.hold = 0;
   renderFreshness();
 }
 /** The foot of a phone screen while it fetches (or after it failed), or null for the usual "updated" line. */
