@@ -60,20 +60,21 @@ export function parseBooks(data) {
         const t = Date.parse(e.utc) / 1000;
         const f = splitFactor(splitsOf(e.ticker), e.utc); // today's shares per share on that day
         L.last = e.utc;
+        if (e.kind === 'set') L.dust = false;
         if (e.kind === 'fill' && Number.isFinite(e.shares) && Number.isFinite(e.price)) {
           // buy opens a position, add adds to one, trim sells part of one, sell closes it
           const shares = e.shares * f;
           const price = e.price / f;
           const before = L.shares;
-          // A leftover from rounding in the ledger after a sale is no position: a buy onto one under 2% of the shares
-          // bought (or under $5) opens a new position, and a sale leaving under 1% of the position (or $5) closes it.
-          const leftover = e.side === 'buy' ? before < shares * 0.02 || before * price < 5 : false;
+          // A sale that leaves under 1% of the position (or under $5) closes it: what's left is rounding in the
+          // ledger, so the next buy opens a new position (its own cost and start date). A small position that was
+          // bought on purpose stays a position.
           const rest = before - shares;
           const act = e.side === 'buy'
-            ? (before > 1e-9 && !leftover ? 'add' : 'buy')
+            ? (before > 1e-9 && !L.dust ? 'add' : 'buy')
             : (rest > 1e-6 * f && rest >= before * 0.01 && rest * price >= 5 ? 'trim' : 'sell');
           if (e.side === 'buy') {
-            if (L.shares <= 1e-9 || leftover) { L.shares = 0; L.cost = 0; L.since = t; }
+            if (L.shares <= 1e-9 || L.dust) { L.shares = 0; L.cost = 0; L.since = t; L.dust = false; }
             L.shares += shares;
             L.cost += shares * price;
             L.raw += e.shares;
@@ -82,6 +83,7 @@ export function parseBooks(data) {
             L.cost -= L.cost * part;
             L.shares -= shares;
             L.raw -= e.shares;
+            L.dust = act === 'sell' && L.shares > 1e-9; // closed, with a rounding leftover
           }
           (fills[e.ticker] ||= []).push({ t, side: e.side, act, shares, before, price, ...(f !== 1 ? { split: f, rawShares: e.shares, rawPrice: e.price } : {}) });
         } else if (e.kind === 'set' && Number.isFinite(e.shares)) {
@@ -94,7 +96,8 @@ export function parseBooks(data) {
       }
       // The ledger's holding, in today's shares: when it still matches the fills before a later split (the ledger
       // hasn't been adjusted for it), scale it by that split.
-      const holdings = Object.fromEntries(Object.entries(b.holdings || {}).filter(([, s]) => s > 1e-9).map(([t, s]) => {
+      // (a ledger count that is only a sale's rounding leftover is no holding)
+      const holdings = Object.fromEntries(Object.entries(b.holdings || {}).filter(([t, s]) => s > 1e-9 && !(run[t]?.dust && Math.abs(s - run[t].raw) < 1e-6)).map(([t, s]) => {
         const L = run[t];
         const f = L?.last ? splitFactor(splitsOf(t), L.last) : 1;
         return [t, f !== 1 && Math.abs(s - L.raw) < 1e-6 ? s * f : s];

@@ -33,6 +33,9 @@ export function marketKind(meta) {
   return 'us';
 }
 
+/** A 1 pm close (the day after Thanksgiving, Christmas Eve, ...). */
+export const isEarlyClose = (ymd) => EARLY_CLOSE.has(ymd);
+
 export function isUsTradingDay(ymd) {
   const [y, m, d] = ymd.split('-').map(Number);
   const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();

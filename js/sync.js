@@ -13,6 +13,7 @@ let onChange = null; // (keys) => apply what another device changed
 let applying = false;
 let pushTimer = null;
 let pullTimer = null;
+let listening = false;
 const dirty = new Set();
 export const syncState = { at: 0, error: null, pending: 0 };
 
@@ -48,8 +49,11 @@ export async function startSync(relay, apply) {
   const changed = await Promise.race([pull(), new Promise((r) => setTimeout(() => r([]), 3000))]);
   clearInterval(pullTimer);
   pullTimer = setInterval(() => { if (document.visibilityState === 'visible') pull().then((keys) => keys.length && onChange?.(keys)); }, 60e3);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pull().then((keys) => keys.length && onChange?.(keys)); else if (dirty.size) push(); });
-  window.addEventListener('pagehide', () => { if (dirty.size) push(true); });
+  if (!listening) {
+    listening = true;
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pull().then((keys) => keys.length && onChange?.(keys)); else if (dirty.size) push(); });
+    window.addEventListener('pagehide', () => { if (dirty.size) push(true); });
+  }
   return changed;
 }
 

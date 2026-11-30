@@ -1,7 +1,7 @@
 import { store } from './store.js';
 import { TIMEFRAMES, SampleProvider, EodhdProvider, ticker, normalizeCode } from './data.js';
 import { buildBars, sma, atr, tzOffset, localTz, splitAdjusted } from './bars.js';
-import { marketKind, marketStatus } from './market.js';
+import { marketKind, marketStatus, isUsTradingDay, isEarlyClose } from './market.js';
 import { Drawings, COLOR_KEYS, withAlpha } from './drawings.js';
 import { icon, hydrateIcons } from './icons.js';
 import { LiveFeed } from './live.js';
@@ -406,6 +406,7 @@ function updateLegend(param) {
  * ranked among every S&P 500 and S&P 400 member's, worked out by the relay once a trading day.
  */
 let rsSeq = 0;
+const rsBenchKey = () => `${state.tf}|${settings.adj}|${wantsFull(state.code) ? 'full' : '6y'}`;
 let rsKind = null; // 'line' (IBD's RS line) or 'mansfield'
 let rsBench = null; // { key, bars } SPY in the chart's timeframe
 function ensureRsSeries(on, kind = 'line') {
@@ -464,10 +465,10 @@ async function drawRS({ live = false } = {}) {
   if (!on) return;
   const seq = ++rsSeq;
   const tf = TIMEFRAMES[state.tf];
-  const key = `${state.tf}|${settings.adj}`;
+  const key = rsBenchKey();
   try {
     if (!live && (!rsBench || rsBench.key !== key || Date.now() - rsBench.at > 60e3)) {
-      const rows = await state.provider.raw(benchCode(), tf.src);
+      const rows = await state.provider.raw(benchCode(), tf.src, { full: wantsFull(state.code) });
       if (seq !== rsSeq) return;
       rsBench = { key, at: Date.now(), bars: buildBars(rows, tf, { kind: 'us', adjusted: settings.adj }) };
     }
@@ -531,7 +532,7 @@ function rsLiveUpdate() {
   const n = bars.length;
   const vals = state.rsVals;
   const sb = rsBench?.bars;
-  if (!rsLine || !vals || vals.length !== n || !sb?.length || rsBench.key !== `${state.tf}|${settings.adj}`) return false;
+  if (!rsLine || !vals || vals.length !== n || !sb?.length || rsBench.key !== rsBenchKey()) return false;
   const spy = sb[sb.length - 1];
   if (!(spy.time <= bars[n - 1].time) || !(spy.close > 0)) return false;
   vals[n - 1] = (bars[n - 1].close / spy.close) * 100;
@@ -819,6 +820,7 @@ async function loadFullHistory() {
     const r = chart.timeScale().getVisibleLogicalRange();
     setBars(bars, { keepRange: true });
     if (r) chart.timeScale().setVisibleLogicalRange({ from: r.from + added, to: r.to + added }); // the same bars stay on screen
+    applyCompare(); // SPY's older history for the compare line (the RS line refetches it with the bars)
   } catch { /* try again on the next scroll */ } finally {
     fullLoading = null;
   }
@@ -1213,7 +1215,8 @@ async function applyCompare() {
   }
   const seq = state.loadSeq;
   try {
-    const rows = await state.provider.raw(bench, TIMEFRAMES[state.tf].src);
+    // as much of SPY's history as the stock's (all of it on the monthly chart or after scrolling back)
+    const rows = await state.provider.raw(bench, TIMEFRAMES[state.tf].src, { full: wantsFull(state.code) });
     if (seq !== state.loadSeq) return;
     state.benchRows = rows;
     drawCompare();
@@ -2347,7 +2350,12 @@ function bookFigures(books) {
     start += (b.cash || 0) + flows; // the cash before the first fill: today's cash plus what the fills spent
     for (const [t, shares] of Object.entries(b.holdings)) {
       const q = state.quotes.get(codeOf(t));
-      if (!q || !Number.isFinite(q.price)) { missing++; continue; }
+      if (!q || !Number.isFinite(q.price)) {
+        const last = sparks.get(codeOf(t))?.closes?.at(-1); // its last daily close, when its sparkline has loaded
+        if (Number.isFinite(last)) value += shares * last;
+        missing++;
+        continue;
+      }
       value += shares * q.price;
       if (Number.isFinite(q.prevClose)) today += shares * (q.price - q.prevClose);
     }
@@ -2386,7 +2394,7 @@ function renderToday() {
   for (const g of groups) {
     const f = bookFigures(g.books);
     h += `<div class="td-book${g.total ? ' total' : ''}"><div class="td-bn"><b>${esc(g.name)}</b><small>${esc(g.sub)}${Number.isFinite(f.first) ? ` · ${esc(fmtWhen(etDay(f.first), { withTime: false }).replace(/^\w+ /, ''))}` : ''}</small></div>
-      <div class="td-bv"><b>${money(f.value)}</b><small class="${dirClass(f.today)}">${signedMoney(f.today)} ${Number.isFinite(f.todayP) ? fmtPct(f.todayP) : ''}</small></div>
+      <div class="td-bv"><b title="${f.missing ? `${f.missing} holding${f.missing === 1 ? '' : 's'} without a current price` : ''}">${money(f.value)}${f.missing ? '<sup>*</sup>' : ''}</b><small class="${dirClass(f.today)}">${signedMoney(f.today)} ${Number.isFinite(f.todayP) ? fmtPct(f.todayP) : ''}</small></div>
       <div class="td-bs" title="Since the first fill, against the same starting cash put into SPY at the open of that day"><span class="${dirClass(f.sinceP)}">${fmtPct(f.sinceP)}</span><small>SPY ${fmtPct(f.spyP)} · <span class="${dirClass(f.vs)}">${Number.isFinite(f.vs) ? `${f.vs >= 0 ? '+' : '−'}${Math.abs(f.vs).toFixed(1)} pts` : '—'}</span></small></div></div>`;
   }
   h += '</div>';
@@ -2412,6 +2420,7 @@ function renderToday() {
     h += `<div class="td-sec">Biggest moves in your books ${open ? 'today' : 'last session'}</div><div class="td-list">${pick.map((r) => `<button class="td-row" data-code="${esc(r.code)}">${avatar(r.code)}<span class="td-t"><b>${esc(ticker(r.code))}</b><small>${esc(metaOf(r.code).name || '')}</small></span><span class="td-v ${dirClass(r.q.changeP)}">${fmtPct(r.q.changeP)}<small>${fmtNum(r.q.price, precisionOf(r.code, r.q.price))}</small></span></button>`).join('')}</div>`;
   }
   h += '<button class="td-link" data-heat>Sector heatmap <span>S&amp;P 500 and 400 by sector, coloured by the day\u2019s change or RS</span></button>';
+  if (groups.some((g) => bookFigures(g.books).missing)) h += '<p class="td-note">* Some holdings have no current price yet: they count at their last close where known, otherwise not at all.</p>';
   h += '<p class="td-note">Book returns start from each book’s cash before its first fill (today’s cash plus what its fills spent), compared with the same cash put into SPY at that day’s open.</p>';
   for (const t of targets) t.innerHTML = h;
 }
@@ -2639,10 +2648,11 @@ function etParts(ms) {
 /** 'pre' 4:00-9:30 ET, 'regular' 9:30-16:00, 'post' 16:00-20:00, otherwise 'closed' (nights and weekends). */
 function extSession(ms = Date.now()) {
   const e = etParts(ms);
-  if (e.day === 0 || e.day === 6) return 'closed';
+  if (e.day === 0 || e.day === 6 || !isUsTradingDay(e.date)) return 'closed';
+  const close = isEarlyClose(e.date) ? 780 : 960; // 1 pm on early-close days
   if (e.mins >= 240 && e.mins < 570) return 'pre';
-  if (e.mins >= 570 && e.mins < 960) return 'regular';
-  if (e.mins >= 960 && e.mins < 1200) return 'post';
+  if (e.mins >= 570 && e.mins < close) return 'regular';
+  if (e.mins >= close && e.mins < 1200) return 'post';
   return 'closed';
 }
 const extListName = () => (['pre', 'regular'].includes(extSession()) ? 'Pre-market movers' : 'After-hours movers');
@@ -2653,9 +2663,17 @@ function extEntry(t, q) {
   if (!q?.p || !q?.base) return null;
   const at = q.t || Date.now();
   const e = etParts(at);
-  const kind = e.mins < 570 ? 'pre' : e.mins >= 960 ? 'post' : null;
+  const kind = e.mins < 570 ? 'pre' : e.mins >= (isEarlyClose(e.date) ? 780 : 960) ? 'post' : null;
   if (!kind) return null;
-  return { kind, price: q.p, pct: (q.p / q.base - 1) * 100, time: at, base: q.base, vol: q.v || 0, date: e.date };
+  // the regular close it moved from: that session's close (after hours) or the last close before it (pre-market),
+  // from the regular quote when it's from the right day; otherwise EODHD's previous close
+  let base = q.base;
+  const rq = state.quotes.get(codeOf(t));
+  if (rq && Number.isFinite(rq.price) && rq.time) {
+    const qd = etParts(rq.time * 1000).date;
+    if ((kind === 'post' && qd === e.date) || (kind === 'pre' && qd < e.date)) base = rq.price;
+  }
+  return { kind, price: q.p, pct: (q.p / base - 1) * 100, time: at, base, vol: q.v || 0, date: e.date };
 }
 /** What to show now: pre-market moves before the open and (frozen) during the session; after-hours after the close. */
 function extShown(code) {
@@ -2669,7 +2687,8 @@ function extShown(code) {
     return extPre?.date === today ? extPre.items[t] || null : null;
   }
   const e = ext.get(t);
-  return e?.kind === 'post' ? e : null;
+  if (e?.kind !== 'post') return null;
+  return s === 'post' && e.date !== today ? null : e; // this evening's after hours, not yesterday's
 }
 /** Every two minutes before the open and after the close (once an hour at night): your holdings, the list, the chart. */
 async function loadExt() {
@@ -2704,7 +2723,7 @@ function extTrade(code, price, t) {
   const s = extSession();
   if (!tk || (s !== 'pre' && s !== 'post')) return;
   const old = ext.get(tk);
-  const base = old?.base ?? (s === 'post' ? state.quotes.get(code)?.price : state.quotes.get(code)?.prevClose);
+  const base = old?.base ?? state.quotes.get(code)?.price; // the last regular close, before the open and after the close
   if (!(base > 0)) return;
   const e = etParts(t * 1000);
   ext.set(tk, { kind: s, price, pct: (price / base - 1) * 100, time: t * 1000, base, vol: (old?.vol || 0), date: e.date });
