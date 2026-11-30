@@ -128,6 +128,7 @@ function readTheme() {
 }
 /** The Studio look: quiet, the chart first; details slide in on demand; events on one strip under the candles. */
 const studio = () => settings.look === 'studio';
+const crossLabel = () => (studio() ? TH.lineStrong : TH.text);
 const priceMargins = () => (studio() ? { top: 0.26, bottom: 0.12 } : { top: 0.16, bottom: 0.06 });
 function toggleDetails(on = !$('#app').classList.contains('dt-open')) {
   on = !!on && studio() && !isPhone();
@@ -157,14 +158,14 @@ function createChart() {
     autoSize: true,
     layout: {
       background: { type: LC.ColorType.Solid, color: TH.surface }, textColor: TH.muted, fontSize: 12,
-      fontFamily: TH.fontNum, attributionLogo: true,
+      fontFamily: TH.fontNum, attributionLogo: !studio(),
       panes: { separatorColor: TH.line, separatorHoverColor: withAlpha(TH.accent, 0.25), enableResize: true },
     },
     grid: { vertLines: { color: TH.grid }, horzLines: { color: TH.grid } },
     crosshair: {
       mode: LC.CrosshairMode.Normal,
-      vertLine: { color: TH.crosshair, labelBackgroundColor: TH.text, style: LC.LineStyle.Dashed },
-      horzLine: { color: TH.crosshair, labelBackgroundColor: TH.text, style: LC.LineStyle.Dashed },
+      vertLine: { color: TH.crosshair, labelBackgroundColor: crossLabel(), style: LC.LineStyle.Dashed },
+      horzLine: { color: TH.crosshair, labelBackgroundColor: crossLabel(), style: LC.LineStyle.Dashed },
     },
     rightPriceScale: { borderVisible: false, scaleMargins: priceMargins() },
     timeScale: { borderVisible: false, rightOffset: 6, barSpacing: 7, minBarSpacing: 0.5 },
@@ -244,7 +245,8 @@ function themeChart() {
     layout: { background: { type: LC.ColorType.Solid, color: TH.surface }, textColor: TH.muted, fontFamily: TH.fontNum,
       panes: { separatorColor: TH.line, separatorHoverColor: withAlpha(TH.accent, 0.25) } },
     grid: { vertLines: { color: TH.grid }, horzLines: { color: TH.grid } },
-    crosshair: { vertLine: { color: TH.crosshair, labelBackgroundColor: TH.text }, horzLine: { color: TH.crosshair, labelBackgroundColor: TH.text } },
+    crosshair: { vertLine: { color: TH.crosshair, labelBackgroundColor: crossLabel() }, horzLine: { color: TH.crosshair, labelBackgroundColor: crossLabel() } },
+    layout: { attributionLogo: !studio() },
   });
   candles.applyOptions(candleColors());
   chart.priceScale('right').applyOptions({ scaleMargins: priceMargins() });
@@ -380,6 +382,31 @@ function costGap(cost) {
   if (!last || !(cost > 0)) return '';
   const g = (last.close / cost - 1) * 100;
   return `<span class="bk-g ${dirClass(g)}">${fmtPct(g)}</span>`;
+}
+/** Studio: the figures that lead the details and the phone's peek: your position, RS, the group. */
+function studioFigures(code = state.code) {
+  const last = state.bars.at(-1);
+  const hs = holdingsOf(state.book, code);
+  let gain = null;
+  let usd = null;
+  let sh = 0;
+  if (hs.length && last && code === state.code) {
+    let cost = 0;
+    let costed = 0;
+    for (const { lot } of hs) { sh += lot.shares; if (lot.avg) { cost += lot.avg * lot.shares; costed += lot.shares; } }
+    if (costed > 0) { gain = (last.close / (cost / costed) - 1) * 100; usd = costed * last.close - cost; }
+  }
+  const r = code ? rsRating(code) : null;
+  return { held: hs.length > 0, gain, usd, sh, r, fade: !!(r && rsFading(code, r) != null), g: code ? groupInfo(code) : null };
+}
+function dtHero(code) {
+  const f = studioFigures(code);
+  const n = groupRanks().length;
+  const money = (v) => `${v >= 0 ? '+' : '−'}$${Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+  return `<div class="dt-hero">
+    <div><small>Your position</small><b class="${f.gain == null ? 'mute' : dirClass(f.gain)}">${f.gain == null ? (f.held ? 'Held' : 'Not held') : fmtPct(f.gain)}</b><span>${f.usd != null ? `${money(f.usd)} · ${f.sh >= 10 ? Math.round(f.sh).toLocaleString('en-US') : +f.sh.toFixed(2)} shares` : '&nbsp;'}</span></div>
+    <div><small>RS Rating</small><b class="${f.fade ? 'warn' : ''}">${f.r?.rating ?? '—'}${f.fade ? '↓' : ''}</b><span>${f.fade ? 'fading' : f.r ? 'of 99' : '&nbsp;'}</span></div>
+    <div><small>Group</small><b>${f.g ? `#${f.g.rank}` : '—'}</b><span>${f.g ? `of ${n}` : '&nbsp;'}</span></div></div>`;
 }
 /** Studio on a phone: the peek under the chart (your position, RS, group); pull it up for the details as a sheet. */
 function renderPeek() {
@@ -533,6 +560,7 @@ function updateLegend(param) {
           `<span class="bk-item" title="${esc(l.title)}"><i class="bk-swatch ${l.style}" style="border-color:${l.color}"></i>${esc(l.label)}<span class="v">${fmtNum(l.price, p)}</span>${l.vsCost ? costGap(l.price) : ''}</span>`).join('') : '')
       : '');
   $('.legend').classList.toggle('hov', !!(param && param.point));
+  $('.chart-wrap').classList.toggle('hov', !!(param && param.point));
   if (studio()) { $('#lgHero').innerHTML = heroHtml(); if (!(param && param.point)) renderStory(); } else $('#lgStory').hidden = true;
   renderRsLegend(i);
   $('#volLegend').innerHTML = `<span class="k">Vol</span><span class="v ${cls}">${fmtVol(b.volume)}</span>` +
@@ -848,6 +876,19 @@ function renderRsLegend(i) {
       + `<span class="v ${dirClass(m)}">${m == null ? '— (needs a year)' : (m > 0 ? '+' : '') + m.toFixed(1)}</span>${since}`;
     head = rsKind === 'mansfield' ? mans : `${head}<span class="rs-sep"></span>${mans}`;
   }
+  if (studio()) {
+    const full = el.innerHTML = head; // the long form, for the hover title
+    const pct = v != null && vals[j] != null && j < k ? (v / vals[j] - 1) * 100 : null;
+    let near = '';
+    if (high.includes('rs-hi')) near = '<span class="rs-hi">at its high</span>';
+    else { const mm = high.match(/([\d.]+)% below RS high/); if (mm && +mm[1] <= 5) near = '<span class="k">near its high</span>'; }
+    const fade = r && rsFading(state.code, r) != null;
+    el.innerHTML = `<span class="rs-name">RS</span>${r ? `<b class="${fade ? 'warn' : cls}">${r.rating}${fade ? '↓' : ''}</b>` : ''}`
+      + (pct != null ? `<span class="v ${dirClass(pct)}">${fmtPct(pct)} ${intraday ? '5D' : '3M'}</span>` : '') + near;
+    el.title = `${(full.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim())}. ${title}`;
+    return;
+  }
+  el.title = '';
   el.innerHTML = head
     + (r && rsFading(state.code, r) != null ? `<span class="rs-chip fade" title="${esc(`${title} Fading: ${rsFading(state.code, r).toFixed(1)}% against SPY over the last 3 months; the rating looks back a year, so it stays high after a leader breaks down.`)}>${isPhone() ? 'RS' : 'RS Rating'} <b>${r.rating}↓</b>${isPhone() ? '' : ' fading'}</span>`
       : r ? `<span class="rs-chip ${cls}" title="${esc(title)}">${isPhone() ? 'Rating' : 'RS Rating'} <b>${r.rating}</b></span>` : `<span class="k" title="${esc(title)}">RS Rating —</span>`);
@@ -910,7 +951,8 @@ function drawVolumeMarks(times, vma) {
     if (isHigh(v)) {
       if (!keep.has(i)) return;
       const pct = v.rv != null ? Math.round((v.rv - 1) * 100) : null;
-      const text = `${v.hv ? 'HV ' : ''}${fmtVol(b.volume)}${pct != null && pct > 0 ? ` +${pct}%` : ''}`;
+      if (studio() && !v.hv) return; // Studio: only the year's biggest, as HV (the figures show while pointing)
+      const text = studio() ? 'HV' : `${v.hv ? 'HV ' : ''}${fmtVol(b.volume)}${pct != null && pct > 0 ? ` +${pct}%` : ''}`;
       list.push({ time: times[i], position: 'aboveBar', shape: 'circle', size: 0, color: studio() ? TH.faint : v.kind === 'highUp' ? TH.up : TH.muted, text });
     } else if (v.kind === 'low') {
       list.push({ time: times[i], position: 'aboveBar', shape: 'arrowDown', size: 0.6, color: TH.faint });
@@ -2155,6 +2197,11 @@ function sparkline(code, q) {
   const x = (k) => (c.length > 1 ? (k * w) / (c.length - 1) : w / 2);
   const pts = c.map((v, k) => `${x(k).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
   const color = c[c.length - 1] >= c[0] ? TH.up : TH.down;
+  if (studio()) { // a quiet grey line; only today's point in green or coral
+    return `<span class="wl-spark"><svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">
+    <polyline points="${pts}" fill="none" stroke="${TH.faint}" stroke-opacity=".7" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="${x(c.length - 1).toFixed(1)}" cy="${y(c[c.length - 1]).toFixed(1)}" r="2.2" fill="${color}"/></svg></span>`;
+  }
   return `<span class="wl-spark"><svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">
     <polygon points="0,${h} ${pts} ${w},${h}" fill="${withAlpha(color, 0.12)}"/>
     <polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>
@@ -3903,6 +3950,7 @@ function renderDetails() {
 
   let html = `
     <div class="dt-head">${avatar(code)}<div class="dt-id"><div class="dt-sym">${esc(ticker(code))}</div><div class="dt-name">${esc(m.name)}</div></div></div>
+    ${studio() ? dtHero(code) : ''}
     <div class="dt-ex">${esc([m.exchange === 'US' ? 'US listing' : m.exchange, m.type, m.currency].filter(Boolean).join(' · '))}</div>
     ${groupLine(code)}
     <div class="dt-price"><span class="dt-big">${fmtNum(price, p)}</span><span class="dt-cur">${esc(m.currency || '')}</span>
@@ -4402,6 +4450,20 @@ function bindUI() {
   bindSplitGrip();
   bindPortfolio();
   bindPhoneSheet();
+  // Studio: the list's filters fold behind one button that counts those on
+  const countFilters = () => {
+    const n = $$('#wlFilter .fchip[data-f][aria-pressed="true"]').length + ($('#wlSector').value && !$('#wlSector').hidden ? 1 : 0);
+    $('#filterN').textContent = n ? String(n) : '';
+    $('#filterBtn').classList.toggle('on', n > 0);
+  };
+  new MutationObserver(countFilters).observe($('#wlFilter'), { subtree: true, attributes: true, attributeFilter: ['aria-pressed', 'hidden'] });
+  $('#wlSector').addEventListener('change', countFilters);
+  $('#filterBtn').addEventListener('click', () => {
+    const open = $('#wlFilter').classList.toggle('open');
+    $('#filterBtn').setAttribute('aria-expanded', String(open));
+    requestAnimationFrame(() => $('#wlRows').dispatchEvent(new Event('scroll')));
+  });
+  countFilters();
   $('#dtBtn').addEventListener('click', () => toggleDetails());
   $('#lgStory').addEventListener('click', () => (isPhone() ? document.querySelector('.m-tabbar [data-tab="details"]')?.click() : toggleDetails(true)));
   $('#dtClose').addEventListener('click', () => toggleDetails(false));

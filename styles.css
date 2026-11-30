@@ -1228,6 +1228,48 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
   :root[data-look="studio"] .dlg[open], :root[data-look="studio"] .menu { animation: none !important; }
 }
 
+/* ---------- Studio refinements ---------- */
+.filter-btn, .dt-hero { display: none; }
+/* 1. status as a dot and a word; red only when something is wrong */
+:root[data-look="studio"] .lg-title .pill {
+  position: relative; padding: 0 0 0 12px; border: 0; background: none; color: var(--muted); font-weight: 400; font-size: 12px; height: auto;
+}
+:root[data-look="studio"] .lg-title .pill::before { content: ""; position: absolute; left: 0; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--faint); }
+:root[data-look="studio"] .lg-title .pill-open::before, :root[data-look="studio"] .lg-title .pill-live::before { background: var(--up); }
+:root[data-look="studio"] .lg-title .pill-live { color: var(--up); }
+:root[data-look="studio"] .lg-title .pill-err { color: var(--down); }
+:root[data-look="studio"] .lg-title .pill-err::before { background: var(--down); }
+:root[data-look="studio"] .lg-title .pill-ext::before { background: var(--amber); }
+/* 2. the volume figures only while pointing */
+:root[data-look="studio"] .chart-wrap:not(.hov) #volLegend { display: none; }
+/* 3. RS in three facts */
+:root[data-look="studio"] .rs-legend { gap: 8px; }
+:root[data-look="studio"] .rs-legend b { font-weight: 500; color: var(--text); }
+:root[data-look="studio"] .rs-legend b.up { color: var(--accent); } :root[data-look="studio"] .rs-legend b.warn { color: var(--amber); }
+:root[data-look="studio"] .rs-legend .rs-name { color: var(--muted); }
+/* 4. one Filter button */
+:root[data-look="studio"] .filter-btn { display: inline-flex; align-items: center; gap: 6px; }
+:root[data-look="studio"] .filter-n:not(:empty) { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-size: 10px; font-weight: 600; line-height: 16px; text-align: center; }
+:root[data-look="studio"] .wl-filter:not(.open) .fchip[data-f], :root[data-look="studio"] .wl-filter:not(.open) #wlSector { display: none; }
+/* 5. no ticking clock: the price header says whether the market is open */
+:root[data-look="studio"] #clock { display: none; }
+/* 6. the drawing tools fade until wanted */
+@media (min-width: 641px) {
+  :root[data-look="studio"] .toolrail { opacity: .28; transition: opacity .2s; }
+  :root[data-look="studio"] .toolrail:hover, :root[data-look="studio"] .toolrail:focus-within,
+  :root[data-look="studio"] .toolrail:has([data-tool][aria-pressed="true"]:not([data-tool="cursor"])) { opacity: 1; }
+}
+/* 10. the details lead with big figures */
+:root[data-look="studio"] .dt-hero { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 10px; padding: 6px 0 4px; }
+.dt-hero div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dt-hero small { font-size: 11px; color: var(--faint); }
+.dt-hero b { font: 300 30px/1.1 var(--font-num); letter-spacing: -.02em; color: var(--text); white-space: nowrap; }
+.dt-hero b.up { color: var(--up); } .dt-hero b.down { color: var(--down); } .dt-hero b.warn { color: var(--amber); } .dt-hero b.mute { font-size: 20px; color: var(--muted); }
+.dt-hero span { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root[data-look="studio"] .details .dt-head .av { display: none; }
+.about-line { margin: 4px 20px 0; font-size: 11px; color: var(--faint); }
+.about-line a { color: var(--muted); }
+
 /* ---------- accent colours (blue is the default) ---------- */
 :root[data-accent="violet"] { --accent: #6d3fe0; --accent-soft: #efe9fd; --ma1: #6d3fe0; --volma: #7d55e6; }
 :root[data-accent="teal"] { --accent: #0d8a7f; --accent-soft: #e2f4f2; --ma1: #0d8a7f; --volma: #1a9a8e; }

@@ -131,6 +131,7 @@
       </div>
       <div class="wl-filter" id="wlFilter">
         <div class="seg-mini" role="group" aria-label="Columns"><button data-view="price" aria-pressed="true">Prices</button><button data-view="scan" aria-pressed="false" title="Off the 52-week high, ADR% and days to earnings">Scan</button></div>
+        <button class="fchip filter-btn" id="filterBtn" aria-expanded="false" title="Filters: RS 80+, near the high, above the 50-day, breakouts, sector">Filter<span class="filter-n" id="filterN"></span></button>
         <button class="fchip" data-f="rs80" aria-pressed="false" title="RS Rating 80 or more">RS 80+</button>
         <button class="fchip" data-f="near" aria-pressed="false" title="Within 15% of the 52-week high">Near high</button>
         <button class="fchip" data-f="above50" aria-pressed="false" title="Above the 50-day average">&gt; 50-day</button>
@@ -274,6 +275,7 @@
       </dl>
     </details>
     <div class="dlg-f"><button type="button" class="btn" id="settingsCancel">Cancel</button><button class="btn primary" type="submit">Save</button></div>
+      <p class="about-line">Charts drawn with <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a>, © TradingView, Inc. Prices from EODHD; live trades from Finnhub.</p>
   </form>
 </dialog>
 <!--/APP-->
