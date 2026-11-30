@@ -15,11 +15,16 @@
 //   BOOK_CONFIG      text, optional: its sigrunner config file (default config.github.toml), for strategy names
 //   LIVE_HUB         Durable Object binding (wrangler.toml): the one shared Finnhub connection
 //   PREFS            Durable Object binding (wrangler.toml): your settings, watchlists and drawings, for every device
+//   USAGE            Durable Object binding (wrangler.toml): the meter of EODHD calls, by day, hour, device and reason
 
 const ROUTES = [/^\/api\/eod\/[^/]+$/, /^\/api\/intraday\/[^/]+$/, /^\/api\/real-time\/[^/]+$/, /^\/api\/search\/[^/]+$/,
   /^\/api\/calendar\/earnings$/, /^\/api\/fundamentals\/[^/]+$/];
 const PARAMS = new Set(['from', 'to', 'period', 'interval', 's', 'limit', 'type', 'order', 'exchange', 'symbols', 'filter']);
 const TTL = { eod: 300, intraday: 60, 'real-time': 15, search: 86400, calendar: 21600, fundamentals: 43200 };
+/** What each request costs in EODHD calls (its docs: 1 a ticker for prices, 5 for intraday, 10 for fundamentals). */
+const COST = { eod: 1, intraday: 5, search: 1, calendar: 1, fundamentals: 10 };
+/** One ticker's delayed quote is kept this long and serves every device (the page asks each minute at most). */
+const QUOTE_TTL = 45;
 const FEEDS = new Set(['us', 'us-quote', 'forex', 'crypto']);
 const WS_HOST = 'https://ws.eodhistoricaldata.com';
 
@@ -74,6 +79,11 @@ export default {
     if (!sameKey(request.headers.get('X-Access-Key') || '', env.ACCESS_KEY)) {
       return json({ error: 'Wrong access key.' }, 401, cors);
     }
+    // who asked and why, for the usage meter (the page adds _c and _why; neither goes to EODHD)
+    const tag = { c: clean(url.searchParams.get('_c')) || 'other', why: clean(url.searchParams.get('_why')) || '' };
+    const outer = ctx;
+    ctx = { waitUntil: (p) => (outer?.waitUntil ? outer.waitUntil(p) : p), tag, env };
+    if (url.pathname === '/usage') return usage(env, ctx, cors, request);
     if (url.pathname === '/book') return book(env, ctx, cors, url.searchParams.has('fresh'));
     if (url.pathname === '/next') return next(env, ctx, cors, url.searchParams.has('fresh'));
     if (url.pathname === '/earnings') return earnings(env, ctx, cors, url);
@@ -86,6 +96,7 @@ export default {
 
     if (!ROUTES.some((r) => r.test(url.pathname))) return json({ error: 'Unknown route.' }, 404, cors);
     const kind = url.pathname.split('/')[2];
+    if (kind === 'real-time') return realTime(env, ctx, cors, url);
 
     const upstream = new URL('https://eodhd.com' + url.pathname);
     for (const [k, v] of url.searchParams) if (PARAMS.has(k)) upstream.searchParams.set(k, v);
@@ -94,9 +105,11 @@ export default {
     // The cache key never contains the API token.
     const cacheKey = new Request('https://relay.cache' + upstream.pathname + upstream.search);
     const cache = typeof caches !== 'undefined' ? caches.default : null;
+    const weight = COST[kind] ?? 1;
     if (cache) {
       const hit = await cache.match(cacheKey);
       if (hit) {
+        meter(ctx, kind, weight, true);
         const res = new Response(hit.body, hit);
         for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
         return res;
@@ -105,6 +118,7 @@ export default {
 
     upstream.searchParams.set('api_token', env.EODHD_API_TOKEN);
     let res;
+    meter(ctx, kind, weight, false);
     try {
       res = await fetch(upstream.toString(), { headers: { Accept: 'application/json' } });
     } catch {
@@ -733,6 +747,7 @@ async function rsScores(env, ctx, cors, url) {
   let days;
   if (spy) days = await spy.json();
   else {
+    meter(ctx, 'eod', 1, false);
     const r = await fetch(`${spyUrl}&api_token=${token}`);
     if (!r.ok) return json({ error: `EODHD answered ${r.status} for SPY's history.` }, 502, cors);
     days = (await r.json()).map((x) => x.date);
@@ -760,6 +775,7 @@ async function rsScores(env, ctx, cors, url) {
   let extFields = null;
   const adjRatio = new Map(); // ticker -> adjusted/raw close on each date: a jump means a split in the year
   for (let k = 0; k < dates.length; k++) {
+    meter(ctx, 'bulk', 100 + list.length, false);
     const r = await fetch(`https://eodhd.com/api/eod-bulk-last-day/US?date=${dates[k]}&symbols=${encodeURIComponent(list.join(','))}${k === 0 ? '&filter=extended' : ''}&fmt=json&api_token=${token}`);
     if (!r.ok) {
       const why = r.status === 402 || r.status === 403 ? "your EODHD plan doesn't include bulk end-of-day prices" : `EODHD answered ${r.status}`;
@@ -865,27 +881,172 @@ export class Prefs {
 async function extQuotes(env, ctx, cors, url) {
   const syms = [...new Set(String(url.searchParams.get('s') || '').split(',').map((x) => x.trim().toUpperCase()).filter((x) => /^[A-Z0-9.\-]{1,12}$/.test(x)))].sort().slice(0, 50);
   if (!syms.length) return json({}, 200, cors);
-  const cache = typeof caches !== 'undefined' ? caches.default : null;
-  const key = new Request(`https://relay.cache/ext/${syms.join(',')}`);
-  if (cache) {
-    const hit = await cache.match(key);
-    if (hit) { const r = new Response(hit.body, hit); for (const [k, v] of Object.entries(cors)) r.headers.set(k, v); return r; }
+  // one cache entry a ticker, so a ticker fetched for the phone serves the desktop too
+  const { got, missing } = await cachedEach('ext', syms);
+  if (got.size) meter(ctx, 'ext', got.size, true);
+  if (missing.length) {
+    let res;
+    meter(ctx, 'ext', missing.length, false);
+    try {
+      res = await fetch(`https://eodhd.com/api/us-quote-delayed?s=${encodeURIComponent(missing.map((x) => x + '.US').join(','))}&fmt=json&api_token=${encodeURIComponent(env.EODHD_API_TOKEN)}`);
+    } catch { return json({ error: "The relay couldn't reach EODHD." }, 502, cors); }
+    if (!res.ok) return json({ error: res.status === 402 || res.status === 403 ? "Your EODHD plan doesn't include extended-hours quotes." : `EODHD answered ${res.status}.` }, 502, cors);
+    const data = (await res.json())?.data || {};
+    const fresh = new Map(missing.map((t) => [t, null])); // none: kept as none, so it isn't asked again within the minute
+    for (const [code, q] of Object.entries(data)) {
+      const p = Number(q.ethPrice);
+      const base = Number(q.previousClosePrice);
+      if (!(p > 0) || !(base > 0)) continue;
+      fresh.set(code.replace(/\.US$/, ''), { p, t: Number(q.ethTime) || null, v: Number(q.ethVolume) || 0, base, baseDate: String(q.previousCloseDate || '').slice(0, 10) });
+    }
+    putEach(ctx, 'ext', fresh, 60);
+    for (const [t, v] of fresh) got.set(t, v);
   }
-  let res;
-  try {
-    res = await fetch(`https://eodhd.com/api/us-quote-delayed?s=${encodeURIComponent(syms.map((x) => x + '.US').join(','))}&fmt=json&api_token=${encodeURIComponent(env.EODHD_API_TOKEN)}`);
-  } catch { return json({ error: "The relay couldn't reach EODHD." }, 502, cors); }
-  if (!res.ok) return json({ error: res.status === 402 || res.status === 403 ? "Your EODHD plan doesn't include extended-hours quotes." : `EODHD answered ${res.status}.` }, 502, cors);
-  const data = (await res.json())?.data || {};
   const out = {};
-  for (const [code, q] of Object.entries(data)) {
-    const p = Number(q.ethPrice);
-    const base = Number(q.previousClosePrice);
-    if (!(p > 0) || !(base > 0)) continue;
-    out[code.replace(/\.US$/, '')] = { p, t: Number(q.ethTime) || null, v: Number(q.ethVolume) || 0, base, baseDate: String(q.previousCloseDate || '').slice(0, 10) };
+  for (const t of syms) if (got.get(t)) out[t] = got.get(t);
+  return json(out, 200, cors);
+}
+
+// ---------------------------------------------------------------- delayed quotes, one cache entry a ticker
+/**
+ * /api/real-time/T?s=A,B: EODHD's delayed quotes, always answered as a list. Each ticker is kept on its own for
+ * QUOTE_TTL seconds, so the phone and the desktop (asking for different lists) share what either fetched.
+ */
+async function realTime(env, ctx, cors, url) {
+  const first = decodeURIComponent(url.pathname.split('/')[3] || '');
+  const want = [...new Set([first, ...String(url.searchParams.get('s') || '').split(',')].map((x) => x.trim()).filter((x) => /^[A-Za-z0-9.\-_^]{1,24}$/.test(x)))];
+  if (!want.length) return json([], 200, cors);
+  const { got, missing } = await cachedEach('rt', want);
+  if (got.size) meter(ctx, 'real-time', got.size, true);
+  for (let i = 0; i < missing.length; i += 15) {
+    const chunk = missing.slice(i, i + 15);
+    const up = new URL(`https://eodhd.com/api/real-time/${encodeURIComponent(chunk[0])}`);
+    if (chunk.length > 1) up.searchParams.set('s', chunk.slice(1).join(','));
+    up.searchParams.set('fmt', 'json');
+    up.searchParams.set('api_token', env.EODHD_API_TOKEN);
+    meter(ctx, 'real-time', chunk.length, false);
+    let res;
+    try { res = await fetch(up.toString(), { headers: { Accept: 'application/json' } }); } catch { return json({ error: "The relay couldn't reach EODHD. Try again in a minute." }, 502, cors); }
+    if (!res.ok) {
+      const reason = res.status === 402 || res.status === 403 ? 'EODHD refused this request. Your plan may not include this data.'
+        : res.status === 429 ? "You've reached your EODHD request limit for now." : `EODHD answered ${res.status}.`;
+      return json({ error: reason }, 502, cors);
+    }
+    const data = await res.json();
+    const fresh = new Map();
+    for (const q of Array.isArray(data) ? data : [data]) if (q?.code) fresh.set(q.code, q);
+    putEach(ctx, 'rt', fresh, QUOTE_TTL);
+    for (const [t, q] of fresh) got.set(t, q);
   }
-  const body = new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=60' } });
-  if (cache) ctx?.waitUntil?.(cache.put(key, body.clone()));
-  for (const [k, v] of Object.entries(cors)) body.headers.set(k, v);
-  return body;
+  // EODHD answers in its own spelling of the code (e.g. BTC-USD.CC); match on that, keeping the order asked
+  const out = [];
+  for (const t of want) { const q = got.get(t) || [...got.values()].find((x) => x?.code?.toUpperCase() === t.toUpperCase()); if (q) out.push(q); }
+  return json(out, 200, cors);
+}
+const eachKey = (kind, t) => new Request(`https://relay.cache/${kind}1/${encodeURIComponent(t)}`);
+async function cachedEach(kind, tickers) {
+  const cache = typeof caches !== 'undefined' ? caches.default : memCache;
+  const got = new Map();
+  const missing = [];
+  await Promise.all(tickers.map(async (t) => {
+    const hit = await cache.match(eachKey(kind, t));
+    if (hit) got.set(t, await hit.json()); else missing.push(t);
+  }));
+  missing.sort((a, b) => tickers.indexOf(a) - tickers.indexOf(b));
+  return { got, missing };
+}
+function putEach(ctx, kind, items, ttl) {
+  const cache = typeof caches !== 'undefined' ? caches.default : memCache;
+  for (const [t, v] of items) {
+    ctx.waitUntil(cache.put(eachKey(kind, t), new Response(JSON.stringify(v), { headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${ttl}` } })));
+  }
+}
+/** The local dev server has no Cloudflare cache: a small one in memory, honouring max-age. */
+const memCache = {
+  m: new Map(),
+  async match(req) {
+    const e = this.m.get(req.url);
+    if (!e || Date.now() > e.until) return undefined;
+    return new Response(e.body, { headers: { 'Content-Type': 'application/json' } });
+  },
+  async put(req, res) {
+    const age = Number((res.headers.get('Cache-Control') || '').match(/max-age=(\d+)/)?.[1] || 0);
+    this.m.set(req.url, { body: await res.text(), until: Date.now() + age * 1000 });
+  },
+};
+
+// ---------------------------------------------------------------- the usage meter
+/**
+ * Every EODHD call the relay makes (or would have made, when its cache answered), counted in EODHD's own units, by
+ * hour (UTC), device (phone or desktop), reason (the page's _why) and endpoint. Counted here for a few seconds, then
+ * added to the USAGE Durable Object; kept 14 days. GET /usage reads it, with EODHD's own count for the day.
+ */
+const tally = { rows: new Map(), last: 0 };
+function meter(ctx, endpoint, calls, cached) {
+  const tag = ctx?.tag;
+  if (!tag || !(calls > 0)) return;
+  const k = [new Date().toISOString().slice(0, 13), tag.c, tag.why || '-', endpoint, cached ? 'cache' : 'eodhd'].join('|');
+  const row = tally.rows.get(k) || [0, 0];
+  row[0] += 1;
+  row[1] += calls;
+  tally.rows.set(k, row);
+  if (Date.now() - tally.last < 10e3) return;
+  tally.last = Date.now();
+  const batch = [...tally.rows];
+  tally.rows.clear();
+  ctx.waitUntil(usageStore(ctx.env).fetch(new Request('https://usage/add', { method: 'POST', body: JSON.stringify(batch) })).catch(() => {}));
+}
+const clean = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 16);
+const memUsage = new Map();
+function usageStore(env) {
+  if (env?.USAGE) return env.USAGE.get(env.USAGE.idFromName('usage'));
+  return { fetch: (req) => usageOn({ get: async (k) => memUsage.get(k), put: async (k, v) => { memUsage.set(k, v); }, list: async () => new Map(memUsage), delete: async (k) => memUsage.delete(k) }, req) };
+}
+async function usageOn(storage, request) {
+  const url = new URL(request.url);
+  if (request.method === 'POST' && url.pathname === '/add') {
+    const batch = await request.json();
+    const byDay = new Map();
+    for (const [k, [n, calls]] of batch) {
+      const day = k.slice(0, 10);
+      if (!byDay.has(day)) byDay.set(day, []);
+      byDay.get(day).push([k.slice(11), n, calls]);
+    }
+    for (const [day, rows] of byDay) {
+      const d = (await storage.get('d:' + day)) || {};
+      for (const [k, n, calls] of rows) { const r = d[k] || [0, 0]; r[0] += n; r[1] += calls; d[k] = r; }
+      await storage.put('d:' + day, d);
+    }
+    // keep two weeks
+    const cutoff = new Date(Date.now() - 14 * 86400e3).toISOString().slice(0, 10);
+    for (const k of (await storage.list()).keys()) if (k.startsWith('d:') && k.slice(2) < cutoff) await storage.delete(k);
+    return new Response('ok');
+  }
+  const days = Math.min(14, Math.max(1, Number(url.searchParams.get('days')) || 2));
+  const out = {};
+  for (let i = 0; i < days; i++) {
+    const day = new Date(Date.now() - i * 86400e3).toISOString().slice(0, 10);
+    out[day] = (await storage.get('d:' + day)) || {};
+  }
+  return new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json' } });
+}
+export class Usage {
+  constructor(state) { this.storage = state.storage; }
+  fetch(request) { return usageOn(this.storage, request); }
+}
+/** GET /usage?days=2: the meter, by day ("hour|device|reason|endpoint|cache or eodhd": [requests, calls]), and EODHD's own count. */
+async function usage(env, ctx, cors, request) {
+  const days = new URL(request.url).searchParams.get('days') || '2';
+  // what's still being counted here goes in first
+  if (tally.rows.size) { const batch = [...tally.rows]; tally.rows.clear(); tally.last = Date.now(); await usageStore(env).fetch(new Request('https://usage/add', { method: 'POST', body: JSON.stringify(batch) })).catch(() => {}); }
+  const meterRes = await usageStore(env).fetch(new Request(`https://usage/?days=${encodeURIComponent(days)}`));
+  const out = { days: await meterRes.json(), eodhd: null };
+  try {
+    const r = await fetch(`https://eodhd.com/api/user?api_token=${encodeURIComponent(env.EODHD_API_TOKEN)}&fmt=json`);
+    if (r.ok) {
+      const u = await r.json();
+      out.eodhd = { used: Number(u.apiRequests) || 0, limit: Number(u.dailyRateLimit) || null, date: u.apiRequestsDate || null, extra: Number(u.extraLimit) || 0 };
+    }
+  } catch { /* the meter alone */ }
+  return json(out, 200, cors);
 }

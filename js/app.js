@@ -833,7 +833,7 @@ async function loadRsScores() {
   rsScoresLoading = true;
   const job = busyStart('list', 'rs', 'Loading RS ratings\u2026', { retry: loadRsScores });
   try {
-    const r = await prov.get('/rs');
+    const r = await prov.get('/rs', { _why: 'rs' });
     store.set('rsScores', { v: 5, at: Date.now(), asOf: r.asOf, dates: r.dates, universe: r.universe, scores: r.scores, rel3: r.rel3, stats: r.stats, breadth: r.breadth });
     rsScores = { ...r, sorted: Object.values(r.scores).sort((a, b) => a - b) };
     rsOwn.clear();
@@ -1150,7 +1150,7 @@ async function quoteNow(code) {
   if (!prov || state.quotes.has(code)) return;
   const job = busyStart('chart', 'quote', '');
   try {
-    const [q] = await prov.quotes([code]);
+    const [q] = await prov.quotes([code], 'opened');
     if (prov !== state.provider || !q || state.quotes.has(code)) return;
     state.quotes.set(code, q);
     if (code === state.code) { if (prov.live) await applyLive(q); else updateLegend(null); renderDetails(); }
@@ -1220,7 +1220,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 29;
+const APP_VERSION = 30;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -1308,21 +1308,62 @@ document.addEventListener('click', (e) => {
 
 // ---------------------------------------------------------------- live quotes
 let pollTimer = null;
+// ---- what's fetched, and when: each delayed quote is an EODHD call, so only the ones that can have changed
+/** Work skipped while the page was hidden, done when it's back on screen. */
+const missed = new Set();
+const away = () => document.visibilityState === 'hidden';
+document.addEventListener('visibilitychange', () => {
+  if (away()) return;
+  const run = [...missed];
+  missed.clear();
+  for (const fn of run) fn();
+  if (!run.includes(pollQuotes) && state.provider?.live && Date.now() - lastPoll > 20e3) pollQuotes();
+});
+/** The date (ET) of the last US session that has closed. */
+function lastUsClose() {
+  let t = Date.now();
+  let e = etParts(t);
+  if (isUsTradingDay(e.date) && e.mins >= (isEarlyClose(e.date) ? 780 : 960)) return e.date;
+  do { t -= 86400e3; e = etParts(t); } while (!isUsTradingDay(e.date));
+  return e.date;
+}
+/**
+ * Whether a symbol's delayed quote is worth fetching now. Market open: yes, unless live trades are moving its price
+ * (then its day's open and volume every 5 minutes). Market closed: only until its closing price is in (US: a quote
+ * fetched 30 minutes after the last close, or a last trade at the close); other markets every 30 minutes.
+ */
+function needsQuote(code, q = state.quotes.get(code)) {
+  const kind = marketKind(metaOf(code));
+  if (marketStatus(kind).open) return !(isLive(code) && q?.at && Date.now() - q.at < 5 * 60e3);
+  if (!q?.at) return true;
+  if (kind !== 'us') return Date.now() - q.at > 30 * 60e3;
+  const day = lastUsClose();
+  const close = isEarlyClose(day) ? 780 : 960;
+  const f = etParts(q.at);
+  if (f.date > day || (f.date === day && f.mins >= close + 30)) return false; // fetched well after the close
+  const t = q.time ? etParts(q.time * 1000) : null;
+  if (t && t.date === day && t.mins >= close - 1) return false; // its last trade is the close
+  return Date.now() - q.at > 5 * 60e3; // still settling
+}
+
 async function pollQuotes({ now = false } = {}) {
   clearTimeout(pollTimer);
   const prov = state.provider;
   if (!prov) return;
+  if (away()) { missed.add(pollQuotes); return; } // nothing while hidden: at once when it's back
   const list = activeList();
   const big = isBig();
   // a big list: the chart and the rows on screen every minute; every stock in it on a slow sweep
   const codes = [...new Set([...(big ? state.visibleCodes : list.codes), state.code].filter(Boolean))];
+  // a pull or a list picked: all of them; otherwise only those that can have changed
+  const due = now === true ? codes : codes.filter((c) => needsQuote(c));
   lastPoll = Date.now();
   updateLiveCodes();
   if (big) sweepQuotes(list);
-  const job = busyStart('list', 'quotes', 'Updating prices…', { now: now === true, retry: () => pollQuotes({ now: true }) });
+  const job = due.length ? busyStart('list', 'quotes', 'Updating prices…', { now: now === true, retry: () => pollQuotes({ now: true }) }) : null;
   let jobErr = null;
   try {
-    const qs = await prov.quotes(codes);
+    const qs = due.length ? await prov.quotes(due, now === true ? 'refresh' : 'poll') : [];
     if (prov !== state.provider) return;
     state.srcError = null;
     state.quoteAt = Date.now();
@@ -1330,7 +1371,7 @@ async function pollQuotes({ now = false } = {}) {
       const cur = state.quotes.get(q.code);
       if (cur && isLive(q.code)) {
         // A live trade is newer than EODHD's delayed quote: keep its price, take the day's figures.
-        Object.assign(cur, { prevClose: q.prevClose, open: q.open, volume: q.volume });
+        Object.assign(cur, { prevClose: q.prevClose, open: q.open, volume: q.volume, at: q.at });
         if (Number.isFinite(q.high)) cur.high = Math.max(cur.high, q.high);
         if (Number.isFinite(q.low)) cur.low = Math.min(cur.low, q.low);
         cur.change = cur.price - cur.prevClose;
@@ -1347,7 +1388,7 @@ async function pollQuotes({ now = false } = {}) {
     if (!state.srcError) toast(err.message || String(err));
     state.srcError = err.message || String(err);
   } finally {
-    job.end(prov === state.provider ? jobErr : null);
+    job?.end(prov === state.provider ? jobErr : null);
   }
   renderWatchlist();
   renderDetails();
@@ -1358,9 +1399,6 @@ async function pollQuotes({ now = false } = {}) {
     pollTimer = setTimeout(pollQuotes, anyOpen ? 60e3 : 5 * 60e3);
   }
 }
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && state.provider?.live) pollQuotes();
-});
 
 /** Fold a quote into the cached rows, then into the chart's last bar. */
 async function applyLive(q) {
@@ -2385,7 +2423,7 @@ async function loadSparks(codes) {
   // four at a time (each is one daily-history request, cached at the relay)
   const one = async (code) => {
     try {
-      const d = await prov.raw(code, 'd');
+      const d = await prov.raw(code, 'd', { why: 'sparks' });
       if (prov !== state.provider) return;
       if (!rsOwn.has(code) && !(code.endsWith('.US') && rsScores?.scores?.[ticker(code)] != null)) {
         const sc = rsScoreFromRows(d);
@@ -2537,7 +2575,7 @@ async function sweepQuotes(list) {
     const todo = list.codes.filter((c) => !isLive(c));
     job = busyStart('list', 'sweep', (x) => `Updating prices · ${x.done} of ${x.total}`, { total: todo.length });
     for (let i = 0; i < todo.length; i += 15) {
-      const qs = await prov.quotes(todo.slice(i, i + 15)).catch(() => []);
+      const qs = await prov.quotes(todo.slice(i, i + 15), 'sweep').catch(() => []);
       job.step(Math.min(i + 15, todo.length));
       if (prov !== state.provider) return;
       for (const q of qs) {
@@ -2677,15 +2715,20 @@ function distributionDays(bars) {
   }
   return out;
 }
+const healthQ = new Map(); // the market health's own quotes (kept, so a closed market isn't asked again)
 async function loadHealth() {
   clearTimeout(healthTimer);
   const prov = state.provider;
   if (prov?.kind !== 'eodhd') { $('#mktHealth').hidden = true; return; }
+  if (away()) { missed.add(loadHealth); return; }
   try {
-    const [rows, qs] = await Promise.all([
-      Promise.all(HEALTH.map(([c]) => prov.raw(c, 'd').catch(() => null))),
-      prov.quotes(HEALTH.map(([c]) => c)).catch(() => []),
+    const due = HEALTH.map(([c]) => c).filter((c) => needsQuote(c, healthQ.get(c)));
+    const [rows, got] = await Promise.all([
+      Promise.all(HEALTH.map(([c]) => prov.raw(c, 'd', { why: 'health' }).catch(() => null))),
+      due.length ? prov.quotes(due, 'health').catch(() => []) : [],
     ]);
+    for (const q of got) healthQ.set(q.code, q);
+    const qs = [...healthQ.values()];
     if (prov !== state.provider) return;
     const idx = {};
     HEALTH.forEach(([code, name], j) => {
@@ -2862,11 +2905,12 @@ async function loadToday() {
   const prov = state.provider;
   if (prov?.kind !== 'eodhd' || !state.book) { renderToday(); return; }
   renderToday();
+  if (away()) { missed.add(loadToday); return; } // nothing while hidden: at once when it's back
   const job = busyStart('today', 'today', 'Updating\u2026', { retry: loadToday });
   let jobErr = null;
-  const codes = [...new Set([...holdingCodes(), benchCode()])];
+  const codes = [...new Set([...holdingCodes(), benchCode()])].filter((c) => needsQuote(c));
   try {
-    const qs = await prov.quotes(codes);
+    const qs = codes.length ? await prov.quotes(codes, 'today') : [];
     for (const q of qs) if (!isLive(q.code)) state.quotes.set(q.code, q);
   } catch (err) { jobErr = err; /* the figures already held */ }
   try {
@@ -3535,6 +3579,7 @@ function extShown(code) {
 /** Every two minutes before the open and after the close (once an hour at night): your holdings, the list, the chart. */
 async function loadExt() {
   clearTimeout(extTimer);
+  if (away()) { missed.add(loadExt); return; }
   const prov = state.provider;
   if (prov?.kind !== 'eodhd') return;
   const s = extSession();
@@ -3547,7 +3592,7 @@ async function loadExt() {
     let jobErr = null;
     for (let i = 0; i < want.length; i += 50) {
       try {
-        const r = await prov.get('/ext', { s: want.slice(i, i + 50).join(',') });
+        const r = await prov.get('/ext', { s: want.slice(i, i + 50).join(','), _why: 'ext' });
         if (prov !== state.provider) { job.end(); return; }
         for (const [t, q] of Object.entries(r)) { const e = extEntry(t, q); if (e) ext.set(t, e); }
       } catch (err) { jobErr = activeList().ext ? err : null; break; }
@@ -3559,7 +3604,8 @@ async function loadExt() {
     if (Object.keys(pre).length) { extPre = { date: today, items: { ...(extPre?.date === today ? extPre.items : {}), ...pre } }; store.set('extPre', extPre); }
     renderExtAll();
   }
-  extTimer = setTimeout(loadExt, s === 'pre' || s === 'post' ? 2 * 60e3 : s === 'regular' ? 15 * 60e3 : 60 * 60e3);
+  // pre-market and after hours: every 5 minutes while the window is open (live trades, where Finnhub streams them, in between)
+  extTimer = setTimeout(loadExt, s === 'pre' || s === 'post' ? 5 * 60e3 : s === 'regular' ? 15 * 60e3 : 60 * 60e3);
 }
 /** A live trade outside the regular session (Finnhub, for streamed symbols): the extended-hours price, at once. */
 let extFlush = null;
@@ -3628,7 +3674,7 @@ async function loadExtOne(code) {
   const t = tickerOf(code);
   if (!t || state.provider?.kind !== 'eodhd') return;
   try {
-    const r = await state.provider.get('/ext', { s: t });
+    const r = await state.provider.get('/ext', { s: t, _why: 'ext' });
     for (const [k, q] of Object.entries(r)) { const e = extEntry(k, q); if (e) ext.set(k, e); }
     if (code === state.code) { renderExtLegend(); renderExtLine(); renderDetails(); }
   } catch { /* none */ }
@@ -4789,6 +4835,55 @@ $('#searchList').addEventListener('mousemove', (e) => {
 $('#searchDlg').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 
 // Settings
+// ---------------------------------------------------------------- API usage (Settings)
+const WHY = {
+  poll: 'Prices, each minute', refresh: 'Pull to refresh, list picked', sweep: 'S&P list prices', opened: 'A stock opened from search',
+  sparks: '20-day lines', history: 'Chart history', intraday: 'Intraday charts', health: 'Market health', today: 'Today brief',
+  ext: 'Pre-market and after hours', rs: 'RS ratings (once a day)', search: 'Symbol search', portfolio: 'Portfolio', '-': 'Other',
+};
+const ptHour = (iso) => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric' }).format(new Date(iso)).replace(' ', '').toLowerCase();
+async function loadUsage() {
+  const el = $('#usageBody');
+  if (state.provider?.kind !== 'eodhd') { el.innerHTML = '<p class="us-note">Only with EODHD through your relay.</p>'; return; }
+  el.innerHTML = '<p class="us-note">Reading the relay’s meter…</p>';
+  let data;
+  try { data = await state.provider.get('/usage', { days: 2 }); } catch (err) { el.innerHTML = `<p class="us-note">${esc(err.message || String(err))}</p>`; return; }
+  const day = new Date().toISOString().slice(0, 10); // EODHD's day: midnight to midnight GMT
+  const rows = Object.entries(data.days?.[day] || {}).map(([k, [n, calls]]) => { const [h, c, why, ep, src] = k.split('|'); return { h, c, why, ep, src, n, calls }; });
+  const sum = (f) => rows.filter(f).reduce((a, r) => a + r.calls, 0);
+  const spent = sum((r) => r.src === 'eodhd');
+  const saved = sum((r) => r.src === 'cache');
+  const fmt = (n) => Math.round(n).toLocaleString('en-US');
+  const reset = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }).format(new Date(day + 'T23:59:59Z').getTime() + 1000).toLowerCase();
+  const first = rows.map((r) => r.h).sort()[0];
+  // by reason: phone, desktop and the cache
+  const why = new Map();
+  for (const r of rows) {
+    const w = why.get(r.why) || { phone: 0, desktop: 0, other: 0, cache: 0 };
+    if (r.src === 'cache') w.cache += r.calls; else w[r.c in w ? r.c : 'other'] += r.calls;
+    why.set(r.why, w);
+  }
+  const list = [...why].map(([k, w]) => ({ k, ...w, all: w.phone + w.desktop + w.other })).sort((a, b) => b.all - a.all || b.cache - a.cache);
+  // by hour (EODHD calls)
+  const hours = Array.from({ length: 24 }, (_, i) => sum((r) => r.src === 'eodhd' && r.h === String(i).padStart(2, '0')));
+  const top = Math.max(1, ...hours);
+  const nowH = new Date().getUTCHours();
+  const e = data.eodhd;
+  el.innerHTML = `
+    <div class="us-top">
+      ${e ? `<div><small>EODHD’s count today</small><b>${fmt(e.used)}</b><span>of ${e.limit ? fmt(e.limit) : '?'} · resets ${reset} PT</span></div>` : ''}
+      <div><small>Through the relay${first ? ` since ${ptHour(`${day}T${first}:00:00Z`)} PT` : ''}</small><b>${fmt(spent)}</b><span>${fmt(saved)} more answered from its cache</span></div>
+    </div>
+    <div class="us-hours" title="EODHD calls each hour today">${hours.map((v, i) => `<i class="${i === nowH ? 'now' : ''}" style="height:${Math.max(v ? 6 : 2, Math.round((v / top) * 100))}%" title="${ptHour(`${day}T${String(i).padStart(2, '0')}:00:00Z`)} PT: ${fmt(v)}"></i>`).join('')}</div>
+    <div class="us-axis">${[0, 6, 12, 18].map((i) => `<span>${ptHour(`${day}T${String(i).padStart(2, '0')}:00:00Z`)}</span>`).join('')}</div>
+    ${list.length ? `<table class="us-tbl"><thead><tr><th>Reason</th><th>Phone</th><th>Desktop</th><th title="Answered from the relay's cache: no EODHD call">Cached</th></tr></thead><tbody>
+      ${list.map((r) => `<tr><td>${esc(WHY[r.k] || r.k)}</td><td>${r.phone ? fmt(r.phone) : '–'}</td><td>${r.desktop ? fmt(r.desktop) : '–'}</td><td>${r.cache ? fmt(r.cache) : '–'}</td></tr>`).join('')}
+    </tbody></table>` : '<p class="us-note">Nothing counted yet today.</p>'}
+    <p class="us-note">In EODHD’s units (a price is 1 a ticker). The relay counts from when it was last updated; EODHD’s own count is the one that matters. <button type="button" class="link" id="usageRefresh">Refresh</button></p>`;
+  $('#usageRefresh').onclick = loadUsage;
+}
+$('#usageBox').addEventListener('toggle', () => { if ($('#usageBox').open) loadUsage(); });
+
 function openSettings(message) {
   const f = $('#settingsForm');
   renderSyncInfo();

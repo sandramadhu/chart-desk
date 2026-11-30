@@ -142,6 +142,8 @@ export class EodhdProvider {
       throw new Error('The relay address isn\'t a valid URL. Check it in Settings.');
     }
     for (const [k, v] of Object.entries(params)) if (v != null && v !== '') url.searchParams.set(k, v);
+    // for the relay's usage meter: which device asked (the reason comes in params as _why)
+    url.searchParams.set('_c', globalThis.matchMedia?.('(max-width: 640px)').matches ? 'phone' : 'desktop');
     let r;
     try {
       r = await fetch(url, { headers: { 'X-Access-Key': this.key } });
@@ -160,7 +162,7 @@ export class EodhdProvider {
    * Daily history: the last 6 years by default (enough for 5-year returns, the 40-week average and a year of RS);
    * { full: true } for everything since 1995 (the monthly chart, All, or scrolling back). A full copy serves both.
    */
-  raw(code, res, { full = false } = {}) {
+  raw(code, res, { full = false, why = '' } = {}) {
     const ttl = res === 'd' ? 15 * 60e3 : 3 * 60e3;
     if (res === 'd') {
       const whole = this.cache.get(code + '|dfull');
@@ -174,13 +176,13 @@ export class EodhdProvider {
     const now = Math.floor(Date.now() / 1000);
     const from = res === 'dfull' ? '1995-01-01' : new Date(Date.now() - 6 * 366 * 86400e3).toISOString().slice(0, 10);
     const p = (res === 'd' || res === 'dfull'
-      ? this.get(`/api/eod/${encodeURIComponent(code)}`, { period: 'd', from }).then((rows) =>
+      ? this.get(`/api/eod/${encodeURIComponent(code)}`, { period: 'd', from, _why: why || 'history' }).then((rows) =>
         rows.map((r) => ({
           time: Date.parse(r.date + 'T00:00:00Z') / 1000, open: num(r.open), high: num(r.high), low: num(r.low),
           close: num(r.close), volume: num(r.volume) || 0, adj: num(r.adjusted_close),
         })).filter(validRow))
       : this.get(`/api/intraday/${encodeURIComponent(code)}`, {
-        interval: res, from: now - (res === '5m' ? 45 : 730) * 86400,
+        _why: why || 'intraday', interval: res, from: now - (res === '5m' ? 45 : 730) * 86400,
       }).then((rows) =>
         rows.map((r) => ({
           time: num(r.timestamp), open: num(r.open), high: num(r.high), low: num(r.low),
@@ -200,17 +202,18 @@ export class EodhdProvider {
     this.cache.set(key, { at: Date.now(), p });
     return p;
   }
-  async quotes(codes) {
+  async quotes(codes, why = 'prices') {
     const out = [];
+    const at = Date.now(); // when it was fetched: what's polled again, and when, goes by it
     for (let i = 0; i < codes.length; i += 15) {
       const chunk = codes.slice(i, i + 15);
-      const data = await this.get(`/api/real-time/${encodeURIComponent(chunk[0])}`, { s: chunk.slice(1).join(',') });
+      const data = await this.get(`/api/real-time/${encodeURIComponent(chunk[0])}`, { s: chunk.slice(1).join(','), _why: why });
       for (const q of Array.isArray(data) ? data : [data]) {
         const price = num(q.close);
         if (!q || !Number.isFinite(price)) continue;
         out.push({
           code: q.code, price, prevClose: num(q.previousClose), change: num(q.change), changeP: num(q.change_p),
-          open: num(q.open), high: num(q.high), low: num(q.low), volume: num(q.volume) || 0, time: num(q.timestamp),
+          open: num(q.open), high: num(q.high), low: num(q.low), volume: num(q.volume) || 0, time: num(q.timestamp), at,
         });
       }
     }
@@ -221,7 +224,7 @@ export class EodhdProvider {
     const key = code + '|since|' + from;
     const hit = this.cache.get(key);
     if (hit && Date.now() - hit.at < 15 * 60e3) return hit.p;
-    const p = this.get(`/api/eod/${encodeURIComponent(code)}`, { period: 'd', from }).then((rows) => rows.map((r) => ({
+    const p = this.get(`/api/eod/${encodeURIComponent(code)}`, { period: 'd', from, _why: 'portfolio' }).then((rows) => rows.map((r) => ({
       time: Date.parse(r.date + 'T00:00:00Z') / 1000, open: num(r.open), high: num(r.high), low: num(r.low),
       close: num(r.close), volume: num(r.volume) || 0, adj: num(r.adjusted_close),
     })).filter(validRow));
@@ -235,7 +238,7 @@ export class EodhdProvider {
     const params = { limit: 20 };
     if (type) params.type = type;
     if (exchange) params.exchange = exchange;
-    const rows = await this.get(`/api/search/${encodeURIComponent(q)}`, params);
+    const rows = await this.get(`/api/search/${encodeURIComponent(q)}`, { ...params, _why: 'search' });
     return rows.map((r) => ({
       code: `${r.Code}.${r.Exchange}`, name: r.Name, exchange: r.Exchange, type: r.Type, currency: r.Currency,
     }));

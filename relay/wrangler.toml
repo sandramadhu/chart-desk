@@ -25,3 +25,12 @@ class_name = "Prefs"
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["Prefs"]
+
+# the meter of EODHD calls (Settings > API usage)
+[[durable_objects.bindings]]
+name = "USAGE"
+class_name = "Usage"
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["Usage"]

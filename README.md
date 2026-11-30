@@ -243,6 +243,22 @@ The relay address and access key, and the panel width, stay on each device: ente
 everything else follows. Settings shows when it last synced. Stored in a Durable Object (`PREFS`), on Cloudflare's
 free plan.
 
+## Keeping EODHD calls down
+
+Each delayed quote costs an EODHD call (1 a ticker), so the page fetches only what can have changed:
+
+- **Hidden tabs and apps fetch nothing.** Back on screen, everything that was due is fetched at once.
+- **Open markets only.** After the US close a stock is fetched until its closing price is in, then not again until the
+  next session, even when crypto or currencies on screen keep trading.
+- **Live trades first.** A stock whose price streams from Finnhub has its day's open and volume fetched every 5 minutes,
+  not every minute; its price still moves with every trade.
+- **Pre-market and after hours** are fetched every 5 minutes while that window is open.
+- **One cache for every device.** The relay keeps each ticker's quote for 45 seconds (pre-market and after hours a minute),
+  so what the phone fetched also answers the desktop.
+
+**Settings > API usage** shows EODHD's own count for the day (it resets at midnight GMT, 4 pm PT in winter) and the
+relay's meter: the calls it made each hour, by reason and device, and how many its cache answered instead.
+
 ## Data
 
 - **History and delayed quotes: EODHD**, through the relay: US stocks and ETFs (`SPY`), currencies (`EURUSD.FOREX`),
