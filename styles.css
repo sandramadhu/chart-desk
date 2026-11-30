@@ -961,8 +961,6 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
 .chart-msg.loading { background: color-mix(in srgb, var(--surface) 80%, transparent); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); color: var(--muted); font-weight: 500; }
 @media (prefers-reduced-motion: reduce) { .tick.up, .tick.down, .sk, #chart { animation: none !important; transition: none !important; } }
 
-/* ---------- the bar's close, under the last price ---------- */
-.bar-clock { position: absolute; right: 0; z-index: 3; height: 17px; line-height: 17px; text-align: center; font-family: var(--font-num); font-size: 11px; opacity: .72; pointer-events: none; border-radius: 0 0 2px 2px; }
 
 /* ---------- sector heatmap ---------- */
 .dlg-heat { width: min(1240px, calc(100vw - 32px)); height: min(820px, calc(100vh - 48px)); max-height: none; }

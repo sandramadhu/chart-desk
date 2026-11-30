@@ -1,6 +1,6 @@
 import { store } from './store.js';
 import { TIMEFRAMES, SampleProvider, EodhdProvider, ticker, normalizeCode } from './data.js';
-import { buildBars, sma, atr, tzOffset, localTz, splitAdjusted, zonedToUtc } from './bars.js';
+import { buildBars, sma, atr, tzOffset, localTz, splitAdjusted } from './bars.js';
 import { marketKind, marketStatus } from './market.js';
 import { Drawings, COLOR_KEYS, withAlpha } from './drawings.js';
 import { icon, hydrateIcons } from './icons.js';
@@ -637,69 +637,6 @@ function renderRsLegend(i) {
     + (r && rsFading(state.code, r) != null ? `<span class="rs-chip fade" title="${esc(`${title} Fading: ${rsFading(state.code, r).toFixed(1)}% against SPY over the last 3 months; the rating looks back a year, so it stays high after a leader breaks down.`)}>${isPhone() ? 'RS' : 'RS Rating'} <b>${r.rating}↓</b>${isPhone() ? '' : ' fading'}</span>`
       : r ? `<span class="rs-chip ${cls}" title="${esc(title)}">${isPhone() ? 'Rating' : 'RS Rating'} <b>${r.rating}</b></span>` : `<span class="k" title="${esc(title)}">RS Rating —</span>`);
 }
-
-// ---------------------------------------------------------------- the bar's close, counted down under the last price
-/** When the current bar closes (seconds), for US stocks and coins; null when the market is shut or there's no clock. */
-function barCloseAt() {
-  const bars = state.bars;
-  if (!bars.length) return null;
-  const kind = marketKind(metaOf(state.code));
-  const tf = TIMEFRAMES[state.tf];
-  const now = Date.now() / 1000;
-  const last = bars[bars.length - 1];
-  // the next bar boundary after now (the last bar can be older than the current one: no trade in it yet)
-  const nextBoundary = (sec) => { let at = last.time + sec; if (at <= now) at += Math.ceil((now - at) / sec) * sec; return at; };
-  if (kind === 'crypto') {
-    if (tf.intraday) return nextBoundary(state.tf === '4h' ? 14400 : tf.sec);
-    const d = new Date(now * 1000);
-    if (state.tf === 'D') return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) / 1000;
-    if (state.tf === 'W') return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + ((8 - d.getUTCDay()) % 7 || 7)) / 1000;
-    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) / 1000;
-  }
-  if (kind !== 'us' || !marketStatus('us').open) return null;
-  const ny = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
-  const y = ny.getFullYear();
-  const m = ny.getMonth() + 1;
-  const close = (dd) => zonedToUtc(y, m, dd, 16, 0, 'America/New_York');
-  const todayClose = close(ny.getDate());
-  if (tf.intraday) return Math.min(nextBoundary(state.tf === '4h' ? 14400 : tf.sec), todayClose);
-  if (state.tf === 'D') return todayClose;
-  if (state.tf === 'W') return close(ny.getDate() + Math.max(0, 5 - ny.getDay()));
-  // the month's last weekday
-  const lastDay = new Date(Date.UTC(y, m, 0));
-  let dd = lastDay.getUTCDate();
-  const wd = lastDay.getUTCDay();
-  if (wd === 6) dd -= 1; else if (wd === 0) dd -= 2;
-  return close(dd);
-}
-function fmtLeft(s) {
-  s = Math.max(0, Math.round(s));
-  const d = Math.floor(s / 86400);
-  const h = Math.floor((s % 86400) / 3600);
-  const mi = Math.floor((s % 3600) / 60);
-  const se = s % 60;
-  if (d) return `${d}d ${h}h`;
-  if (h >= 3) return `${h}h ${String(mi).padStart(2, '0')}m`;
-  const pad = (v) => String(v).padStart(2, '0');
-  return h ? `${h}:${pad(mi)}:${pad(se)}` : `${pad(mi)}:${pad(se)}`;
-}
-function renderBarClock() {
-  const el = $('#barClock');
-  const at = barCloseAt();
-  const last = state.bars[state.bars.length - 1];
-  const y = at && last ? candles.priceToCoordinate(last.close) : null;
-  if (!at || y == null || y < 0 || y > (chart.panes()[0]?.getHeight() || 0) - 20) { el.hidden = true; return; }
-  let w = 0;
-  try { w = chart.priceScale('right').width(); } catch { /* not laid out */ }
-  el.hidden = false;
-  el.textContent = fmtLeft(at - Date.now() / 1000);
-  el.style.top = `${Math.round(y + 11)}px`;
-  el.style.width = `${w}px`;
-  el.style.background = TH.text; // the last price's label colours
-  el.style.color = TH.surface;
-  el.title = `Time until this ${{ D: 'day', W: 'week', M: 'month' }[state.tf] || TIMEFRAMES[state.tf].label || 'bar'} closes`;
-}
-setInterval(() => { if (chart && document.visibilityState === 'visible') renderBarClock(); }, 1000);
 
 // ---------------------------------------------------------------- enhanced volume (after TraderLion's Enhanced Volume)
 const LIME = '#00E676';
