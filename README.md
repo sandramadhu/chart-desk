@@ -170,6 +170,18 @@ phone so it opens quickly; prices and your books always come fresh from the rela
   by their members' average RS score. Details shows the open stock's group and rank (click it for the group's
   stocks); the heatmap's Groups view ranks them all with their strongest members.
 
+## Bases, pivots and tightness (on demand)
+
+Two chips in the legend (daily and weekly charts; also the palette, and the phone's pencil sheet), off by default:
+- **Bases:** from a swing high reached after a 25%+ advance, until a close above it (the breakout) or still forming;
+  5+ weeks, 5-50% deep. Labelled Flat (15% deep or less), Cup (the low in the middle, the right side back near the
+  high), Cup w/ handle (then a pullback of 15% or less in the upper half) or Base, with length and depth, and VCP when
+  the pullbacks inside shrink each time (e.g. VCP 24 -> 12 -> 5). Drawn with the pivot (buy point: the high, or the
+  handle's high) and the base's low; a base still forming shows its pivot on the price axis, and the chip says how
+  far the price is from it.
+- **Tight:** inside days or weeks (dots), Tight (5 daily closes within 1.5%), 3WT (three weekly closes within 1.5%),
+  VDU (volume under 40% of the 50-day average).
+
 ## Command palette, looks and refresh
 
 - **Command palette** (Cmd/Ctrl+K, the top bar's search button, or More > Command on the phone): jump to a symbol

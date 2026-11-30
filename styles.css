@@ -1166,3 +1166,8 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
   .pf-vs { text-align: left; }
   #pfBtn { display: none !important; }
 }
+
+/* ---------- bases and tightness chips ---------- */
+.pat-sw { width: 10px !important; height: 0 !important; border-top: 2px solid; border-radius: 0 !important; background: none !important; }
+.pat-sw.bases { border-color: var(--accent); }
+.pat-sw.tight { width: 6px !important; height: 6px !important; border: 0; border-radius: 50% !important; background: var(--amber) !important; }

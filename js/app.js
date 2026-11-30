@@ -9,6 +9,7 @@ import { parseBooks, holdingsOf, fillsOf, codeOf, tickerOf, weeklyExit, STOP_DES
 import { nextInLine, rankMove, parseScreener, return63to21 } from './next.js';
 import { pastReports, growth } from './results.js';
 import { replay, combine, stats } from './portfolio.js';
+import { findBases, findTight } from './patterns.js';
 import { startSync, syncState } from './sync.js';
 import { initMobile } from './mobile.js';
 
@@ -22,7 +23,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const DEFAULTS = {
   source: 'sample', relayUrl: '', accessKey: '', tz: 'local', adj: true, theme: 'auto', tf: 'D',
   maWeeks: [10, 40], volMa: 50, volHigh: 1.5, volLow: 0.5, volLabels: true, rs: true, rsMode: 'both', look: 'classic', accent: 'blue', panel: true, live: true,
-  compare: false, bookLines: true, breakouts: true, perfMode: 'price', hollow: true, panelW: 344,
+  compare: false, bookLines: true, breakouts: true, showBases: false, showTight: false, perfMode: 'price', hollow: true, panelW: 344,
 };
 const saved = store.get('settings', {});
 const settings = { ...DEFAULTS, ...saved };
@@ -136,7 +137,7 @@ function applyThemeSetting() {
 }
 
 // ---------------------------------------------------------------- chart
-let chart, candles, vol, ma1, ma2, volMa, cmp, markers, volMarks, boMarks, rsLine, rsMarks, drawings;
+let chart, candles, vol, ma1, ma2, volMa, cmp, markers, volMarks, boMarks, patMarks, rsLine, rsMarks, drawings;
 function createChart() {
   readTheme();
   const host = $('#chart');
@@ -169,6 +170,7 @@ function createChart() {
   cmp = chart.addSeries(LC.LineSeries, { ...lineOpts, lineWidth: 2, color: TH.bench }, 0);
   markers = LC.createSeriesMarkers ? LC.createSeriesMarkers(candles, []) : null;
   boMarks = LC.createSeriesMarkers ? LC.createSeriesMarkers(candles, []) : null;
+  patMarks = LC.createSeriesMarkers ? LC.createSeriesMarkers(candles, []) : null;
   volMarks = LC.createSeriesMarkers ? LC.createSeriesMarkers(vol, []) : null;
   candles.attachPrimitive(earningsMarks);
   let cmpFrame = 0;
@@ -301,6 +303,7 @@ function setBars(bars, { keepRange = false } = {}) {
   vol.setData(hasVol ? bars.map((b, i) => ({ time: times[i], value: b.volume, color: volumeColor(b, state.volKinds[i]) })) : []);
   drawVolumeMarks(times, vma);
   drawBreakouts(times, vma);
+  drawPatterns(times, vma);
   volMa.setData(hasVol ? bars.map((b, i) => (vma[i] == null ? { time: times[i] } : { time: times[i], value: vma[i] })) : []);
   drawMAs(times);
   state.volMaVals = vma;
@@ -393,6 +396,7 @@ function updateLegend(param) {
     `<button class="ma-chip${cfg.on ? '' : ' off'}" data-ma="${j}" title="${cfg.on ? 'Hide' : 'Show'} the ${settings.maWeeks[j]}-week average until the page reloads">` +
     `<i style="background:${j ? TH.ma2 : TH.ma1}"></i>${cfg.label}` +
     (cfg.on ? `<span class="v">${fmtNum(state.maVals?.[j]?.[i], p)}</span>` : '') + '</button>').join('') +
+    patternChips() +
     (holdingsOf(state.book, code).length
       ? `<button class="ma-chip${settings.bookLines ? '' : ' off'}" data-booklines title="${settings.bookLines ? 'Hide' : 'Show'} your cost, stop and fills">` +
         `<i style="background:${TH.down}"></i>In your books</button>` +
@@ -2945,6 +2949,8 @@ function paletteCommands() {
   toggle('rs', 'the RS pane', () => setBars(state.bars, { keepRange: true }));
   toggle('volLabels', 'volume labels', () => setBars(state.bars, { keepRange: true }));
   toggle('breakouts', 'breakout markers', () => setBars(state.bars, { keepRange: true }));
+  add('Chart', `${settings.showBases ? 'Hide' : 'Show'} bases and pivots`, () => togglePattern('showBases'));
+  add('Chart', `${settings.showTight ? 'Hide' : 'Show'} tightness (inside bars, tight closes, VDU, 3WT)`, () => togglePattern('showTight'));
   toggle('bookLines', 'book lines and fills', () => { renderBookOverlay(); updateLegend(null); });
   for (const [v, name] of [['both', 'both (RS line coloured by Mansfield)'], ['ibd', 'RS line (IBD)'], ['mansfield', 'Mansfield RS']]) {
     add('RS', `RS style: ${name}`, () => { settings.rsMode = v; saveSettings(); setBars(state.bars, { keepRange: true }); });
@@ -3231,6 +3237,64 @@ function bindPortfolio() {
     const row = e.target.closest('[data-code]');
     if (row) { $('#pfDlg').close(); selectSymbol(row.dataset.code); document.dispatchEvent(new CustomEvent('chartdesk:open')); }
   });
+}
+
+// ---------------------------------------------------------------- bases, pivots and tightness (on demand)
+let baseSeries = [];
+let pivotLine = null;
+/** Bases (pivot line, low line, a label) and tightness marks on daily and weekly charts, when switched on. */
+function drawPatterns(times, vma) {
+  for (const s of baseSeries) { try { chart.removeSeries(s); } catch { /* gone */ } }
+  baseSeries = [];
+  if (pivotLine) { try { candles.removePriceLine(pivotLine); } catch { /* gone */ } pivotLine = null; }
+  const bars = state.bars;
+  const daily = state.tf === 'D' || state.tf === 'W';
+  const marks = [];
+  state.bases = [];
+  if (daily && settings.showBases) {
+    state.bases = findBases(bars, state.tf);
+    const lineOpts = { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false };
+    for (const b of state.bases) {
+      const end = b.broke ? b.e : bars.length - 1;
+      const top = chart.addSeries(LC.LineSeries, { ...lineOpts, color: TH.accent, lineWidth: 2 }, 0);
+      top.setData([{ time: times[b.pivotAt], value: b.pivot }, { time: times[end], value: b.pivot }]);
+      const low = chart.addSeries(LC.LineSeries, { ...lineOpts, color: withAlpha(TH.accent, 0.55), lineWidth: 1, lineStyle: LC.LineStyle.Dashed }, 0);
+      low.setData([{ time: times[b.s], value: b.low }, { time: times[end], value: b.low }]);
+      baseSeries.push(top, low);
+      const vcp = b.vcp ? ` · VCP ${b.drops.map((d) => Math.round(d)).join('→')}` : '';
+      marks.push({ time: times[b.s], position: 'aboveBar', shape: 'circle', size: 0, color: TH.accent, text: `${b.type} ${b.weeks}w −${Math.round(b.depth)}%${vcp}` });
+    }
+    // the base still forming: its pivot on the price axis
+    const cur = state.bases.find((b) => !b.broke);
+    if (cur) {
+      pivotLine = candles.createPriceLine({ price: cur.pivot, color: TH.accent, lineWidth: 1, lineStyle: LC.LineStyle.Dashed, axisLabelVisible: true, axisLabelColor: TH.accent, axisLabelTextColor: TH.onAccent });
+    }
+  }
+  if (daily && settings.showTight) {
+    for (const x of findTight(bars, state.tf, vma)) {
+      const amber = TH.amber || '#c98512';
+      if (x.kind === 'inside') marks.push({ time: times[x.i], position: 'aboveBar', shape: 'circle', size: 0.35, color: amber });
+      else marks.push({ time: times[x.i], position: 'belowBar', shape: 'circle', size: 0, color: amber, text: { tight: 'Tight', '3wt': '3WT', vdu: 'VDU' }[x.kind] }); // below: base labels sit above
+    }
+  }
+  marks.sort((a, b) => a.time - b.time);
+  setMarkersSafe(patMarks, marks);
+}
+/** The two legend chips (daily and weekly charts). */
+function patternChips() {
+  if (state.tf !== 'D' && state.tf !== 'W') return '';
+  const cur = settings.showBases ? state.bases?.find((b) => !b.broke) : null;
+  const last = state.bars[state.bars.length - 1];
+  const gap = cur && last ? (cur.pivot / last.close - 1) * 100 : null;
+  return `<button class="ma-chip${settings.showBases ? '' : ' off'}" data-pat="showBases" title="${settings.showBases ? 'Hide' : 'Show'} bases with their pivot (buy point): flat, cup, cup with handle, with depth, length and volatility contraction"><i class="pat-sw bases"></i>Bases${cur ? `<span class="v">pivot ${fmtNum(cur.pivot, precisionOf(state.code, cur.pivot))}${gap != null ? ` (${gap >= 0 ? '' : '−'}${Math.abs(gap).toFixed(1)}% ${gap >= 0 ? 'above' : 'below'})` : ''}</span>` : ''}</button>`
+    + `<button class="ma-chip${settings.showTight ? '' : ' off'}" data-pat="showTight" title="${settings.showTight ? 'Hide' : 'Show'} tightness: inside ${state.tf === 'W' ? 'weeks and three weeks tight (3WT)' : 'days (dots), tight closes and volume dry-up (VDU)'}"><i class="pat-sw tight"></i>Tight</button>`;
+}
+function togglePattern(key) {
+  settings[key] = !settings[key];
+  saveSettings();
+  const range = chart.timeScale().getVisibleLogicalRange();
+  setBars(state.bars, { keepRange: true });
+  if (range) chart.timeScale().setVisibleLogicalRange(range);
 }
 
 // ---------------------------------------------------------------- watchlists
@@ -3985,6 +4049,8 @@ function bindUI() {
   bindPalette();
   bindSplitGrip();
   bindPortfolio();
+  document.addEventListener('chartdesk:pattern', (e) => togglePattern(e.detail));
+  window.chartDeskPatterns = () => ({ bases: !!settings.showBases, tight: !!settings.showTight });
   // the phone: pull a list or Today down to refresh
   pullToRefresh($('#wlRows'), () => Promise.all([pollQuotes(), loadExt()]));
   pullToRefresh($('#todayScreenBody'), () => loadToday());
@@ -4034,6 +4100,8 @@ function bindUI() {
     else if ('delete' in b.dataset) drawings.deleteSelected();
   });
   $('#lgMas').addEventListener('click', (e) => {
+    const pat = e.target.closest('[data-pat]');
+    if (pat) { togglePattern(pat.dataset.pat); return; }
     if (e.target.closest('[data-booklines]')) {
       settings.bookLines = !settings.bookLines;
       saveSettings();
