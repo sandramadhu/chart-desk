@@ -124,7 +124,10 @@ button opens the drawing tools, including a line at a typed price), **Watchlist*
 20-day line, price, change and RS; tap a row for its chart, tap the title to switch lists), **Details**, and **More**
 (compare with SPY, theme, settings). Double-tap **Watchlist** to page through your lists: each double tap opens the
 next of your watchlists and book lists (not the indexes or Coming up), biggest % change first, and its name shows
-briefly at the bottom ("N6 · 5 of 8"). Pinch and drag to zoom and scroll the chart. The app's own files are kept on the
+briefly at the bottom ("N6 · 5 of 8").
+In the Studio look the phone's controls are glass: the tab bar floats as a frosted capsule with the rows scrolling
+under it, and the symbol button, timeframes, drawing button, the peek card, the sheets and notices are frosted too. The
+chart and the rows themselves are unchanged; the other looks keep the plain bar. Pinch and drag to zoom and scroll the chart. The app's own files are kept on the
 phone so it opens quickly; prices and your books always come fresh from the relay.
 
 While the Watchlist or Today screen is fetching, a thin line runs along the top of its rows. During the slow update

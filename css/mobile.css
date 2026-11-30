@@ -453,3 +453,86 @@
   .lg-title .pill { flex: none; }
   .lg-title #lgExt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
+
+/* ---------- Studio on a phone: glass controls ----------
+   The tab bar floats as a glass capsule over the content (rows scroll under it, blurred); the symbol button, the
+   timeframes, the drawing button, the peek and the sheets are glass too. The chart and the rows don't change. */
+:root[data-look="studio"] {
+  --g-bg: rgba(255, 255, 255, .58);
+  --g-bg-strong: rgba(255, 255, 255, .74);
+  --g-edge: inset 0 1px 0 rgba(255, 255, 255, .9), inset 0 0 0 .5px rgba(255, 255, 255, .55), inset 0 -1px 1px rgba(0, 0, 0, .04);
+  --g-shadow: 0 10px 30px rgba(20, 24, 40, .14), 0 1px 3px rgba(20, 24, 40, .08);
+  --g-lift: 0 2px 8px rgba(20, 24, 40, .08);
+  --g-blur: blur(22px) saturate(190%);
+  --g-sel: rgba(40, 60, 120, .09);
+  --g-bar: 64px;   /* the tab bar's height */
+  --g-gap: max(10px, calc(env(safe-area-inset-bottom, 0px) - 6px)); /* under it, just above the home indicator */
+  --g-clear: calc(var(--g-bar) + var(--g-gap) + 10px); /* what the content leaves free under its last line */
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-look="studio"]:not([data-theme="light"]) {
+    --g-bg: rgba(38, 40, 48, .52); --g-bg-strong: rgba(44, 46, 54, .72);
+    --g-edge: inset 0 1px 0 rgba(255, 255, 255, .16), inset 0 0 0 .5px rgba(255, 255, 255, .09), inset 0 -1px 1px rgba(0, 0, 0, .2);
+    --g-shadow: 0 10px 34px rgba(0, 0, 0, .5), 0 1px 3px rgba(0, 0, 0, .4); --g-lift: 0 2px 8px rgba(0, 0, 0, .3); --g-sel: rgba(255, 255, 255, .1);
+  }
+}
+:root[data-look="studio"][data-theme="dark"] {
+  --g-bg: rgba(38, 40, 48, .52); --g-bg-strong: rgba(44, 46, 54, .72);
+  --g-edge: inset 0 1px 0 rgba(255, 255, 255, .16), inset 0 0 0 .5px rgba(255, 255, 255, .09), inset 0 -1px 1px rgba(0, 0, 0, .2);
+  --g-shadow: 0 10px 34px rgba(0, 0, 0, .5), 0 1px 3px rgba(0, 0, 0, .4); --g-lift: 0 2px 8px rgba(0, 0, 0, .3); --g-sel: rgba(255, 255, 255, .1);
+}
+@media (max-width: 640px) {
+  /* the screens run to the bottom, under the tab bar; each leaves room after its last line */
+  :root[data-look="studio"] .app, :root[data-look="studio"] .app.panel-hidden { padding-bottom: 0; }
+  :root[data-look="studio"] #wlRows { padding-bottom: calc(var(--g-clear) + 40px); }
+  :root[data-look="studio"] #todayScreenBody, :root[data-look="studio"] .app.m-details .details { padding-bottom: var(--g-clear); }
+  :root[data-look="studio"] .app.m-chart .chart-col { padding-bottom: var(--g-clear); }
+
+  /* the tab bar: a glass capsule; the tab you're on sits in a lozenge */
+  :root[data-look="studio"] .m-tabbar {
+    z-index: 61; /* over the screens (the panel is a flex item at 40) and the details sheet */
+    left: 14px; right: 14px; bottom: var(--g-gap); top: auto; height: var(--g-bar); padding: 5px;
+    border: 0; border-radius: 32px; background: var(--g-bg);
+    -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: var(--g-edge), var(--g-shadow);
+  }
+  html.standalone[data-look="studio"] .m-tabbar { top: calc(var(--app-h, 100dvh) - var(--g-bar) - var(--g-gap)); bottom: auto; } /* as the plain bar: iOS places a fixed bottom wrongly */
+  :root[data-look="studio"] .m-tabbar button { border-radius: 27px; min-height: 0; gap: 1px; transition: background .25s; }
+  :root[data-look="studio"] .m-tabbar button span { font-size: 10.5px; font-weight: 600; }
+  :root[data-look="studio"] .m-tabbar button[aria-selected="true"] { background: var(--g-sel); }
+
+  /* the chart's top bar: no rule; the symbol, the timeframes and the pencil are glass capsules */
+  :root[data-look="studio"] .topbar { border-bottom: 0; background: transparent; }
+  :root[data-look="studio"] .sym-btn, :root[data-look="studio"] #tfGroup, :root[data-look="studio"] .m-fab, :root[data-look="studio"] #pager {
+    border: 0; background: var(--g-bg-strong);
+    -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: var(--g-edge), var(--g-lift);
+  }
+  :root[data-look="studio"] .sym-btn { height: 38px; padding: 0 14px; border-radius: 19px; }
+  :root[data-look="studio"] #tfGroup { flex: none; height: 38px; padding: 3px; gap: 0; align-items: center; border-radius: 19px; }
+  :root[data-look="studio"] #tfGroup button { height: 32px; border-radius: 16px; }
+  :root[data-look="studio"] .m-fab { border-radius: 19px; margin-right: 0; }
+  :root[data-look="studio"] .m-fab.on { background: var(--accent); }
+
+  /* the peek: a glass card above the tab bar */
+  :root[data-look="studio"] .app.m-chart .m-peek {
+    width: auto; margin: 0 10px; border-radius: 24px; background: var(--g-bg-strong);
+    -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: var(--g-edge), var(--g-shadow);
+  }
+  /* the details pulled up: a sheet to the bottom, its end clear of the tab bar */
+  :root[data-look="studio"] .app.m-chart.m-dsheet .panel { bottom: 0; padding-bottom: var(--g-clear); border-radius: 28px 28px 0 0; }
+
+  /* the list: its switches are glass; its "updated" line is a small glass pill just above the tab bar */
+  :root[data-look="studio"] .wl-filter .seg-mini, :root[data-look="studio"] .wl-filter .filter-btn { border: 0; background: var(--g-bg-strong); box-shadow: var(--g-edge), 0 1px 4px rgba(20, 24, 40, .07); }
+  :root[data-look="studio"] .wl { position: relative; }
+  :root[data-look="studio"] #wlFresh {
+    position: absolute; z-index: 3; left: 50%; bottom: calc(var(--g-bar) + var(--g-gap) + 8px); transform: translateX(-50%);
+    width: max-content; max-width: calc(100% - 32px); padding: 5px 12px; border: 0; border-radius: 14px;
+    background: var(--g-bg-strong); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: var(--g-edge), var(--g-lift);
+  }
+  :root[data-look="studio"] #wlFresh:empty { display: none; }
+
+  /* sheets, notices and the install hint */
+  :root[data-look="studio"] .m-sheet { border-radius: 30px; background: var(--g-bg-strong); -webkit-backdrop-filter: blur(30px) saturate(190%); backdrop-filter: blur(30px) saturate(190%); box-shadow: var(--g-edge), 0 -10px 40px rgba(0, 0, 0, .25); }
+  :root[data-look="studio"] .toasts { bottom: calc(var(--g-bar) + var(--g-gap) + 48px); }
+  :root[data-look="studio"] .toast { border-radius: 20px; background: var(--g-bg-strong); color: var(--text); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: var(--g-edge), var(--g-shadow); }
+  :root[data-look="studio"] .m-hint { bottom: calc(var(--g-bar) + var(--g-gap) + 10px); }
+}
