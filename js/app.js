@@ -350,6 +350,13 @@ function applyVisibleRange() {
 }
 
 // ---------------------------------------------------------------- legend
+/** The price against a book's average cost, for the legend: +3.10% (green above the cost, red below). */
+function costGap(cost) {
+  const last = state.bars[state.bars.length - 1];
+  if (!last || !(cost > 0)) return '';
+  const g = (last.close / cost - 1) * 100;
+  return `<span class="bk-g ${dirClass(g)}">${fmtPct(g)}</span>`;
+}
 function updateLegend(param) {
   const bars = state.bars;
   const code = state.code;
@@ -386,7 +393,7 @@ function updateLegend(param) {
         `<i style="background:${TH.down}"></i>In your books</button>` +
         // the book lines' names live here, not on the lines (where they covered the candles)
         (settings.bookLines ? (state.bookLineInfo || []).map((l) =>
-          `<span class="bk-item" title="${esc(l.title)}"><i class="bk-swatch ${l.style}" style="border-color:${l.color}"></i>${esc(l.label)}<span class="v">${fmtNum(l.price, p)}</span></span>`).join('') : '')
+          `<span class="bk-item" title="${esc(l.title)}"><i class="bk-swatch ${l.style}" style="border-color:${l.color}"></i>${esc(l.label)}<span class="v">${fmtNum(l.price, p)}</span>${l.vsCost ? costGap(l.price) : ''}</span>`).join('') : '')
       : '');
   renderRsLegend(i);
   $('#volLegend').innerHTML = `<span class="k">Vol</span><span class="v ${cls}">${fmtVol(b.volume)}</span>` +
@@ -1352,7 +1359,7 @@ function renderBookOverlay() {
           price: lot.avg, color: TH.muted, lineWidth: 1, lineStyle: LS.Dotted, axisLabelVisible: true,
           axisLabelColor: TH.muted, axisLabelTextColor: TH.surface,
         }));
-        state.bookLineInfo.push({ label: `${book.label} cost`, price: lot.avg, color: TH.muted, style: 'dotted', title: `${book.label}: average cost of the shares held` });
+        state.bookLineInfo.push({ label: `${book.label} cost`, price: lot.avg, color: TH.muted, style: 'dotted', title: `${book.label}: average cost of the shares held`, vsCost: true });
       }
     }
     const x = weeklyFor(state.code);
@@ -1423,8 +1430,9 @@ function fillTipHtml(fs) {
     const gainP = lot.avg && price ? (price / lot.avg - 1) * 100 : NaN;
     const avgText = lot.avg ? ` · avg ${fmtNum(lot.avg, p)}` : '';
     const valueText = price ? ` · ` + '$' + fmtNum(lot.shares * price, 2) : '';
+    const gainD = lot.avg && price ? (price - lot.avg) * lot.shares : NaN;
     h += `<div class="ft-now"><b>${esc(book.label)}</b><span>${sh(lot.shares)} sh${avgText}${valueText}</span>
-      <em class="${dirClass(gainP)}">${fmtPct(gainP)}</em></div>`;
+      <em class="ft-pl ${dirClass(gainP)}">${fmtPct(gainP)}${Number.isFinite(gainD) ? `<small>${gainD >= 0 ? '+' : '\u2212'}$${fmtNum(Math.abs(gainD), 2)}</small>` : ''}</em></div>`;
     if (book.kind === 'weekly') {
       const x = weeklyFor(code);
       if (x && price) {
@@ -1478,13 +1486,18 @@ function bookHtml(price, p) {
     }
     const vs = gainP - spyP;
     const where = book.label !== book.arm ? `${book.kind} \u00b7 ${book.arm}` : book.kind;
-    h += `<div class="bk"><div class="bk-h"><b>${esc(book.label)}</b><span>${esc(where)}${lot.since ? ` \u00b7 since ${esc(fmtWhen(etDay(lot.since), { withTime: false }))}` : ''}</span></div><dl class="stats">
+    // profit or loss at a glance: a coloured edge, the P&L large and tinted, and SPY in words
+    const pl = Number.isFinite(gain) ? (gain >= 0 ? 'win' : 'loss') : '';
+    const money = (v) => `${v >= 0 ? '+' : '\u2212'}$${fmtNum(Math.abs(v), 2)}`;
+    const verdict = Number.isFinite(vs)
+      ? `<div class="bk-vs ${dirClass(vs)}" title="SPY from its open on the day of the first fill to now">${vs >= 0 ? 'Ahead of' : 'Behind'} SPY by ${Math.abs(vs).toFixed(2)} pts <span>SPY ${fmtPct(spyP)} over the same days</span></div>`
+      : '';
+    h += `<div class="bk ${pl}"><div class="bk-h"><div class="bk-id"><b>${esc(book.label)}</b><span>${esc(where)}${lot.since ? ` \u00b7 since ${esc(fmtWhen(etDay(lot.since), { withTime: false }))}` : ''}</span></div>
+      ${Number.isFinite(gain) ? `<div class="bk-pl ${pl}" title="${gain >= 0 ? 'Profit' : 'Loss'} on the shares held, against their average cost"><b>${money(gain)}</b><span>${fmtPct(gainP)}</span></div>` : ''}</div>
+      ${verdict}<dl class="stats">
       ${stat('Shares', lot.shares.toLocaleString('en-US', { maximumFractionDigits: 3 }))}
       ${stat('Average cost', lot.avg ? fmtNum(lot.avg, p) : '\u2014')}
-      ${stat('Value', '$' + fmtNum(value, 2))}
-      ${stat('Gain', Number.isFinite(gain) ? `${fmtSigned(gain, 2)} <small>${fmtPct(gainP)}</small>` : '\u2014', dirClass(gain))}
-      ${stat('SPY, same days', fmtPct(spyP), dirClass(spyP), 'SPY from its open on the day of the first fill to now')}
-      ${stat('vs SPY', Number.isFinite(vs) ? `${vs >= 0 ? '+' : '\u2212'}${Math.abs(vs).toFixed(2)} pts` : '\u2014', dirClass(vs))}`;
+      ${stat('Value', '$' + fmtNum(value, 2))}`;
     if (book.kind === 'weekly') {
       const x = weeklyFor(state.code);
       if (x) {
