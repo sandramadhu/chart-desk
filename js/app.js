@@ -1188,7 +1188,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 20;
+const APP_VERSION = 21;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -3562,11 +3562,12 @@ function extCells(code, q, p) {
       <span class="num ex-c ${e ? dirClass(e.pct) : ''}" title="${e ? esc(`${e.kind === 'pre' ? 'Pre-market' : 'After hours'}, ${extTime(e)}${e.vol ? ` · ${fmtVol(e.vol)} shares` : ''}`) : 'No extended-hours trade yet'}"><b>${e ? fmtPct(e.pct) : ''}</b></span>
       <span class="num ex-d ${dirClass(q?.change)}">${q ? fmtPct(q.changeP) : ''}</span>`;
 }
+/** The details' pre-market or after-hours line: only outside the regular session (once the market opens, its price is the one that counts). */
 function extDetail(code) {
+  if (extSession() === 'regular') return '';
   const e = extShown(code);
   if (!e) return '';
-  const frozen = extSession() === 'regular';
-  return `<div class="dt-ext"><span>${e.kind === 'pre' ? 'Pre-market' : 'After hours'}${frozen ? ' (this morning)' : ''}</span><b>${fmtNum(e.price, precisionOf(code, e.price))}</b><span class="${dirClass(e.pct)}">${fmtSigned(e.price - e.base, precisionOf(code, e.price))} ${fmtPct(e.pct)}</span><small>${esc(extTime(e))}${e.vol ? ` · ${esc(fmtVol(e.vol))} sh` : ''}</small></div>`;
+  return `<div class="dt-ext"><span>${e.kind === 'pre' ? 'Pre-market' : 'After hours'}</span><b>${fmtNum(e.price, precisionOf(code, e.price))}</b><span class="${dirClass(e.pct)}">${fmtSigned(e.price - e.base, precisionOf(code, e.price))} ${fmtPct(e.pct)}</span><small>${esc(extTime(e))}${e.vol ? ` · ${esc(fmtVol(e.vol))} sh` : ''}</small></div>`;
 }
 function renderExtLegend() {
   const el = $('#lgExt');

@@ -150,7 +150,8 @@ list switch it shows at once and stays at least 1.2 s. The desktop doesn't show 
 ## Pre-market and after hours
 
 - **Sessions (ET):** pre-market 4:00-9:30, after hours 16:00-20:00; nights and weekends keep the last session's
-  after-hours price, and during the regular session this morning's pre-market moves stay frozen.
+  after-hours price. During the regular session the pill, line and Details block are hidden (the live price is what
+  counts); only the Pre-market movers list keeps this morning's moves, frozen, for comparing the gaps.
 - **Prices:** EODHD's US extended-hours quote (delayed), through the relay (`/ext`), every 2 minutes before the open
   and after the close for your holdings, the list on screen and the open chart; live trades from Finnhub, where it
   streams them outside the regular session, update them at once.
