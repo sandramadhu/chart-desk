@@ -42,6 +42,7 @@
   <header class="topbar">
     <button class="sym-btn" id="symBtn" title="Search symbols (or just start typing)"><span data-icon="search" data-size="16"></span><span id="symBtnText">Symbol</span></button>
     <div class="seg" id="tfGroup" role="group" aria-label="Timeframe">
+      <button data-tf="15m" class="tf-intra" title="15 minutes, with pre-market and after hours">15m</button>
       <button data-tf="D" title="Daily">D</button>
       <button data-tf="W" title="Weekly">W</button>
       <button data-tf="M" title="Monthly">M</button>
@@ -118,6 +119,7 @@
       </div>
       <div class="grow"></div>
       <span class="clock" id="clock"></span>
+      <button class="btn adj" id="extBtn" title="Pre-market and after-hours bars" aria-pressed="true" hidden>EXT</button>
       <button class="btn adj" id="adjBtn" title="Adjust daily prices for dividends and splits">ADJ</button>
     </footer>
     <button type="button" class="m-peek" id="mPeek" aria-label="Show the details"></button>

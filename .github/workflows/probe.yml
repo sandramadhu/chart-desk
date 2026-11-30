@@ -13,10 +13,19 @@ jobs:
       FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
       ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
       ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+      CHARTS_ACCESS_KEY: ${{ secrets.CHARTS_ACCESS_KEY }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Find the relay's address
+        run: |
+          sub=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain' || true)
+          name=$(sed -n 's/^name = "\(.*\)"/\1/p' relay/wrangler.toml | head -1)
+          if [ -n "$sub" ] && [ "$sub" != "null" ]; then echo "RELAY_URL=https://$name.$sub.workers.dev" >> "$GITHUB_ENV"; fi
       - run: node tools/probe-alpaca.mjs
       - run: node tools/probe.mjs

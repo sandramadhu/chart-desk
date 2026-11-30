@@ -7,7 +7,9 @@
 
 export const TIMEFRAMES = {
   '5m': { id: '5m', src: '5m', intraday: true, sec: 300 },
-  '15m': { id: '15m', src: '5m', intraday: true, sec: 900, agg: 'fixed' },
+  // Studio's 15-minute chart: Alpaca's 15-minute bars through the relay, pre-market and after hours included (rth: the
+  // regular session only, when Ext is off)
+  '15m': { id: '15m', src: '15a', intraday: true, sec: 900, rth: false },
   '1h': { id: '1h', src: '1h', intraday: true, sec: 3600 },
   '4h': { id: '4h', src: '1h', intraday: true, sec: 14400, agg: '4h' },
   D: { id: 'D', src: 'd', sec: 86400 },
@@ -175,7 +177,11 @@ export class EodhdProvider {
     const previous = hit?.p;
     const now = Math.floor(Date.now() / 1000);
     const from = res === 'dfull' ? '1995-01-01' : new Date(Date.now() - 6 * 366 * 86400e3).toISOString().slice(0, 10);
-    const p = (res === 'd' || res === 'dfull'
+    if (res === '15a' && !/\.US$/.test(code)) return Promise.reject(new Error('The 15-minute chart is for US stocks and ETFs.'));
+    const p = (res === '15a'
+      ? this.get('/bars', { symbol: ticker(code), _why: '15m' }).then((rows) =>
+        rows.map(([t, o, h, l, c, v]) => ({ time: t, open: o, high: h, low: l, close: c, volume: v || 0 })).filter(validRow))
+      : res === 'd' || res === 'dfull'
       ? this.get(`/api/eod/${encodeURIComponent(code)}`, { period: 'd', from, _why: why || 'history' }).then((rows) =>
         rows.map((r) => ({
           time: Date.parse(r.date + 'T00:00:00Z') / 1000, open: num(r.open), high: num(r.high), low: num(r.low),

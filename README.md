@@ -169,8 +169,13 @@ minute's poll. The desktop doesn't show the line.
   the time.
 - **Pre-market movers / After-hours movers** (the list menu, under your books): everything your books hold, sorted
   by the extended-hours move, biggest gain first, with Ext price, Ext %, Day % and RS. The name follows the session.
-- Extended-hours candles aren't drawn, and the intraday timeframes (5m to 4h) are hidden: EODHD's intraday prices
-  aren't in the current plan. The range buttons start at 1M, on daily bars.
+- **The 15-minute chart (Studio only):** the `15m` button before D, W and M. Its bars are Alpaca's (free market data,
+  the whole market's trades, 60 days, split-adjusted), pre-market and after hours included, shaded as on TradingView:
+  amber before the open, blue after the close. **EXT** (where ADJ is on the daily chart) hides them for the regular
+  session alone. No averages on it; the big price and change are the day's. Alpaca's free data stops 15 minutes short
+  of now; live trades from Finnhub build the newest candles, in pre-market and after hours too, and Alpaca's bars
+  replace them as they come (every few minutes, kept 2 minutes by the relay for every device). US stocks and ETFs only.
+  Needs the repository secrets `ALPACA_KEY_ID` and `ALPACA_SECRET_KEY`. The other intraday timeframes stay hidden.
 
 ## Portfolio, fundamentals and industry groups
 

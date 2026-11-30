@@ -16,6 +16,7 @@
 //   LIVE_HUB         Durable Object binding (wrangler.toml): the one shared Finnhub connection
 //   PREFS            Durable Object binding (wrangler.toml): your settings, watchlists and drawings, for every device
 //   USAGE            Durable Object binding (wrangler.toml): the meter of EODHD calls, by day, hour, device and reason
+//   ALPACA_KEY_ID, ALPACA_SECRET_KEY  secrets, optional: Alpaca's free market data, for the 15-minute chart
 
 const ROUTES = [/^\/api\/eod\/[^/]+$/, /^\/api\/intraday\/[^/]+$/, /^\/api\/real-time\/[^/]+$/, /^\/api\/search\/[^/]+$/,
   /^\/api\/calendar\/earnings$/, /^\/api\/fundamentals\/[^/]+$/];
@@ -84,6 +85,7 @@ export default {
     const outer = ctx;
     ctx = { waitUntil: (p) => (outer?.waitUntil ? outer.waitUntil(p) : p), tag, env };
     if (url.pathname === '/usage') return usage(env, ctx, cors, request);
+    if (url.pathname === '/bars') return alpacaBars(env, ctx, cors, url);
     if (url.pathname === '/book') return book(env, ctx, cors, url.searchParams.has('fresh'));
     if (url.pathname === '/next') return next(env, ctx, cors, url.searchParams.has('fresh'));
     if (url.pathname === '/earnings') return earnings(env, ctx, cors, url);
@@ -974,6 +976,47 @@ const memCache = {
     this.m.set(req.url, { body: await res.text(), until: Date.now() + age * 1000 });
   },
 };
+
+// ---------------------------------------------------------------- 15-minute bars (Alpaca)
+/**
+ * /bars?symbol=AAPL: the last 60 days of 15-minute bars, pre-market and after hours included, split-adjusted, from
+ * Alpaca's free market data (the whole market's trades; the free plan stops 15 minutes short of now, which live trades
+ * fill on the page). [[time (unix s), open, high, low, close, volume], ...]. Kept 2 minutes, for every device.
+ */
+async function alpacaBars(env, ctx, cors, url) {
+  if (!env.ALPACA_KEY_ID || !env.ALPACA_SECRET_KEY) return json({ error: 'The 15-minute chart needs the Alpaca keys on the relay.' }, 501, cors);
+  const sym = String(url.searchParams.get('symbol') || '').toUpperCase().replace(/-/g, '.'); // BRK-B is BRK.B there
+  if (!/^[A-Z][A-Z0-9.]{0,9}$/.test(sym)) return json({ error: 'Which symbol?' }, 400, cors);
+  const cache = typeof caches !== 'undefined' ? caches.default : memCache;
+  const key = new Request(`https://relay.cache/bars15/${encodeURIComponent(sym)}`);
+  const hit = await cache.match(key);
+  if (hit) { const r = new Response(hit.body, hit); for (const [k, v] of Object.entries(cors)) r.headers.set(k, v); return r; }
+  const u = new URL('https://data.alpaca.markets/v2/stocks/bars');
+  u.searchParams.set('symbols', sym);
+  u.searchParams.set('timeframe', '15Min');
+  u.searchParams.set('start', new Date(Date.now() - 60 * 86400e3).toISOString());
+  u.searchParams.set('feed', 'sip');
+  u.searchParams.set('adjustment', 'split');
+  u.searchParams.set('limit', '10000');
+  const rows = [];
+  let token = null;
+  for (let page = 0; page < 5; page++) {
+    if (token) u.searchParams.set('page_token', token);
+    let r;
+    try {
+      r = await fetch(u.toString(), { headers: { 'APCA-API-KEY-ID': env.ALPACA_KEY_ID, 'APCA-API-SECRET-KEY': env.ALPACA_SECRET_KEY, Accept: 'application/json' } });
+    } catch { return json({ error: "The relay couldn't reach Alpaca." }, 502, cors); }
+    if (!r.ok) return json({ error: r.status === 401 || r.status === 403 ? 'Alpaca refused the keys.' : r.status === 429 ? 'Alpaca asked to slow down; try again in a minute.' : `Alpaca answered ${r.status}.` }, 502, cors);
+    const j = await r.json();
+    for (const b of j.bars?.[sym] || []) rows.push([Math.floor(Date.parse(b.t) / 1000), b.o, b.h, b.l, b.c, b.v]);
+    token = j.next_page_token;
+    if (!token) break;
+  }
+  const body = new Response(JSON.stringify(rows), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=120' } });
+  ctx.waitUntil(cache.put(key, body.clone()));
+  for (const [k, v] of Object.entries(cors)) body.headers.set(k, v);
+  return body;
+}
 
 // ---------------------------------------------------------------- the usage meter
 /**

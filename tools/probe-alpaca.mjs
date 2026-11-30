@@ -44,3 +44,14 @@ for (const [label, sym, tf, days, feed, end] of [
   console.log(`${label} (${sym}): ${b.length} bars, ${et(b[0].t)} to ${et(last.t)} ET; pre-market bars ${pre}, after-hours bars ${post}; ` +
     `latest bar ${Math.round((Date.now() - Date.parse(last.t)) / 60e3)} min ago, volume ${last.v}`);
 }
+
+// ... and the relay's /bars route, as the page gets it (when the workflow has found the relay)
+if (process.env.RELAY_URL && process.env.CHARTS_ACCESS_KEY) {
+  const r = await fetch(`${process.env.RELAY_URL}/bars?symbol=SPY`, { headers: { 'X-Access-Key': process.env.CHARTS_ACCESS_KEY } });
+  if (!r.ok) console.log(`Relay /bars: ${r.status} ${(await r.text()).slice(0, 160)}`);
+  else {
+    const rows = await r.json();
+    const last = rows[rows.length - 1];
+    console.log(`Relay /bars (SPY): ${rows.length} bars, latest ${last ? et(new Date(last[0] * 1000).toISOString()) + ' ET, ' + Math.round((Date.now() / 1000 - last[0]) / 60) + ' min ago' : 'none'}`);
+  }
+}

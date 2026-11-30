@@ -38,6 +38,8 @@ jobs:
       CHARTS_ACCESS_KEY: ${{ secrets.CHARTS_ACCESS_KEY }}
       FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
       BOOK_GITHUB_TOKEN: ${{ secrets.BOOK_GITHUB_TOKEN }}
+      ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+      ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
       BOOK_REPO: ${{ vars.BOOK_REPO || format('{0}/signal-generator', github.repository_owner) }}
     steps:
       - name: Check the secrets are set
@@ -65,6 +67,12 @@ jobs:
             printf '%s' "$FINNHUB_API_KEY" | npx --yes wrangler@4.158.0 secret put FINNHUB_API_KEY
           else
             echo "::notice::No FINNHUB_API_KEY secret: the page shows EODHD's delayed prices only."
+          fi
+          if [ -n "$ALPACA_KEY_ID" ] && [ -n "$ALPACA_SECRET_KEY" ]; then
+            printf '%s' "$ALPACA_KEY_ID" | npx --yes wrangler@4.158.0 secret put ALPACA_KEY_ID
+            printf '%s' "$ALPACA_SECRET_KEY" | npx --yes wrangler@4.158.0 secret put ALPACA_SECRET_KEY
+          else
+            echo "::notice::No ALPACA_KEY_ID / ALPACA_SECRET_KEY secrets: no 15-minute chart."
           fi
           if [ -n "$BOOK_GITHUB_TOKEN" ]; then
             printf '%s' "$BOOK_GITHUB_TOKEN" | npx --yes wrangler@4.158.0 secret put BOOK_GITHUB_TOKEN

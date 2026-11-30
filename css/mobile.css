@@ -63,6 +63,7 @@
   #tfGroup button { min-width: 38px; height: 32px; font-size: 14px; flex: none; }
   .cmp-btn { display: none !important; } /* in More */
   /* daily, weekly and monthly first: the ones used most */
+  #tfGroup [data-tf="15m"] { order: -4; }
   #tfGroup [data-tf="D"] { order: -3; }
   #tfGroup [data-tf="W"] { order: -2; }
   #tfGroup [data-tf="M"] { order: -1; }

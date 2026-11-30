@@ -127,6 +127,8 @@ export function buildBars(rows, tf, { kind, adjusted }) {
     });
   } else {
     bars = rows.map((r) => ({ time: r.time, open: r.open, high: r.high, low: r.low, close: r.close, volume: r.volume }));
+    // the regular session only (9:30 am to 4 pm New York), when extended hours are off
+    if (tf.rth) bars = bars.filter((b) => { const m = (((b.time + tzOffset(b.time, 'America/New_York')) % 86400) + 86400) % 86400 / 60; return m >= 570 && m < 960; });
   }
   if (tf.agg === 'w') return aggregate(bars, weekKey);
   if (tf.agg === 'm') return aggregate(bars, monthKey);

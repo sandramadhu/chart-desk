@@ -23,10 +23,11 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const DEFAULTS = {
   source: 'sample', relayUrl: '', accessKey: '', tz: 'local', adj: true, theme: 'auto', tf: 'D',
   maWeeks: [10, 40], volMa: 50, volHigh: 1.5, volLow: 0.5, volLabels: true, rs: true, rsMode: 'both', look: 'classic', accent: 'blue', panel: true, live: true,
-  compare: false, bookLines: true, breakouts: true, showBases: false, showTight: false, perfMode: 'price', hollow: true, panelW: 344,
+  compare: false, extHours: true, bookLines: true, breakouts: true, showBases: false, showTight: false, perfMode: 'price', hollow: true, panelW: 344,
 };
 const saved = store.get('settings', {});
 const settings = { ...DEFAULTS, ...saved };
+TIMEFRAMES['15m'].rth = settings.extHours === false; // the 15-minute chart: the regular session only, when Ext is off
 delete settings.ma1; // the old per-bar averages (EMA 20 / SMA 50): replaced by averages in weeks
 delete settings.ma2;
 if (!Array.isArray(settings.maWeeks) || settings.maWeeks.length !== 2) settings.maWeeks = [...DEFAULTS.maWeeks];
@@ -122,6 +123,7 @@ function readTheme() {
     up: v('--up'), down: v('--down'), amber: v('--amber'), onAccent: v('--on-accent'), ma1: v('--ma1'),
     ma2: v('--ma2'), volma: v('--volma'), bench: v('--bench'), fontNum: v('--font-num') || 'monospace',
     own: v('--own') || v('--amber'), onOwn: v('--on-own') || v('--on-accent'),
+    shadePre: v('--shade-pre') || 'rgba(236, 160, 50, .09)', shadePost: v('--shade-post') || 'rgba(70, 120, 230, .07)',
   };
   TH.muted2 = TH.muted;
   return TH;
@@ -186,6 +188,7 @@ function createChart() {
   patMarks = LC.createSeriesMarkers ? LC.createSeriesMarkers(candles, []) : null;
   volMarks = LC.createSeriesMarkers ? LC.createSeriesMarkers(vol, []) : null;
   candles.attachPrimitive(earningsMarks);
+  sessionShade.attach([candles, vol]);
   let cmpFrame = 0;
   chart.timeScale().subscribeVisibleLogicalRangeChange((r) => {
     // scrolled back to the start of the 6 years loaded: fetch the rest
@@ -339,9 +342,10 @@ function computeMAs(bars) {
 }
 function drawMAs(times) {
   state.maVals = computeMAs(state.bars);
+  const none = !!TIMEFRAMES[state.tf].intraday; // the 15-minute chart: candles alone
   [ma1, ma2].forEach((series, j) => {
     const vals = state.maVals[j];
-    series.setData(state.maHidden[j] ? [] : state.bars.map((b, i) => (vals[i] == null ? { time: times[i] } : { time: times[i], value: vals[i] })));
+    series.setData(none || state.maHidden[j] ? [] : state.bars.map((b, i) => (vals[i] == null ? { time: times[i] } : { time: times[i], value: vals[i] })));
   });
 }
 function setBars(bars, { keepRange = false } = {}) {
@@ -370,6 +374,10 @@ function setBars(bars, { keepRange = false } = {}) {
   ma1.applyOptions({ priceFormat: { type: 'price', precision: p, minMove: 1 / 10 ** p } });
   ma2.applyOptions({ priceFormat: { type: 'price', precision: p, minMove: 1 / 10 ** p } });
   chart.applyOptions({ timeScale: { timeVisible: !!tf.intraday, secondsVisible: false } });
+  // the 15-minute chart: pre-market and after hours shaded; Ext in place of ADJ (which adjusts daily prices)
+  sessionShade.set(tf.src === '15a' && !tf.rth ? shadeRuns(bars) : []);
+  $('#extBtn').hidden = !tf.intraday;
+  $('#adjBtn').hidden = !!tf.intraday;
   if (!keepRange && bars.length) applyVisibleRange();
   state.cmpBase = null;
   if (state.cmpBars) updateCompareLegend();
@@ -420,8 +428,8 @@ function applyVisibleRange() {
     ts.setVisibleLogicalRange({ from: n - count, to: n + 6 });
   }
 }
-const FRAME = { D: 126, W: 104, M: 120 }; // about 6 months of sessions, 2 years of weeks, 10 years of months
-const FRAME_PHONE = { D: 63, W: 52, M: 60 }; // about 3 months, 1 year, 5 years
+const FRAME = { D: 126, W: 104, M: 120, '15m': 160 }; // about 6 months of sessions, 2 years of weeks, 10 years of months, 2 or 3 days of 15 minutes
+const FRAME_PHONE = { D: 63, W: 52, M: 60, '15m': 64 }; // about 3 months, 1 year, 5 years, a day and a bit
 
 // ---------------------------------------------------------------- legend
 /** The price against a book's average cost, for the legend: +3.10% (green above the cost, red below). */
@@ -499,7 +507,8 @@ function bindPhoneSheet() {
 let heroLast = { code: null, price: null, timer: 0 };
 /** Studio: the latest price, large, with the day's change. */
 function renderHero() {
-  const bars = state.bars;
+  // the 15-minute chart: the day's price and change, as on the daily chart (the bars' own change is 15 minutes')
+  const bars = TIMEFRAMES[state.tf].intraday && state.daily?.length > 1 ? state.daily : state.bars;
   const b = bars[bars.length - 1];
   const pv = bars[bars.length - 2] || b;
   const p = precisionOf(state.code, b.close);
@@ -624,7 +633,7 @@ function updateLegend(param) {
   $('#lgOhlc').innerHTML =
     ['O', 'H', 'L', 'C'].map((k, j) => `<span class="k">${k}</span><span class="v ${cls}">${fmtNum([b.open, b.high, b.low, b.close][j], p)}</span>`).join('') +
     `<span class="v ${dirClass(chg)}">${fmtSigned(chg, p)} (${fmtPct((chg / prev.close) * 100)})</span>`;
-  $('#lgMas').innerHTML = [0, 1].map((j) => ({ on: !state.maHidden[j], label: maLabel(j) })).map((cfg, j) =>
+  $('#lgMas').innerHTML = (TIMEFRAMES[state.tf].intraday ? [] : [0, 1]).map((j) => ({ on: !state.maHidden[j], label: maLabel(j) })).map((cfg, j) =>
     `<button class="ma-chip${cfg.on ? '' : ' off'}" data-ma="${j}" title="${cfg.on ? 'Hide' : 'Show'} the ${settings.maWeeks[j]}-week average until the page reloads">` +
     `<i style="background:${j ? TH.ma2 : TH.ma1}"></i>${cfg.label}` +
     (cfg.on ? `<span class="v">${fmtNum(state.maVals?.[j]?.[i], p)}</span>` : '') + '</button>').join('') +
@@ -1114,6 +1123,7 @@ async function loadFullHistory() {
   }
 }
 async function loadChart() {
+  if (TIMEFRAMES[state.tf]?.src === '15a' && !studio()) { setTf('D'); return; } // the 15-minute chart is Studio's
   const seq = ++state.loadSeq;
   const code = state.code;
   const tf = TIMEFRAMES[state.tf];
@@ -1128,6 +1138,9 @@ async function loadChart() {
     state.curRows = rows;
     if (tf.src === 'd' && wantsFull(code)) state.curDaily = rows;
     state.barsCode = code;
+    // the RS line still holds the last chart's dates until it's redrawn: on a switch between daily and 15-minute
+    // bars they'd join the time axis and throw the opening view days back
+    try { rsLine?.setData([]); rsShade?.setData([]); } catch { /* no RS pane */ }
     setBars(buildBars(rows, tf, { kind: marketKind(metaOf(code)), adjusted: settings.adj }));
     resetChart(); // every stock or timeframe opens on the reset view: the latest bars, both scales fitted
     renderExtLine();
@@ -1220,7 +1233,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 30;
+const APP_VERSION = 31;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -1381,7 +1394,7 @@ async function pollQuotes({ now = false } = {}) {
       state.quotes.set(q.code, q);
       if (q.code === state.code && prov.live) await applyLive(q);
     }
-    if (isLive(state.code)) await refreshHistory();
+    if (isLive(state.code) || (TIMEFRAMES[state.tf].src === '15a' && extSession() !== 'closed')) await refreshHistory();
   } catch (err) {
     jobErr = err;
     if (prov !== state.provider) return;
@@ -1476,7 +1489,16 @@ function onLiveStatus(st) {
 }
 function onTrade(code, price, volume, t) {
   const kind = marketKind(metaOf(code));
-  if (kind === 'us' && !marketStatus('us').open) { extTrade(code, price, t); return; } // bars cover the regular session
+  if (kind === 'us' && !marketStatus('us').open) {
+    extTrade(code, price, t); // bars cover the regular session
+    // ... except the 15-minute chart's, which has pre-market and after-hours candles too
+    if (code === state.code && TIMEFRAMES[state.tf].src === '15a' && !TIMEFRAMES[state.tf].rth && extSession(t * 1000) !== 'closed') {
+      foldIntraday(price, t);
+      liveDirty.add(code);
+      if (!flushTimer) flushTimer = setTimeout(flushLive, 250);
+    }
+    return;
+  }
   state.liveAt.set(code, Date.now());
   state.tradeAt = Date.now();
   let q = state.quotes.get(code);
@@ -1512,7 +1534,8 @@ function foldRows(rows, daily, kind, price, t) {
     }
     return;
   }
-  const sec = rows.length > 1 && rows[rows.length - 1].time - rows[rows.length - 2].time <= 300 ? 300 : 3600;
+  const gap = rows.length > 1 ? rows[rows.length - 1].time - rows[rows.length - 2].time : 3600;
+  const sec = gap <= 300 ? 300 : gap <= 900 ? 900 : 3600;
   const off = last.time % sec;
   const bucket = Math.floor((t - off) / sec) * sec + off;
   if (bucket === last.time) {
@@ -1551,6 +1574,24 @@ function foldLatest(code, rows, src) {
   }
 }
 /** Put a trade into the open chart's cached rows: today's daily bar and the current intraday bar. */
+/** Put a trade into the open intraday chart's cached rows: the current bar, or a new one. */
+function foldIntraday(price, t) {
+  const tf = TIMEFRAMES[state.tf];
+  const rows = state.curRows;
+  if (tf.intraday && rows?.length) {
+    const sec = tf.src === '5m' ? 300 : tf.src === '15a' ? 900 : 3600;
+    const lastR = rows[rows.length - 1];
+    const off = lastR.time % sec;
+    const bucket = Math.floor((t - off) / sec) * sec + off;
+    if (bucket === lastR.time) {
+      lastR.high = Math.max(lastR.high, price);
+      lastR.low = Math.min(lastR.low, price);
+      lastR.close = price;
+    } else if (bucket > lastR.time) {
+      rows.push({ time: bucket, open: price, high: price, low: price, close: price, volume: 0 });
+    }
+  }
+}
 function foldTrade(code, price, t) {
   const kind = marketKind(metaOf(code));
   const d = state.curDaily;
@@ -1568,21 +1609,7 @@ function foldTrade(code, price, t) {
       d.push({ time: dayT, open: price, high: price, low: price, close: price, volume: 0, adj: price });
     }
   }
-  const tf = TIMEFRAMES[state.tf];
-  const rows = state.curRows;
-  if (tf.intraday && rows?.length) {
-    const sec = tf.src === '5m' ? 300 : 3600;
-    const lastR = rows[rows.length - 1];
-    const off = lastR.time % sec;
-    const bucket = Math.floor((t - off) / sec) * sec + off;
-    if (bucket === lastR.time) {
-      lastR.high = Math.max(lastR.high, price);
-      lastR.low = Math.min(lastR.low, price);
-      lastR.close = price;
-    } else if (bucket > lastR.time) {
-      rows.push({ time: bucket, open: price, high: price, low: price, close: price, volume: 0 });
-    }
-  }
+  foldIntraday(price, t);
 }
 function flushLive() {
   flushTimer = null;
@@ -2190,6 +2217,60 @@ function earningsLine(code) {
   const d = daysUntil(e.date);
   const when = d === 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d} days`;
   return `<div class="dt-earn${d <= 7 ? ' soon' : ''}"><b>E</b><span>Earnings ${esc(fmtDate(e.date))}${HOUR[e.hour] ? `, ${HOUR[e.hour]}` : ''} <i>\u00b7 ${when}</i></span></div>`;
+}
+/**
+ * The 15-minute chart's sessions: pre-market and after hours as soft bands behind the candles and the volume, as on
+ * TradingView. runs: [[first bar, last bar, 'pre' | 'post'], ...] by bar index.
+ */
+const sessionShade = {
+  runs: [],
+  updates: [],
+  attach(series) { for (const x of series) x.attachPrimitive(this.view(x)); },
+  view() {
+    const self = this;
+    const pane = {
+      zOrder: () => 'bottom',
+      renderer: () => ({
+        draw(target) {
+          if (!self.runs.length) return;
+          const ts = chart.timeScale();
+          target.useBitmapCoordinateSpace(({ context: c, horizontalPixelRatio: hr, bitmapSize }) => {
+            for (const [a, b, kind] of self.runs) {
+              const xa = ts.logicalToCoordinate(a);
+              const xb = ts.logicalToCoordinate(b);
+              if (xa == null || xb == null) continue;
+              const half = ((ts.logicalToCoordinate(a + 1) ?? xa + 6) - xa) / 2;
+              const l = Math.round((xa - half) * hr);
+              const r = Math.round((xb + half) * hr);
+              if (r < 0 || l > bitmapSize.width) continue;
+              c.fillStyle = kind === 'pre' ? TH.shadePre : TH.shadePost;
+              c.fillRect(l, 0, r - l, bitmapSize.height);
+            }
+          });
+        },
+      }),
+    };
+    return {
+      attached: ({ requestUpdate }) => { self.updates.push(requestUpdate); },
+      detached: () => {},
+      updateAllViews() {},
+      paneViews: () => [pane],
+    };
+  },
+  set(runs) { this.runs = runs; for (const u of this.updates) u?.(); },
+};
+/** Each run of pre-market or after-hours bars (New York time; 1 pm closes on early-close days). */
+function shadeRuns(bars) {
+  const runs = [];
+  bars.forEach((b, i) => {
+    const e = etParts(b.time * 1000);
+    const close = isEarlyClose(e.date) ? 780 : 960;
+    const kind = e.mins < 570 ? 'pre' : e.mins >= close ? 'post' : null;
+    const last = runs[runs.length - 1];
+    if (!kind) return;
+    if (last && last[2] === kind && last[1] === i - 1) last[1] = i; else runs.push([i, i, kind]);
+  });
+  return runs;
 }
 /** The next earnings date as a marker on the chart's time axis (past the last bar when it's still ahead). */
 const earningsMarks = {
@@ -5176,12 +5257,22 @@ function bindUI() {
     loadDetails();
   });
   $('#adjBtn').setAttribute('aria-pressed', String(settings.adj));
+  // the 15-minute chart's extended hours: shown and shaded, or the regular session alone
+  $('#extBtn').setAttribute('aria-pressed', String(settings.extHours !== false));
+  $('#extBtn').addEventListener('click', () => {
+    settings.extHours = settings.extHours === false;
+    TIMEFRAMES['15m'].rth = settings.extHours === false;
+    saveSettings();
+    $('#extBtn').setAttribute('aria-pressed', String(settings.extHours));
+    loadChart();
+  });
   for (const b of $$('[data-tf]')) b.setAttribute('aria-pressed', String(b.dataset.tf === state.tf));
 
   // Theme changes from the system or the host page.
   const rethemeSoon = () => requestAnimationFrame(() => { themeChart(); renderSelBar(drawings.sel ? { type: drawings.sel.type, item: drawings.item(drawings.sel) } : null); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', rethemeSoon);
   new MutationObserver(rethemeSoon).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-look', 'data-accent'] });
+  new MutationObserver(() => { if (!studio() && TIMEFRAMES[state.tf]?.src === '15a') setTf('D'); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-look'] }); // 15m is Studio's
 
   document.addEventListener('keydown', onKey);
   document.addEventListener('keydown', (e) => {

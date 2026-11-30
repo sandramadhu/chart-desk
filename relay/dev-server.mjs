@@ -17,6 +17,8 @@ const env = {
   EODHD_API_TOKEN: process.env.EODHD_API_TOKEN || '',
   ACCESS_KEY: process.env.ACCESS_KEY || 'local',
   ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS || '',
+  ALPACA_KEY_ID: process.env.ALPACA_KEY_ID || '',
+  ALPACA_SECRET_KEY: process.env.ALPACA_SECRET_KEY || '',
 };
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' };
 
@@ -24,7 +26,7 @@ if (!env.EODHD_API_TOKEN) console.warn('EODHD_API_TOKEN is not set: only the sam
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
-  if (url.pathname.startsWith('/api/') || url.pathname === '/usage' || url.pathname === '/ext') { // the relay's routes
+  if (url.pathname.startsWith('/api/') || url.pathname === '/usage' || url.pathname === '/ext' || url.pathname === '/bars') { // the relay's routes
     const headers = new Headers();
     for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v);
     const out = await worker.fetch(new Request(url, { method: req.method, headers }), env, {});

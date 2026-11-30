@@ -31,6 +31,8 @@
   /* type scale */
   --fs-2xs: 10px; --fs-xs: 11px; --fs-sm: 12px; --fs-md: 13px; --fs-lg: 15px; --fs-xl: 30px;
   --fw-label: 400; --fw-value: 500; --fw-strong: 600;
+  /* the 15-minute chart's pre-market and after-hours bands */
+  --shade-pre: rgba(236, 160, 50, .09); --shade-post: rgba(70, 120, 230, .07);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -39,10 +41,12 @@
     --accent-soft: #18223b; --on-accent: #0a0f1c; --up: #22c093; --down: #f2646d; --amber: #e8a83e;
     --ma1: #5d8dff; --ma2: #f06d9b; --volma: #6aa0ff; --bench: #f29a3f; --grid: #141920; --crosshair: #6b7684;
     --av-l: 22%; --av-t: 80%; --shadow: 0 14px 40px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .4);
+    --shade-pre: rgba(236, 160, 50, .07); --shade-post: rgba(110, 150, 255, .08);
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
+  --shade-pre: rgba(236, 160, 50, .07); --shade-post: rgba(110, 150, 255, .08);
   --bg: #07090c; --surface: #0f1318; --surface-2: #141920; --surface-3: #1a2029; --line: #1f262f;
   --line-strong: #2d3642; --text: #e6eaef; --muted: #8b96a4; --faint: #5b6673; --accent: #6e96ff;
   --accent-soft: #18223b; --on-accent: #0a0f1c; --up: #22c093; --down: #f2646d; --amber: #e8a83e;
@@ -997,6 +1001,8 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
 .wl-ext.down { background: color-mix(in srgb, var(--down) 12%, transparent); color: var(--down); }
 .wl-ext.up { background: color-mix(in srgb, var(--up) 12%, transparent); color: var(--up); }
 .lg-ext { display: none; }
+/* the 15-minute chart is Studio's */
+:root:not([data-look="studio"]) .tf-intra { display: none !important; }
 .pill-ext { background: color-mix(in srgb, #7c4dff 14%, transparent); color: #7c4dff; }
 .pill-ext.up { color: var(--up); background: color-mix(in srgb, var(--up) 12%, transparent); }
 .pill-ext.down { color: var(--down); background: color-mix(in srgb, var(--down) 12%, transparent); }
