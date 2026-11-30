@@ -6,7 +6,19 @@ import { store } from './store.js';
 const LOCAL_SETTINGS = ['accessKey', 'relayUrl', 'source', 'live', 'panelW', 'panel', 'splitFrac'];
 const synced = (k) => k === 'settings' || k === 'scan' || k === 'magnet' || k === 'books.seen'
   || /^lists\.[a-z]+$/.test(k) || /^recent\.[a-z]+$/.test(k) || /^drawings\./.test(k);
-const META = 'sync.meta'; // key -> time of its last change here (or of the copy taken from the relay)
+const META = 'sync.meta';
+/**
+ * A chart's lines from two devices: the newer copy, except that a line locked or unlocked later on the other device
+ * takes that device's version (a lock made on the desktop holds against a drag on a phone that hadn't heard of it).
+ */
+function mergeLines(win, other) {
+  if (!win || !other) return win;
+  const pick = (list, olist) => (list || []).map((x) => {
+    const o = (olist || []).find((y) => y.id === x.id);
+    return o && (o.lockedAt || 0) > (x.lockedAt || 0) ? o : x;
+  });
+  return { ...win, hlines: pick(win.hlines, other.hlines), trends: pick(win.trends, other.trends) };
+} // key -> time of its last change here (or of the copy taken from the relay)
 
 let api = null; // { get(path), post(path, body) }
 let onChange = null; // (keys) => apply what another device changed
@@ -48,7 +60,7 @@ export async function startSync(relay, apply) {
   if (first) setMeta(m);
   const changed = await Promise.race([pull(), new Promise((r) => setTimeout(() => r([]), 3000))]);
   clearInterval(pullTimer);
-  pullTimer = setInterval(() => { if (document.visibilityState === 'visible') pull().then((keys) => keys.length && onChange?.(keys)); }, 60e3);
+  pullTimer = setInterval(() => { if (document.visibilityState === 'visible') pull().then((keys) => keys.length && onChange?.(keys)); }, 20e3);
   if (!listening) {
     listening = true;
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pull().then((keys) => keys.length && onChange?.(keys)); else if (dirty.size) push(); });
@@ -72,15 +84,32 @@ async function pull() {
   applying = true;
   try {
     for (const [k, it] of Object.entries(items)) {
-      if (!synced(k) || !it || typeof it.t !== 'number' || it.t <= (m[k] || 0)) continue;
+      if (!synced(k) || !it || typeof it.t !== 'number') continue;
+      const lines = k.startsWith('drawings.');
+      if (it.t <= (m[k] || 0)) {
+        // this device's copy is newer: keep it, but take any lock made since on another device
+        if (!lines) continue;
+        const mine = store.get(k, null);
+        const merged = mergeLines(mine, it.v);
+        if (JSON.stringify(merged) === JSON.stringify(mine)) continue;
+        store.set(k, merged);
+        m[k] = Date.now();
+        dirty.add(k);
+        changed.push(k);
+        continue;
+      }
       let v = it.v;
+      if (lines) {
+        const merged = mergeLines(v, store.get(k, null));
+        if (JSON.stringify(merged) !== JSON.stringify(v)) { v = merged; dirty.add(k); } // send the lock back up
+      }
       if (k === 'settings') {
         const mine = store.get('settings', {});
         v = { ...v };
         for (const x of LOCAL_SETTINGS) { if (x in mine) v[x] = mine[x]; else delete v[x]; }
       }
       store.set(k, v);
-      m[k] = it.t;
+      m[k] = dirty.has(k) ? Date.now() : it.t;
       changed.push(k);
     }
   } finally {
@@ -103,6 +132,25 @@ async function pull() {
 async function push(keepalive = false) {
   clearTimeout(pushTimer);
   if (!api || !dirty.size) return;
+  // lines about to go up: first take any lock made on another device since this one last looked
+  if (!keepalive && [...dirty].some((k) => k.startsWith('drawings.'))) {
+    try {
+      const held = (await api.get('/prefs')).items || {};
+      const took = [];
+      applying = true;
+      try {
+        for (const k of dirty) {
+          if (!k.startsWith('drawings.') || !held[k]) continue;
+          const mine = store.get(k, null);
+          const merged = mergeLines(mine, held[k].v);
+          if (JSON.stringify(merged) !== JSON.stringify(mine)) { store.set(k, merged); took.push(k); }
+        }
+      } finally {
+        applying = false;
+      }
+      if (took.length) onChange?.(took);
+    } catch { /* send what this device has */ }
+  }
   const m = meta();
   const items = {};
   for (const k of dirty) items[k] = { v: forRelay(k, store.get(k, null)), t: m[k] || Date.now() };

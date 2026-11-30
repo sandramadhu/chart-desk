@@ -75,7 +75,8 @@ export class Drawings {
   setAllLocked(on) {
     if (!this.count()) return;
     this.snapshot();
-    for (const x of [...this.data.hlines, ...this.data.trends]) x.locked = !!on;
+    const now = Date.now();
+    for (const x of [...this.data.hlines, ...this.data.trends]) { x.locked = !!on; x.lockedAt = now; }
     this.save();
     this.emitSel();
     this.redraw();
@@ -106,6 +107,7 @@ export class Drawings {
     if (!item) return;
     this.snapshot();
     Object.assign(item, patch);
+    if ('locked' in patch) item.lockedAt = Date.now();
     this.syncLines();
     this.save();
     this.emitSel();

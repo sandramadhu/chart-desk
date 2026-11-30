@@ -1,7 +1,7 @@
 // Chart Desk's service worker: keeps the app's own files (the page, styles, scripts, icons and the chart library) so
 // it opens from the Home Screen quickly and even offline. Prices, books and everything else from the relay are never
 // stored here: those requests go to another address, or are fetch() calls, and pass straight through.
-const CACHE = 'chart-desk-shell-v13';
+const CACHE = 'chart-desk-shell-v14';
 const SHELL = ['./', 'index.html', 'styles.css', 'css/mobile.css', 'manifest.webmanifest', 'icons/favicon.svg', 'icons/icon-192.png'];
 const LIB = 'https://cdn.jsdelivr.net/npm/lightweight-charts@';
 
