@@ -48,6 +48,7 @@
     <button class="btn cmp-btn" id="cmpBtn" aria-pressed="false">vs SPY</button>
     <button class="btn icon" id="undoBtn" title="Undo drawing change (Ctrl+Z)" data-icon="undo"></button>
     <div class="grow"></div>
+    <button class="btn today-btn cmd-btn" id="cmdBtn" title="Command palette (⌘K)"><span data-icon="search" data-size="14"></span><kbd>⌘K</kbd></button>
     <button class="btn today-btn" id="heatBtn" hidden title="Sector heatmap of the S&amp;P 500 and 400">Heatmap</button>
     <button class="btn today-btn" id="todayBtn" hidden>Today</button>
     <button class="mkt-health" id="mktHealth" aria-haspopup="true" aria-expanded="false" hidden></button>
@@ -135,6 +136,7 @@
         <button data-sort="sym">Symbol</button><span class="wl-h-spark" title="The last 20 trading days">20D</span><button data-sort="last">Last</button><button data-sort="chgp">Chg%</button><button data-sort="rs" title="RS Rating, 1 to 99: 12-month relative strength ranked among the S&amp;P 500 and S&amp;P 400">RS</button>
       </div>
       <div class="wl-rows" id="wlRows" role="listbox" aria-label="Symbols"></div>
+      <div class="wl-fresh" id="wlFresh" aria-live="off"></div>
     </section>
     <section class="card details" id="details"></section>
     <section class="card today-screen" id="todayScreen"><div class="today-h"><h2>Today</h2></div><div class="today-body" id="todayScreenBody"></div></section>
@@ -145,6 +147,11 @@
 <div class="menu" id="listMenu" role="menu" hidden></div>
 <div class="menu" id="clearMenu" hidden></div>
 <div class="menu mh-menu" id="healthMenu" hidden></div>
+<dialog id="cmdDlg" class="dlg dlg-search dlg-cmd" aria-label="Command palette">
+  <div class="s-input"><span class="s-glass" data-icon="search"></span><input id="cmdInput" placeholder="Jump to a symbol, list or action" autocomplete="off" spellcheck="false" aria-label="Command"><kbd class="cmd-esc">esc</kbd></div>
+  <div class="s-list cmd-list" id="cmdList" role="listbox"></div>
+  <div class="s-foot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> run</span><span><kbd>⌘</kbd><kbd>K</kbd> open anywhere</span></div>
+</dialog>
 <dialog id="heatDlg" class="dlg dlg-heat" aria-labelledby="heatTitle">
   <div class="heat-top">
     <h2 id="heatTitle">Sectors</h2>
@@ -193,6 +200,16 @@
     <fieldset>
       <legend>Chart</legend>
       <label class="check"><input type="checkbox" name="hollow"><span>Hollow rising candles (green outline), as on TradingView</span></label>
+      <div class="ma-row"><span class="ma-lbl">Look</span><select name="look" aria-label="Look">
+        <option value="classic">Classic</option><option value="midnight">Midnight (deep navy)</option><option value="paper">Paper (warm and soft)</option>
+      </select></div>
+      <div class="ma-row"><span class="ma-lbl">Accent</span><span class="accents" role="radiogroup" aria-label="Accent colour">
+        <label><input type="radio" name="accent" value="blue"><i style="--c:#2456d6"></i></label>
+        <label><input type="radio" name="accent" value="violet"><i style="--c:#7c4dff"></i></label>
+        <label><input type="radio" name="accent" value="teal"><i style="--c:#0f9b8e"></i></label>
+        <label><input type="radio" name="accent" value="amber"><i style="--c:#d98b0b"></i></label>
+        <label><input type="radio" name="accent" value="rose"><i style="--c:#e0457b"></i></label>
+      </span></div>
     </fieldset>
     <fieldset>
       <legend>Moving averages</legend>

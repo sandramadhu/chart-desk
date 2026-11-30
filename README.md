@@ -156,6 +156,17 @@ phone so it opens quickly; prices and your books always come fresh from the rela
 - Extended-hours candles aren't drawn, and the intraday timeframes (5m to 4h) are hidden: EODHD's intraday prices
   aren't in the current plan. The range buttons start at 1M, on daily bars.
 
+## Command palette, looks and refresh
+
+- **Command palette** (Cmd/Ctrl+K, the top bar's search button, or More > Command on the phone): jump to a symbol
+  (your lists first, then EODHD's search), open a list, Today, the heatmap or Settings, switch timeframe or range,
+  change the theme, look or accent, toggle the RS pane, volume labels, breakouts, book lines and compare, set the
+  scanner's filters, reset the chart or sync the books.
+- **Looks:** Classic, Midnight (deep navy) and Paper (warm and soft), each in light and dark, with five accent
+  colours (Settings, or the palette).
+- **Freshness:** the list says when prices last updated ("Live" while trades stream); Today shows its last refresh.
+  On the phone, pull the list or Today down to refresh.
+
 ## Performance
 
 - Daily history loads the last 6 years (enough for 5-year returns, the 40-week average and a year of RS); the full

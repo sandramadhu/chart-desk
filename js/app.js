@@ -20,7 +20,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 // ---------------------------------------------------------------- settings
 const DEFAULTS = {
   source: 'sample', relayUrl: '', accessKey: '', tz: 'local', adj: true, theme: 'auto', tf: 'D',
-  maWeeks: [10, 40], volMa: 50, volHigh: 1.5, volLow: 0.5, volLabels: true, rs: true, rsMode: 'both', panel: true, live: true,
+  maWeeks: [10, 40], volMa: 50, volHigh: 1.5, volLow: 0.5, volLabels: true, rs: true, rsMode: 'both', look: 'classic', accent: 'blue', panel: true, live: true,
   compare: false, bookLines: true, breakouts: true, perfMode: 'price', hollow: true, panelW: 344,
 };
 const saved = store.get('settings', {});
@@ -127,6 +127,9 @@ function applyThemeSetting() {
   const root = document.documentElement;
   if (settings.theme === 'auto') delete root.dataset.theme;
   else root.dataset.theme = settings.theme;
+  // the look (Classic, Midnight, Paper) and the accent colour, on top of light / dark
+  if (settings.look && settings.look !== 'classic') root.dataset.look = settings.look; else delete root.dataset.look;
+  if (settings.accent && settings.accent !== 'blue') root.dataset.accent = settings.accent; else delete root.dataset.accent;
   $('#themeBtn').innerHTML = icon(settings.theme === 'dark' ? 'moon' : settings.theme === 'light' ? 'sun' : 'auto');
   $('#themeBtn').title = `Theme: ${settings.theme === 'auto' ? 'match system' : settings.theme}`;
 }
@@ -231,6 +234,7 @@ function themeChart() {
   ma1.applyOptions({ color: TH.ma1 });
   ma2.applyOptions({ color: TH.ma2 });
   volMa.applyOptions({ color: TH.volma });
+  if (rsLine && rsKind === 'line') rsLine.applyOptions({ color: TH.accent });
   cmp.applyOptions({ color: TH.bench });
   renderBookOverlay();
   setBars(state.bars, { keepRange: true });
@@ -925,6 +929,7 @@ async function pollQuotes() {
     const qs = await prov.quotes(codes);
     if (prov !== state.provider) return;
     state.srcError = null;
+    state.quoteAt = Date.now();
     for (const q of qs) {
       const cur = state.quotes.get(q.code);
       if (cur && isLive(q.code)) {
@@ -948,6 +953,7 @@ async function pollQuotes() {
   renderWatchlist();
   renderDetails();
   renderSourcePill();
+  renderFreshness();
   if (prov.live) {
     const anyOpen = codes.some((c) => marketStatus(marketKind(metaOf(c))).open);
     pollTimer = setTimeout(pollQuotes, anyOpen ? 60e3 : 5 * 60e3);
@@ -1033,6 +1039,7 @@ function onTrade(code, price, volume, t) {
   const kind = marketKind(metaOf(code));
   if (kind === 'us' && !marketStatus('us').open) { extTrade(code, price, t); return; } // bars cover the regular session
   state.liveAt.set(code, Date.now());
+  state.tradeAt = Date.now();
   let q = state.quotes.get(code);
   if (!q) {
     q = { code, price, prevClose: NaN, change: NaN, changeP: NaN, open: price, high: price, low: price, volume: 0, time: t };
@@ -2296,6 +2303,7 @@ function bindPager() {
 // ---------------------------------------------------------------- Today: market, books, stops, earnings, movers
 let todayTimer = null;
 let todayData = null; // { weekly: Map code -> weeklyExit }
+let todayAt = 0;
 const todayOpen = () => $('#todayDlg').open || document.querySelector('.app.m-today') != null;
 function holdingCodes() {
   return [...new Set((state.book?.books || []).flatMap((b) => Object.keys(b.holdings)))].map(codeOf);
@@ -2328,7 +2336,9 @@ async function loadToday() {
       }
     }
   } catch { /* SPY's history didn't load */ }
+  todayAt = Date.now();
   renderToday();
+  renderFreshness();
   if (todayOpen()) todayTimer = setTimeout(loadToday, 60e3);
 }
 /** A book's (or a group's) value now, today's change, and since its first fill against SPY over the same days. */
@@ -2374,7 +2384,7 @@ function renderToday() {
   const targets = [$('#todayBody'), $('#todayScreenBody')].filter(Boolean);
   const open = marketStatus('us').open;
   const st = healthStatus();
-  let h = `<div class="td-date">${esc(new Intl.DateTimeFormat('en-US', { timeZone: tzName(), weekday: 'long', month: 'long', day: 'numeric' }).format(new Date()))} · ${open ? 'Market open' : 'Market closed'}</div>`;
+  let h = `<div class="td-date">${esc(new Intl.DateTimeFormat('en-US', { timeZone: tzName(), weekday: 'long', month: 'long', day: 'numeric' }).format(new Date()))} · ${open ? 'Market open' : 'Market closed'} <span class="td-fresh" id="todayFresh">${todayAt ? `Updated ${ago(todayAt)}` : ''}</span></div>`;
   if (st) {
     h += `<button class="td-health ${st.cls}" data-health><i class="mh-dot"></i><b>${st.label}</b><span>${esc(st.why.join(' · '))}</span></button>`;
   }
@@ -2564,6 +2574,7 @@ function openHeat() {
 }
 function bindHeat() {
   $('#heatBtn').addEventListener('click', openHeat);
+  $('#cmdBtn').addEventListener('click', () => openPalette());
   $('#heatClose').addEventListener('click', () => $('#heatDlg').close());
   $('#heatDlg').addEventListener('click', (e) => {
     if (e.target === e.currentTarget) { e.currentTarget.close(); return; }
@@ -2783,6 +2794,196 @@ async function loadExtOne(code) {
     for (const [k, q] of Object.entries(r)) { const e = extEntry(k, q); if (e) ext.set(k, e); }
     if (code === state.code) { renderExtLegend(); renderExtLine(); renderDetails(); }
   } catch { /* none */ }
+}
+
+// ---------------------------------------------------------------- how fresh the prices are
+const ago = (ms) => {
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  return s < 5 ? 'just now' : s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`;
+};
+function renderFreshness() {
+  const el = $('#wlFresh');
+  if (!el) return;
+  const live = state.tradeAt && Date.now() - state.tradeAt < 120e3;
+  const at = Math.max(state.quoteAt || 0, live ? state.tradeAt : 0);
+  el.textContent = !state.provider || state.provider.kind !== 'eodhd' ? '' : live ? `Live · last trade ${ago(state.tradeAt)}` : at ? `Prices updated ${ago(at)}` : 'Loading prices…';
+  const t = $('#todayFresh');
+  if (t) t.textContent = todayAt ? `Updated ${ago(todayAt)}` : '';
+}
+setInterval(() => { if (document.visibilityState === 'visible') renderFreshness(); }, 5000);
+
+// ---------------------------------------------------------------- pull to refresh (the phone's lists and Today)
+/** Pull a scrolled-to-the-top list down past 70 px and let go: `refresh()` runs, with a small indicator meanwhile. */
+function pullToRefresh(el, refresh) {
+  if (!el) return;
+  const tip = document.createElement('div');
+  tip.className = 'ptr';
+  tip.innerHTML = '<i></i><span>Pull to refresh</span>';
+  el.prepend(tip);
+  let y0 = null;
+  let dy = 0;
+  let busy = false;
+  el.addEventListener('touchstart', (e) => { y0 = el.scrollTop <= 0 && !busy && e.touches.length === 1 ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
+  el.addEventListener('touchmove', (e) => {
+    if (y0 == null) return;
+    dy = Math.max(0, e.touches[0].clientY - y0);
+    if (dy <= 0) return;
+    const h = Math.min(70, dy * 0.5);
+    tip.style.height = `${h}px`;
+    tip.classList.toggle('ready', dy > 120);
+    tip.querySelector('span').textContent = dy > 120 ? 'Release to refresh' : 'Pull to refresh';
+  }, { passive: true });
+  el.addEventListener('touchend', async () => {
+    if (y0 == null) return;
+    y0 = null;
+    if (dy > 120 && !busy) {
+      busy = true;
+      tip.classList.add('busy');
+      tip.style.height = '44px';
+      tip.querySelector('span').textContent = 'Refreshing…';
+      try { await refresh(); } catch { /* the next refresh */ }
+      busy = false;
+      tip.classList.remove('busy', 'ready');
+      renderFreshness();
+    }
+    tip.style.height = '0px';
+  });
+}
+
+// ---------------------------------------------------------------- command palette (Cmd/Ctrl+K)
+let cmdItems = [];
+let cmdIdx = 0;
+let cmdTimer = null;
+let cmdSyms = [];
+/** Everything the palette can do, as [{ group, label, hint, run }]. */
+function paletteCommands() {
+  const out = [];
+  const add = (group, label, run, hint = '') => out.push({ group, label, run, hint });
+  const toggle = (key, label, after) => add('Show', `${settings[key] !== false ? 'Hide' : 'Show'} ${label}`, () => { settings[key] = settings[key] === false; saveSettings(); after(); });
+  for (const [tf, name] of [['D', 'Daily'], ['W', 'Weekly'], ['M', 'Monthly']]) add('Timeframe', `${name} chart`, () => setTf(tf), tf);
+  for (const r of RANGES) add('Range', `Show ${r.id}`, () => setRange(r.id));
+  const lists = [...state.lists.lists, ...state.bookLists, ...state.indexLists, ...state.nextLists];
+  for (const l of lists) add('List', `Open list: ${l.name}`, () => { if (state.lists.active !== l.id) $('#wlRows').scrollTop = 0; state.lists.active = l.id; saveLists(); if (l.ext) state.sort = { key: 'extc', dir: -1 }; renderWatchlist(); pollQuotes(); document.dispatchEvent(new CustomEvent('chartdesk:list')); }, `${l.codes.length}`);
+  if (state.book) add('Open', 'Today', () => { if (isPhone()) document.querySelector('.m-tabbar [data-tab="today"]')?.click(); else $('#todayBtn').click(); });
+  if (state.indexLists.length) add('Open', 'Sector heatmap', () => openHeat());
+  add('Open', 'Settings', () => openSettings());
+  add('Chart', 'Reset the chart', () => resetChart(), 'Alt R');
+  add('Chart', `${settings.compare ? 'Stop comparing with' : 'Compare with'} ${ticker(benchCode())}`, () => $('#cmpBtn').click());
+  add('Chart', 'Draw a line at a price', () => drawings.setMode('hline'), 'Alt H');
+  add('Chart', 'Measure', () => drawings.setMode('measure'), 'Alt M');
+  toggle('rs', 'the RS pane', () => setBars(state.bars, { keepRange: true }));
+  toggle('volLabels', 'volume labels', () => setBars(state.bars, { keepRange: true }));
+  toggle('breakouts', 'breakout markers', () => setBars(state.bars, { keepRange: true }));
+  toggle('bookLines', 'book lines and fills', () => { renderBookOverlay(); updateLegend(null); });
+  for (const [v, name] of [['both', 'both (RS line coloured by Mansfield)'], ['ibd', 'RS line (IBD)'], ['mansfield', 'Mansfield RS']]) {
+    add('RS', `RS style: ${name}`, () => { settings.rsMode = v; saveSettings(); setBars(state.bars, { keepRange: true }); });
+  }
+  for (const [k, name] of [['rs80', 'RS 80+'], ['near', 'Near high'], ['above50', 'Above the 50-day'], ['bo', 'Breakouts']]) {
+    add('Filter', `${state.scan[k] ? 'Clear' : 'Filter'}: ${name}`, () => { state.scan[k] = !state.scan[k]; store.set('scan', state.scan); renderWatchlist(); updateLiveCodes(); });
+  }
+  add('Filter', `Columns: ${state.scan.view === 'scan' ? 'Prices' : 'Scan'}`, () => { state.scan.view = state.scan.view === 'scan' ? 'price' : 'scan'; store.set('scan', state.scan); renderWatchlist(); });
+  for (const [v, name] of [['auto', 'match the system'], ['light', 'light'], ['dark', 'dark']]) add('Theme', `Theme: ${name}`, () => { settings.theme = v; saveSettings(); applyThemeSetting(); });
+  for (const [v, name] of [['classic', 'Classic'], ['midnight', 'Midnight'], ['paper', 'Paper']]) add('Theme', `Look: ${name}`, () => { settings.look = v; saveSettings(); applyThemeSetting(); });
+  for (const v of ['blue', 'violet', 'teal', 'amber', 'rose']) add('Theme', `Accent: ${v}`, () => { settings.accent = v; saveSettings(); applyThemeSetting(); });
+  if (state.book) add('Books', 'Sync the books now', () => $('#syncBtn').click());
+  return out;
+}
+/** Every word typed appears in the label (or its group), in order of where the first one starts. */
+function matchCommands(q) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const all = paletteCommands();
+  if (!words.length) return all.filter((c) => ['Open', 'Chart', 'Timeframe'].includes(c.group)).slice(0, 12);
+  return all.map((c) => {
+    const text = `${c.label} ${c.group}`.toLowerCase();
+    if (!words.every((w) => text.includes(w))) return null;
+    return { c, at: text.indexOf(words[0]) + (c.label.toLowerCase().startsWith(words[0]) ? -100 : 0) };
+  }).filter(Boolean).sort((a, b) => a.at - b.at).slice(0, 12).map((x) => x.c);
+}
+function openPalette() {
+  if (!state.provider) return;
+  closeMenu();
+  const d = $('#cmdDlg');
+  $('#cmdInput').value = '';
+  cmdSyms = [];
+  if (!d.open) d.showModal();
+  $('#cmdInput').focus();
+  runPalette();
+}
+function runPalette() {
+  const q = $('#cmdInput').value.trim();
+  // symbols: instant matches from your lists, then EODHD's search
+  const local = [];
+  if (q && /^[a-z0-9.\-^=]{1,12}$/i.test(q)) {
+    const up = q.toUpperCase();
+    const seen = new Set();
+    const lists = [...state.lists.lists, ...state.bookLists, ...state.indexLists];
+    for (const l of lists) for (const c of l.codes) if (!seen.has(c) && ticker(c).startsWith(up)) { seen.add(c); local.push(c); }
+    local.sort((a, b) => (ticker(a) === up ? -1 : 0) - (ticker(b) === up ? -1 : 0) || ticker(a).length - ticker(b).length);
+  }
+  const syms = [...new Set([...local.slice(0, 5), ...cmdSyms.filter((c) => !local.includes(c))])].slice(0, 6);
+  cmdItems = [
+    ...syms.map((code) => ({ group: 'Symbol', label: `${ticker(code)}`, sub: metaOf(code).name || '', code, run: () => selectSymbol(code).then(() => document.dispatchEvent(new CustomEvent('chartdesk:open'))) })),
+    ...matchCommands(q),
+  ];
+  cmdIdx = 0;
+  renderPalette();
+  clearTimeout(cmdTimer);
+  if (q.length >= 1 && state.provider.kind === 'eodhd') {
+    cmdTimer = setTimeout(async () => {
+      try {
+        const hits = rankHits(await state.provider.search(q), q).slice(0, 6);
+        if ($('#cmdInput').value.trim() !== q) return;
+        for (const h of hits) if (h.name && !state.meta[h.code]) state.meta[h.code] = h;
+        cmdSyms = hits.map((h) => h.code);
+        const keep = cmdItems[cmdIdx];
+        runPalette();
+        const i = cmdItems.indexOf(keep);
+        if (i > 0) { cmdIdx = i; renderPalette(); }
+      } catch { /* commands still work */ }
+    }, 220);
+  }
+}
+function renderPalette() {
+  const list = $('#cmdList');
+  if (!cmdItems.length) { list.innerHTML = '<div class="s-empty">Nothing matches. Try a ticker, a list name, or words like “weekly”, “heatmap”, “dark”.</div>'; return; }
+  let last = null;
+  list.innerHTML = cmdItems.map((it, i) => {
+    const head = it.group !== last ? `<div class="s-sec">${esc(it.group === 'Symbol' ? 'Symbols' : it.group)}</div>` : '';
+    last = it.group;
+    return `${head}<div class="s-row cmd-row${i === cmdIdx ? ' on' : ''}" data-i="${i}" role="option" aria-selected="${i === cmdIdx}">
+      ${it.code ? avatar(it.code) : '<span class="cmd-dot"></span>'}
+      <span class="s-id"><span class="s-tk">${esc(it.label)}</span>${it.sub ? `<span class="s-name">${esc(it.sub)}</span>` : ''}</span>
+      <span class="s-type">${esc(it.hint || '')}</span><span></span><span></span></div>`;
+  }).join('');
+}
+function choosePalette(i) {
+  const it = cmdItems[i];
+  if (!it) return;
+  $('#cmdDlg').close();
+  it.run();
+}
+function bindPalette() {
+  $('#cmdInput').addEventListener('input', () => { cmdSyms = []; runPalette(); });
+  $('#cmdInput').addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!cmdItems.length) return;
+      cmdIdx = (cmdIdx + (e.key === 'ArrowDown' ? 1 : -1) + cmdItems.length) % cmdItems.length;
+      renderPalette();
+      $('#cmdList .s-row.on')?.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      choosePalette(cmdIdx);
+    }
+  });
+  $('#cmdList').addEventListener('click', (e) => { const r = e.target.closest('[data-i]'); if (r) choosePalette(Number(r.dataset.i)); });
+  $('#cmdList').addEventListener('mousemove', (e) => {
+    const r = e.target.closest('[data-i]');
+    if (!r || Number(r.dataset.i) === cmdIdx) return;
+    cmdIdx = Number(r.dataset.i);
+    for (const x of $$('#cmdList .s-row')) x.classList.toggle('on', x === r);
+  });
+  $('#cmdDlg').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 }
 
 // ---------------------------------------------------------------- watchlists
@@ -3426,6 +3627,8 @@ function openSettings(message) {
   f.live.checked = settings.live !== false;
   f.tz.value = ['local', 'America/Los_Angeles', 'America/New_York', 'UTC'].includes(settings.tz) ? settings.tz : 'local';
   f.hollow.checked = settings.hollow !== false;
+  f.look.value = settings.look || 'classic';
+  f.accent.value = settings.accent || 'blue';
   f.ma1w.value = settings.maWeeks[0];
   f.ma2w.value = settings.maWeeks[1];
   f.volMa.value = settings.volMa;
@@ -3474,6 +3677,9 @@ $('#settingsForm').addEventListener('submit', async (e) => {
   settings.live = f.live.checked;
   settings.tz = f.tz.value;
   settings.hollow = f.hollow.checked;
+  settings.look = f.look.value;
+  settings.accent = f.accent.value || 'blue';
+  applyThemeSetting();
   candles.applyOptions(candleColors());
   settings.maWeeks = [clampInt(f.ma1w.value, 2, 104, settings.maWeeks[0]), clampInt(f.ma2w.value, 2, 104, settings.maWeeks[1])];
   settings.volMa = clampInt(f.volMa.value, 2, 200, settings.volMa);
@@ -3522,6 +3728,10 @@ function bindUI() {
   bindPager();
   bindToday();
   bindHeat();
+  bindPalette();
+  // the phone: pull a list or Today down to refresh
+  pullToRefresh($('#wlRows'), () => Promise.all([pollQuotes(), loadExt()]));
+  pullToRefresh($('#todayScreenBody'), () => loadToday());
   $('#mktHealth').addEventListener('click', (e) => {
     if (openMenu?.anchor === e.currentTarget) { closeMenu(); return; }
     renderHealthMenu();
@@ -3653,9 +3863,17 @@ function bindUI() {
   // Theme changes from the system or the host page.
   const rethemeSoon = () => requestAnimationFrame(() => { themeChart(); renderSelBar(drawings.sel ? { type: drawings.sel.type, item: drawings.item(drawings.sel) } : null); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', rethemeSoon);
-  new MutationObserver(rethemeSoon).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  new MutationObserver(rethemeSoon).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-look', 'data-accent'] });
 
   document.addEventListener('keydown', onKey);
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !$('#cmdDlg').open && state.provider
+      && (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || document.querySelector('dialog[open]'))) {
+      e.preventDefault();
+      for (const d of $$('dialog[open]')) d.close();
+      openPalette();
+    }
+  });
   setInterval(tickClock, 1000);
   tickClock();
 }
@@ -3715,6 +3933,7 @@ function onKey(e) {
   if (typing || !state.provider) return;
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); drawings.undo(); return; }
+  if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); return; }
   if (e.altKey && !mod) {
     if (e.code === 'KeyR') { e.preventDefault(); resetChart(); return; }
     const map = { KeyT: 'trend', KeyH: 'hline', KeyM: 'measure' };
