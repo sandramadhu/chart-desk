@@ -470,6 +470,10 @@ function renderHero() {
       heroLast.timer = setTimeout(() => price.classList.remove('tint-up', 'tint-down'), 450);
     }
     price.textContent = txt;
+    // keep the widest width this symbol has shown, so crossing 100.00 to 99.98 doesn't pull the change sideways
+    if (heroLast.code !== state.code) { heroLast.w = 0; price.style.minWidth = ''; }
+    const w = price.getBoundingClientRect().width;
+    if (w > (heroLast.w || 0)) { heroLast.w = w; price.style.minWidth = `${Math.ceil(w)}px`; }
   }
   heroLast.code = state.code;
   heroLast.price = b.close;
