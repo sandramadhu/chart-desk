@@ -197,6 +197,8 @@ Two chips in the legend (daily and weekly charts; also the palette, and the phon
   Today becomes a morning brief: one sentence on the market and your books, three cards (the market, each book against
   SPY over the same days, the leaders nearest a buy point) and what's worth a look. On the phone, a peek under the chart
   (your position, RS, group) pulls up into the details as a sheet.
+  Every chart opens on the same span: about 6 months of days, 2 years of weeks or 10 years of months.
+- **Compact rows:** per list, from the list menu or the palette; the S&P 500 and 400 start compact.
 - **Freshness:** the list says when prices last updated ("Live" while trades stream); Today shows its last refresh.
   On the phone, pull the list or Today down to refresh.
 

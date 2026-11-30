@@ -368,11 +368,17 @@ function applyVisibleRange() {
     let i = bars.findIndex((b) => b.time >= from);
     if (i < 0) i = 0;
     ts.setVisibleLogicalRange({ from: i - 0.5, to: n - 1 + Math.max(2, Math.round((n - i) * 0.04)) });
+  } else if (studio() && FRAME[state.tf]) {
+    // Studio: the same span of time on every chart (at least 4 px a bar), the newest bar a set distance from the axis
+    const count = Math.max(30, Math.min(FRAME[state.tf], Math.round(ts.width() / 4)));
+    const gap = Math.max(3, Math.round(count * 0.05));
+    ts.setVisibleLogicalRange({ from: n - count - 0.5, to: n - 1 + gap });
   } else {
     const count = Math.max(40, Math.min(220, Math.round(ts.width() / 7)));
     ts.setVisibleLogicalRange({ from: n - count, to: n + 6 });
   }
 }
+const FRAME = { D: 126, W: 104, M: 120 }; // about 6 months of sessions, 2 years of weeks, 10 years of months
 
 // ---------------------------------------------------------------- legend
 /** The price against a book's average cost, for the legend: +3.10% (green above the cost, red below). */
@@ -3358,6 +3364,7 @@ function paletteCommands() {
   toggle('rs', 'the RS pane', () => setBars(state.bars, { keepRange: true }));
   toggle('volLabels', 'volume labels', () => setBars(state.bars, { keepRange: true }));
   toggle('breakouts', 'breakout markers', () => setBars(state.bars, { keepRange: true }));
+  add('List', `${isDense() ? 'Comfortable' : 'Compact'} rows for ${activeList().name}`, () => toggleDensity());
   add('Chart', `${settings.showBases ? 'Hide' : 'Show'} bases and pivots`, () => togglePattern('showBases'));
   add('Chart', `${settings.showTight ? 'Hide' : 'Show'} tightness (inside bars, tight closes, VDU, 3WT)`, () => togglePattern('showTight'));
   toggle('bookLines', 'book lines and fills', () => { renderBookOverlay(); updateLegend(null); });
@@ -3786,6 +3793,18 @@ function sortedCodes() {
 }
 const prevPrice = new Map();
 const lastFlash = new Map();
+/** Compact rows for a list: the S&P lists start compact, your own lists comfortable; a choice is kept per list. */
+function isDense(list = activeList()) {
+  const d = settings.density?.[list.id];
+  return d ? d === 'compact' : String(list.id).startsWith('index:');
+}
+function toggleDensity() {
+  const list = activeList();
+  settings.density = { ...(settings.density || {}), [list.id]: isDense(list) ? 'comfortable' : 'compact' };
+  saveSettings();
+  renderWatchlist();
+  requestAnimationFrame(() => $('#wlRows').dispatchEvent(new Event('scroll')));
+}
 function renderWatchlist() {
   lastListDraw = Date.now();
   const list = activeList();
@@ -3800,6 +3819,8 @@ function renderWatchlist() {
   }
   const rows = $('#wlRows');
   const codes = sortedCodes();
+  const dense = isDense(list);
+  if (rows.classList.contains('dense') !== dense) { rows.classList.toggle('dense', dense); rowH = dense ? 32 : 46; }
   const filtered = scanFiltering();
   $('#wlCount').textContent = filtered ? `${codes.length} of ${list.codes.length}` : '';
   if (!codes.length && filtered) {
@@ -4200,6 +4221,7 @@ function renderListMenu(mode = 'menu') {
     ${state.nextLists.length ? `<div class="menu-sep"></div><div class="menu-h">Coming up</div>${state.nextLists.map(item).join('')}` : ''}
     ${state.indexLists.length ? `<div class="menu-sep"></div><div class="menu-h">Indexes</div>${state.indexLists.map(item).join('')}` : ''}
     <div class="menu-sep"></div>
+    <button class="menu-item" data-act="density">${isDense(cur) ? icon('check', 16) : '<span class="ic-gap"></span>'}<span>Compact rows</span><small>this list</small></button>
     <button class="menu-item" data-act="new">${icon('plus', 16)}<span>New list</span></button>
     ${cur.readonly ? '' : `<button class="menu-item" data-act="rename"><span class="ic-gap"></span><span>Rename “${esc(cur.name)}”</span></button>`}
     ${!cur.readonly && state.lists.lists.length > 1 ? `<button class="menu-item danger" data-act="delete"><span class="ic-gap"></span><span>Delete “${esc(cur.name)}”</span></button>` : ''}`;
@@ -4215,6 +4237,9 @@ $('#listMenu').addEventListener('click', (e) => {
     closeMenu();
     renderWatchlist();
     pollQuotes();
+  } else if (b.dataset.act === 'density') {
+    closeMenu();
+    toggleDensity();
   } else if (b.dataset.act) {
     renderListMenu(b.dataset.act);
   }

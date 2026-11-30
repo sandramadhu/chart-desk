@@ -954,10 +954,11 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
 .sk-spark { width: 44px; height: 12px; }
 @keyframes sk { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 .tick { display: inline-block; }
-.tick.up { animation: tickUp .35s ease-out; }
-.tick.down { animation: tickDown .35s ease-out; }
-@keyframes tickUp { from { transform: translateY(45%); opacity: .2; } to { transform: none; opacity: 1; } }
-@keyframes tickDown { from { transform: translateY(-45%); opacity: .2; } to { transform: none; opacity: 1; } }
+.tick.up { animation: tickUp .6s ease-out; }
+.tick.down { animation: tickDown .6s ease-out; }
+/* the digits change in place; a soft tint shows the direction (moving them made busy symbols bounce) */
+@keyframes tickUp { from { color: var(--up); } }
+@keyframes tickDown { from { color: var(--down); } }
 .chart-msg.loading { background: color-mix(in srgb, var(--surface) 80%, transparent); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); color: var(--muted); font-weight: 500; }
 @media (prefers-reduced-motion: reduce) { .tick.up, .tick.down, .sk, #chart { animation: none !important; transition: none !important; } }
 
@@ -1056,9 +1057,9 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
 .lg-hero, .lg-story, .dt-close { display: none; }
 :root[data-look="studio"] {
   --bg: #faf9f6; --surface: #faf9f6; --surface-2: #f1efea; --surface-3: #e8e5df; --line: #ebe8e2; --line-strong: #d8d4cc;
-  --text: #1a1b1e; --muted: #5d6169; --faint: #6f737b; --grid: #f1efea; --crosshair: #9a9ea6;
-  --up: #1d8a5b; --down: #c9472d; --amber: #b8730a; --own: #a86a00; --on-own: #ffffff;
-  --accent: #3d6fd6; --accent-soft: #e7eefb; --on-accent: #ffffff; --ma1: #4a63d9; --ma2: #c4284d; --volma: #7387d9; --bench: #c77a1a;
+  --text: #1a1b1e; --muted: #5d6169; --faint: #62666e; --grid: #f1efea; --crosshair: #9a9ea6;
+  --up: #16774e; --down: #b23c24; --amber: #8f5c08; --own: #8a5800; --on-own: #ffffff;
+  --accent: #3159bd; --accent-soft: #e7eefb; --on-accent: #ffffff; --ma1: #4a63d9; --ma2: #c4284d; --volma: #7387d9; --bench: #c77a1a;
   --font-ui: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-num: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --shadow: 0 18px 48px rgba(20, 20, 24, .14), 0 2px 8px rgba(20, 20, 24, .06);
@@ -1268,6 +1269,15 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
 :root[data-look="studio"] .details .dt-head .av { display: none; }
 .about-line { margin: 4px 20px 0; font-size: 11px; color: var(--faint); }
 .about-line a { color: var(--muted); }
+
+/* ---------- compact rows (any look): more names on screen for the long lists ---------- */
+.wl-rows.dense .wl-row, :root[data-look="studio"] .wl-rows.dense .wl-row { height: 32px; min-height: 32px; padding-top: 2px; padding-bottom: 2px; }
+.wl-rows.dense .wl-row .dr { display: none; }
+.wl-rows.dense .wl-row .num, :root[data-look="studio"] .wl-rows.dense .wl-row .num.last { font-size: 12.5px; }
+.wl-rows.dense .wl-tk { font-size: 12.5px; }
+.wl-rows.dense .wl-spark svg { height: 14px; }
+.wl-rows.dense .wl-row .av { width: 20px; height: 20px; font-size: 10px; }
+:root[data-look="studio"] .wl-rows.dense .wl-rs[style]::after { margin-top: 2px; }
 
 /* ---------- accent colours (blue is the default) ---------- */
 :root[data-accent="violet"] { --accent: #6d3fe0; --accent-soft: #efe9fd; --ma1: #6d3fe0; --volma: #7d55e6; }
