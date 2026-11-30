@@ -203,7 +203,7 @@ function createChart() {
 
   drawings = new Drawings({
     chart, series: candles, host, getBars: () => state.bars, theme: () => TH, fmtPrice, fmtVol,
-    onSelect: renderSelBar, onMode: renderTools, onChange: () => { $('#undoBtn').disabled = !drawings.canUndo(); },
+    onSelect: renderSelBar, onMode: renderTools, onChange: () => { $('#undoBtn').disabled = !drawings.canUndo(); renderTools(); },
   });
 
   chart.subscribeCrosshairMove((p) => {
@@ -3393,6 +3393,7 @@ function paletteCommands() {
   toggle('volLabels', 'volume labels', () => setBars(state.bars, { keepRange: true }));
   toggle('breakouts', 'breakout markers', () => setBars(state.bars, { keepRange: true }));
   add('List', `${isDense() ? 'Comfortable' : 'Compact'} rows for ${activeList().name}`, () => toggleDensity());
+  if (drawings.count()) add('Chart', `${drawings.allLocked() ? 'Unlock' : 'Lock'} the lines on this chart`, () => toggleLockAll());
   add('Chart', `${settings.showBases ? 'Hide' : 'Show'} bases and pivots`, () => togglePattern('showBases'));
   add('Chart', `${settings.showTight ? 'Hide' : 'Show'} tightness (inside bars, tight closes, VDU, 3WT)`, () => togglePattern('showTight'));
   toggle('bookLines', 'book lines and fills', () => { renderBookOverlay(); updateLegend(null); });
@@ -4089,12 +4090,24 @@ function renderDetails() {
 }
 
 // ---------------------------------------------------------------- tools & selection
+function toggleLockAll() {
+  if (!drawings.count()) { toast('No lines on this chart to lock.'); return; }
+  const on = !drawings.allLocked();
+  drawings.setAllLocked(on);
+  renderTools();
+  toast(on ? 'Lines on this chart are locked: they can\u2019t be moved by accident.' : 'Lines on this chart are unlocked.');
+}
 function renderTools(mode = drawings?.mode) {
   for (const b of $$('[data-tool]')) b.setAttribute('aria-pressed', String(b.dataset.tool === mode));
   renderLevelBox(mode);
   $('#magnetBtn').setAttribute('aria-pressed', String(!!drawings?.magnet));
   $('#hideBtn').setAttribute('aria-pressed', String(!!drawings?.hidden));
   $('#hideBtn').innerHTML = icon(drawings?.hidden ? 'eyeOff' : 'eye');
+  const locked = !!drawings?.allLocked();
+  $('#lockBtn').setAttribute('aria-pressed', String(locked));
+  $('#lockBtn').innerHTML = icon(locked ? 'lock' : 'unlock');
+  $('#lockBtn').title = locked ? 'Unlock the lines on this chart' : 'Lock the lines on this chart (so they can\u2019t be moved by accident)';
+  $('#lockBtn').disabled = !drawings?.count();
   $('#hideBtn').title = drawings?.hidden ? 'Show drawings' : 'Hide drawings';
 }
 function renderSelBar(sel) {
@@ -4112,7 +4125,9 @@ function renderSelBar(sel) {
     <span class="sep"></span>
     <button class="btn icon" data-style title="${item.style === 'dashed' ? 'Solid line' : 'Dashed line'}">${icon(item.style === 'dashed' ? 'solid' : 'dashed')}</button>
     ${type === 'trend' ? `<button class="btn icon" data-extend aria-pressed="${!!item.extend}" title="Extend to the right">${icon('extend')}</button>` : ''}
+    <button class="btn icon" data-lock aria-pressed="${!!item.locked}" title="${item.locked ? 'Unlock: let this line be moved again' : 'Lock: keep this line from being moved'}">${icon(item.locked ? 'lock' : 'unlock')}</button>
     <button class="btn icon danger" data-delete title="Delete (Del)">${icon('trash')}</button>`;
+  if (item.locked) { const inp = bar.querySelector('#selPrice'); if (inp) inp.disabled = true; }
   bar.hidden = false;
   positionVolLegend();
 }
@@ -4588,6 +4603,9 @@ function bindUI() {
   });
   $('#magnetBtn').addEventListener('click', () => { drawings.setMagnet(!drawings.magnet); renderTools(); });
   $('#hideBtn').addEventListener('click', () => { drawings.setHidden(!drawings.hidden); renderTools(); });
+  $('#lockBtn').addEventListener('click', () => toggleLockAll());
+  document.addEventListener('chartdesk:lockall', () => toggleLockAll());
+  window.chartDeskLocks = () => ({ all: drawings.allLocked(), any: drawings.count() > 0 });
   $('#clearBtn').addEventListener('click', (e) => {
     const n = drawings.count();
     const el = $('#clearMenu');
@@ -4605,6 +4623,7 @@ function bindUI() {
     if (b.dataset.color) drawings.updateSelected({ color: b.dataset.color });
     else if ('style' in b.dataset) drawings.updateSelected({ style: drawings.item(drawings.sel).style === 'dashed' ? 'solid' : 'dashed' });
     else if ('extend' in b.dataset) drawings.updateSelected({ extend: !drawings.item(drawings.sel).extend });
+    else if ('lock' in b.dataset) { drawings.updateSelected({ locked: !drawings.item(drawings.sel).locked }); renderTools(); }
     else if ('delete' in b.dataset) drawings.deleteSelected();
   });
   $('#lgMas').addEventListener('click', (e) => {

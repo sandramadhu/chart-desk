@@ -69,6 +69,17 @@ export class Drawings {
   }
   refresh() { this.recolor(); this.redraw(); }
   count() { return this.data.hlines.length + this.data.trends.length; }
+  /** Every line on this symbol locked (and there is at least one). */
+  allLocked() { return this.count() > 0 && [...this.data.hlines, ...this.data.trends].every((x) => x.locked); }
+  /** Lock or unlock every line on this symbol. */
+  setAllLocked(on) {
+    if (!this.count()) return;
+    this.snapshot();
+    for (const x of [...this.data.hlines, ...this.data.trends]) x.locked = !!on;
+    this.save();
+    this.emitSel();
+    this.redraw();
+  }
   setMode(mode) {
     this.mode = mode;
     this.draft = null;
@@ -329,7 +340,7 @@ export class Drawings {
     h.addEventListener('touchstart', block, { capture: true, passive: false });
     h.addEventListener('pointermove', (e) => this.move(e), true);
     window.addEventListener('pointerup', (e) => this.up(e), true);
-    window.addEventListener('pointercancel', () => { this.own = false; this.drag = null; }, true);
+    window.addEventListener('pointercancel', () => { this.own = false; this.drag = null; this.tapLocked = null; }, true);
     h.addEventListener('pointerleave', () => { if (!this.drag) this.setCursor(''); });
   }
   setCursor(c) {
@@ -379,6 +390,10 @@ export class Drawings {
     }
     if (this.measure) { this.measure = null; this.redraw(); }
     const hit = this.hit(p);
+    if (hit && this.item(hit)?.locked) {
+      this.tapLocked = { hit, p }; // not taken: a drag pans the chart; a tap (on release) selects the line
+      return;
+    }
     if (hit) {
       this.take(e);
       this.select({ type: hit.type, id: hit.id });
@@ -407,10 +422,15 @@ export class Drawings {
     }
     if (this.mode === 'cursor' && !e.buttons && this.inPane(p)) {
       const hit = this.hit(p);
-      this.setCursor(hit ? (hit.type === 'hline' ? 'ns' : hit.part === 'line' ? 'move' : 'grab') : '');
+      this.setCursor(hit && !this.item(hit)?.locked ? (hit.type === 'hline' ? 'ns' : hit.part === 'line' ? 'move' : 'grab') : hit ? 'pointer' : '');
     }
   }
   up(e) {
+    if (this.tapLocked) {
+      const t = this.tapLocked;
+      this.tapLocked = null;
+      if (dist(this.pt(e), t.p) <= 8) this.select({ type: t.hit.type, id: t.hit.id });
+    }
     if (!this.own) return;
     this.own = false;
     const p = this.pt(e);
@@ -443,7 +463,7 @@ export class Drawings {
   dragTo(p) {
     const d = this.drag;
     const item = this.item(d.hit);
-    if (!item) return;
+    if (!item || item.locked) return;
     if (!d.changed && this.downAt && dist(p, this.downAt) < 4) return;
     if (!d.changed) {
       this.undoStack.push(JSON.stringify({ ...this.data, ...this.restoreOrig(d) }));
@@ -507,7 +527,7 @@ export class Drawings {
       if (this.sel?.type === 'hline') {
         const hl = this.item(this.sel);
         const y = hl && this.series.priceToCoordinate(hl.p);
-        if (y != null) this.handle(ctx, size.width / 2, y, this.colorOf(hl.color, hl.p), th);
+        if (y != null && !hl.locked) this.handle(ctx, size.width / 2, y, this.colorOf(hl.color, hl.p), th);
       }
     }
     if (this.draft) {
@@ -553,7 +573,7 @@ export class Drawings {
     const color = this.colorOf(tl.color === 'auto' ? 'accent' : tl.color);
     const E = tl.extend ? this.extendEnd(A, B, size.width) : B;
     this.stroke(ctx, A, E, color, selected ? 3 : 2, tl.style);
-    if (selected) {
+    if (selected && !tl.locked) {
       this.handle(ctx, A.x, A.y, color, th);
       this.handle(ctx, B.x, B.y, color, th);
     }

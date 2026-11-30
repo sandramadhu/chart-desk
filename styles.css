@@ -1279,6 +1279,10 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
 .wl-rows.dense .wl-row .av { width: 20px; height: 20px; font-size: 10px; }
 :root[data-look="studio"] .wl-rows.dense .wl-rs[style]::after { margin-top: 2px; }
 
+/* locked lines: a pointer, not a grab; the lock button lit while on */
+.chart-host[data-cursor="pointer"], .chart-host[data-cursor="pointer"] * { cursor: pointer !important; }
+#selBar [data-lock][aria-pressed="true"] { color: var(--own, var(--accent)); }
+
 /* ---------- accent colours (blue is the default) ---------- */
 :root[data-accent="violet"] { --accent: #6d3fe0; --accent-soft: #efe9fd; --ma1: #6d3fe0; --volma: #7d55e6; }
 :root[data-accent="teal"] { --accent: #0d8a7f; --accent-soft: #e2f4f2; --ma1: #0d8a7f; --volma: #1a9a8e; }
