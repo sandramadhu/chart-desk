@@ -1110,6 +1110,7 @@ async function loadChart() {
   try {
     const rows = await state.provider.raw(code, tf.src, { full: wantsFull(code) });
     if (seq !== state.loadSeq) return;
+    foldLatest(code, rows, tf.src); // open on the price the list shows, not the one the history was fetched with
     state.curRows = rows;
     if (tf.src === 'd' && wantsFull(code)) state.curDaily = rows;
     setBars(buildBars(rows, tf, { kind: marketKind(metaOf(code)), adjusted: settings.adj }));
@@ -1136,6 +1137,7 @@ async function loadDetails() {
       state.provider.raw(benchCode(), 'd').catch(() => null),
     ]);
     if (seq !== state.detailSeq) return;
+    foldLatest(code, rows, 'd');
     state.curDaily = rows;
     noteSplits(code, rows);
     state.benchDailyRaw = bench;
@@ -1186,7 +1188,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 19;
+const APP_VERSION = 20;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -1451,6 +1453,33 @@ function foldRows(rows, daily, kind, price, t) {
 }
 const etDay = (t) => Math.floor((t + tzOffset(t, 'America/New_York')) / 86400) * 86400;
 
+/**
+ * Bring a symbol's kept history up to the newest price held for it (the last live trade, or the last quote). Trades
+ * for a symbol that isn't on the chart move only its quote, and a history is kept up to 15 minutes, so without this
+ * a chart opened from the list showed an older price than the row until its next trade.
+ */
+function foldLatest(code, rows, src) {
+  const q = state.quotes.get(code);
+  if (!q || !rows?.length || !Number.isFinite(q.price) || !Number.isFinite(q.time) || q.sessionClose) return;
+  const kind = marketKind(metaOf(code));
+  const last = rows[rows.length - 1];
+  if (src !== 'd') {
+    if (marketStatus(kind).open) foldRows(rows, false, kind, q.price, q.time);
+    return;
+  }
+  const dayT = kind === 'us' ? etDay(q.time) : Math.floor(q.time / 86400) * 86400;
+  const hi = Math.max(q.price, Number.isFinite(q.high) ? q.high : q.price);
+  const lo = Math.min(q.price, Number.isFinite(q.low) ? q.low : q.price);
+  if (last.time === dayT) {
+    last.high = Math.max(last.high, hi);
+    last.low = Math.min(last.low, lo);
+    last.close = q.price;
+    last.adj = q.price;
+    if (Number.isFinite(q.volume)) last.volume = Math.max(last.volume, q.volume);
+  } else if (dayT > last.time && marketStatus(kind).open) {
+    rows.push({ time: dayT, open: Number.isFinite(q.open) ? q.open : q.price, high: hi, low: lo, close: q.price, volume: Number.isFinite(q.volume) ? q.volume : 0, adj: q.price });
+  }
+}
 /** Put a trade into the open chart's cached rows: today's daily bar and the current intraday bar. */
 function foldTrade(code, price, t) {
   const kind = marketKind(metaOf(code));
