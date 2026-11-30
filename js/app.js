@@ -213,22 +213,48 @@ function createChart() {
     updateLegend(p);
   });
   if (location.hostname === 'localhost') window.chartDesk = { state, chart, candles, earningsMarks, drawings, onTrade, get volMarks() { return volMarks; } }; // for local testing only
+  let sizeRaf = 0;
   new ResizeObserver(() => {
+    cancelAnimationFrame(sizeRaf);
+    sizeRaf = requestAnimationFrame(() => { if (Math.abs(host.clientHeight - paneH) > 1) sizePanes(); else fitLegend(); });
     positionVolLegend();
     if (state.resetPending && host.clientWidth) requestAnimationFrame(() => { if (state.resetPending) resetChart(); });
   }).observe(host);
 }
 const isPhone = () => window.matchMedia('(max-width: 640px)').matches;
+let paneH = 0; // the chart's height when the panes were last sized
 function sizePanes() {
+  const hostH = $('#chart').clientHeight;
+  if (hostH < 150) { paneH = 0; return; } // hidden (the phone's other tabs): size them once it's on screen
+  paneH = hostH;
   try {
     const panes = chart.panes();
-    const h = $('#chart').clientHeight || 600;
+    const h = hostH;
     // on a phone the price chart gets most of the height: slim volume and RS panes
     const [v, r] = isPhone() ? [[52, 80, 0.12], [44, 64, 0.09]] : [[90, 170, 0.22], [64, 110, 0.13]];
     if (panes[1]) panes[1].setHeight(Math.round(Math.max(v[0], Math.min(v[1], h * v[2]))));
     if (panes[2]) panes[2].setHeight(Math.round(Math.max(r[0], Math.min(r[1], h * r[2]))));
   } catch { /* pane API unavailable */ }
   positionVolLegend();
+  fitLegend();
+}
+/**
+ * Keep the candles clear of the legend: the room above them follows the legend's real height (the price, the story
+ * line, wrapped on a phone), rather than a fixed share of the pane.
+ */
+let legendTop = 0;
+function fitLegend() {
+  try {
+    const ph = chart.panes()[0].getHeight();
+    const lg = $('.legend');
+    if (!(ph > 100) || !lg) return;
+    const base = priceMargins();
+    const need = (lg.getBoundingClientRect().height + 14) / ph;
+    const top = Math.min(0.5, Math.max(base.top, need));
+    if (Math.abs(top - legendTop) < 0.01) return;
+    legendTop = top;
+    chart.priceScale('right').applyOptions({ scaleMargins: { top, bottom: base.bottom } });
+  } catch { /* not laid out yet */ }
 }
 function positionVolLegend() {
   try {
@@ -248,7 +274,8 @@ function themeChart() {
     crosshair: { vertLine: { color: TH.crosshair, labelBackgroundColor: crossLabel() }, horzLine: { color: TH.crosshair, labelBackgroundColor: crossLabel() } },
   });
   candles.applyOptions(candleColors());
-  chart.priceScale('right').applyOptions({ scaleMargins: priceMargins() });
+  legendTop = 0;
+  fitLegend();
   storyKey = '';
   syncRsShade(null);
   ma1.applyOptions({ color: TH.ma1 });
@@ -544,6 +571,7 @@ function renderStory() {
   }
   el.innerHTML = parts.join('<span class="st-sep"> · </span>');
   el.hidden = !parts.length;
+  requestAnimationFrame(fitLegend);
 }
 function updateLegend(param) {
   const bars = state.bars;

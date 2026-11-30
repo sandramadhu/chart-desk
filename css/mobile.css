@@ -445,3 +445,10 @@
   .h-chg { font-size: 13px; }
   .lg-title .lg-name { display: none; }
 }
+
+/* the title row stops short of the list pager ("4 of 8") instead of running under it */
+@media (max-width: 640px) {
+  .chart-wrap:has(#pager:not([hidden])) .lg-title { padding-right: 150px; overflow: hidden; }
+  .lg-title .pill { flex: none; }
+  .lg-title #lgExt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
