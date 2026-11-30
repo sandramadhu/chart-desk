@@ -153,7 +153,8 @@ phone so it opens quickly; prices and your books always come fresh from the rela
   the time.
 - **Pre-market movers / After-hours movers** (the list menu, under your books): everything your books hold, sorted
   by the extended-hours move, biggest gain first, with Ext price, Ext %, Day % and RS. The name follows the session.
-- Extended-hours candles aren't drawn: EODHD's intraday prices aren't in the current plan.
+- Extended-hours candles aren't drawn, and the intraday timeframes (5m to 4h) are hidden: EODHD's intraday prices
+  aren't in the current plan. The range buttons start at 1M, on daily bars.
 
 ## Your setup on every device
 

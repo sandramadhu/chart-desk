@@ -3044,10 +3044,9 @@ function sessionsBack(bars, k) {
 }
 const lastT = (bars) => (bars.length ? bars[bars.length - 1].time : 0);
 const RANGES = [
-  { id: '1D', tf: '5m', from: (b) => sessionsBack(b, 1) },
-  { id: '5D', tf: '15m', from: (b) => sessionsBack(b, 5) },
-  { id: '1M', tf: '1h', from: (b) => lastT(b) - 31 * DAY },
-  { id: '3M', tf: '4h', from: (b) => lastT(b) - 92 * DAY },
+  // daily bars from 1M up: EODHD's intraday prices aren't in the plan, so the intraday timeframes are hidden
+  { id: '1M', tf: 'D', from: (b) => lastT(b) - 31 * DAY },
+  { id: '3M', tf: 'D', from: (b) => lastT(b) - 92 * DAY },
   { id: '6M', tf: 'D', from: (b) => lastT(b) - 183 * DAY },
   { id: 'YTD', tf: 'D', from: (b) => Date.UTC(new Date(lastT(b) * 1000).getUTCFullYear(), 0, 1) / 1000 },
   { id: '1Y', tf: 'D', from: (b) => lastT(b) - 366 * DAY },
