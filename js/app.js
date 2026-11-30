@@ -1,6 +1,6 @@
 import { store } from './store.js';
 import { TIMEFRAMES, SampleProvider, EodhdProvider, ticker, normalizeCode } from './data.js';
-import { buildBars, sma, atr, tzOffset, localTz, splitAdjusted } from './bars.js';
+import { buildBars, sma, atr, tzOffset, localTz, splitAdjusted, zonedToUtc } from './bars.js';
 import { marketKind, marketStatus } from './market.js';
 import { Drawings, COLOR_KEYS, withAlpha } from './drawings.js';
 import { icon, hydrateIcons } from './icons.js';
@@ -637,6 +637,69 @@ function renderRsLegend(i) {
       : r ? `<span class="rs-chip ${cls}" title="${esc(title)}">${isPhone() ? 'Rating' : 'RS Rating'} <b>${r.rating}</b></span>` : `<span class="k" title="${esc(title)}">RS Rating —</span>`);
 }
 
+// ---------------------------------------------------------------- the bar's close, counted down under the last price
+/** When the current bar closes (seconds), for US stocks and coins; null when the market is shut or there's no clock. */
+function barCloseAt() {
+  const bars = state.bars;
+  if (!bars.length) return null;
+  const kind = marketKind(metaOf(state.code));
+  const tf = TIMEFRAMES[state.tf];
+  const now = Date.now() / 1000;
+  const last = bars[bars.length - 1];
+  // the next bar boundary after now (the last bar can be older than the current one: no trade in it yet)
+  const nextBoundary = (sec) => { let at = last.time + sec; if (at <= now) at += Math.ceil((now - at) / sec) * sec; return at; };
+  if (kind === 'crypto') {
+    if (tf.intraday) return nextBoundary(state.tf === '4h' ? 14400 : tf.sec);
+    const d = new Date(now * 1000);
+    if (state.tf === 'D') return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) / 1000;
+    if (state.tf === 'W') return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + ((8 - d.getUTCDay()) % 7 || 7)) / 1000;
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) / 1000;
+  }
+  if (kind !== 'us' || !marketStatus('us').open) return null;
+  const ny = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
+  const y = ny.getFullYear();
+  const m = ny.getMonth() + 1;
+  const close = (dd) => zonedToUtc(y, m, dd, 16, 0, 'America/New_York');
+  const todayClose = close(ny.getDate());
+  if (tf.intraday) return Math.min(nextBoundary(state.tf === '4h' ? 14400 : tf.sec), todayClose);
+  if (state.tf === 'D') return todayClose;
+  if (state.tf === 'W') return close(ny.getDate() + Math.max(0, 5 - ny.getDay()));
+  // the month's last weekday
+  const lastDay = new Date(Date.UTC(y, m, 0));
+  let dd = lastDay.getUTCDate();
+  const wd = lastDay.getUTCDay();
+  if (wd === 6) dd -= 1; else if (wd === 0) dd -= 2;
+  return close(dd);
+}
+function fmtLeft(s) {
+  s = Math.max(0, Math.round(s));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const mi = Math.floor((s % 3600) / 60);
+  const se = s % 60;
+  if (d) return `${d}d ${h}h`;
+  if (h >= 3) return `${h}h ${String(mi).padStart(2, '0')}m`;
+  const pad = (v) => String(v).padStart(2, '0');
+  return h ? `${h}:${pad(mi)}:${pad(se)}` : `${pad(mi)}:${pad(se)}`;
+}
+function renderBarClock() {
+  const el = $('#barClock');
+  const at = barCloseAt();
+  const last = state.bars[state.bars.length - 1];
+  const y = at && last ? candles.priceToCoordinate(last.close) : null;
+  if (!at || y == null || y < 0 || y > (chart.panes()[0]?.getHeight() || 0) - 20) { el.hidden = true; return; }
+  let w = 0;
+  try { w = chart.priceScale('right').width(); } catch { /* not laid out */ }
+  el.hidden = false;
+  el.textContent = fmtLeft(at - Date.now() / 1000);
+  el.style.top = `${Math.round(y + 11)}px`;
+  el.style.width = `${w}px`;
+  el.style.background = TH.text; // the last price's label colours
+  el.style.color = TH.surface;
+  el.title = `Time until this ${{ D: 'day', W: 'week', M: 'month' }[state.tf] || TIMEFRAMES[state.tf].label || 'bar'} closes`;
+}
+setInterval(() => { if (chart && document.visibilityState === 'visible') renderBarClock(); }, 1000);
+
 // ---------------------------------------------------------------- enhanced volume (after TraderLion's Enhanced Volume)
 const LIME = '#00E676';
 /**
@@ -793,11 +856,12 @@ async function loadDetails() {
 }
 function showMsg(text, kind) {
   const el = $('#chartMsg');
+  $('#chart').classList.toggle('swap', kind === 'loading'); // the old chart fades while the new one loads
   el.hidden = false;
   el.className = 'chart-msg ' + kind;
   el.textContent = text;
 }
-const hideMsg = () => { $('#chartMsg').hidden = true; };
+const hideMsg = () => { $('#chartMsg').hidden = true; $('#chart').classList.remove('swap'); };
 
 async function selectSymbol(code, { fromList = false } = {}) {
   if (!code) return;
@@ -1205,6 +1269,7 @@ async function loadBook({ fresh = false } = {}) {
   renderBookOverlay();
   updateLegend(null);
   $('#todayBtn').hidden = !state.book;
+  $('#heatBtn').hidden = false;
   if (todayOpen()) loadToday();
   if (activeList().readonly) pollQuotes(); else updateLiveCodes();
   bookTimer = setTimeout(loadBook, 10 * 60e3);
@@ -1753,6 +1818,7 @@ async function loadSparks(codes) {
 /** A 52 x 18 line of the last 20 closes (the latest price last), green if up over the span, red if down. */
 function sparkline(code, q) {
   const s = sparks.get(code);
+  if (s === undefined) return '<span class="wl-spark"><span class="sk sk-spark"></span></span>'; // still loading
   if (!s?.closes?.length) return '<span class="wl-spark"></span>';
   const c = [...s.closes];
   if (q && Number.isFinite(q.price)) {
@@ -1825,6 +1891,7 @@ async function loadIndexes() {
   }
   if (prov !== state.provider) return;
   state.indexLists = lists;
+  $('#heatBtn').hidden = !lists.length;
   renderWatchlist();
   if (activeList().id?.startsWith('index:')) pollQuotes();
   indexTimer = setTimeout(loadIndexes, 3 * 3600e3);
@@ -2285,6 +2352,7 @@ function renderToday() {
     const pick = [...moves.slice(0, 3), ...moves.slice(-3).reverse()].filter((r, i, a) => a.findIndex((x) => x.code === r.code) === i);
     h += `<div class="td-sec">Biggest moves in your books ${open ? 'today' : 'last session'}</div><div class="td-list">${pick.map((r) => `<button class="td-row" data-code="${esc(r.code)}">${avatar(r.code)}<span class="td-t"><b>${esc(ticker(r.code))}</b><small>${esc(metaOf(r.code).name || '')}</small></span><span class="td-v ${dirClass(r.q.changeP)}">${fmtPct(r.q.changeP)}<small>${fmtNum(r.q.price, precisionOf(r.code, r.q.price))}</small></span></button>`).join('')}</div>`;
   }
+  h += '<button class="td-link" data-heat>Sector heatmap <span>S&amp;P 500 and 400 by sector, coloured by the day\u2019s change or RS</span></button>';
   h += '<p class="td-note">Book returns start from each book’s cash before its first fill (today’s cash plus what its fills spent), compared with the same cash put into SPY at that day’s open.</p>';
   for (const t of targets) t.innerHTML = h;
 }
@@ -2306,12 +2374,161 @@ function bindToday() {
         document.dispatchEvent(new CustomEvent('chartdesk:open'));
         return;
       }
+      if (e.target.closest('[data-heat]')) { if ($('#todayDlg').open) $('#todayDlg').close(); openHeat(); return; }
       if (e.target.closest('[data-health]') && !$('#todayDlg').open) {
         renderHealthMenu();
         showMenu($('#healthMenu'), e.target.closest('[data-health]'));
       }
     });
   }
+}
+
+// ---------------------------------------------------------------- sector heatmap (S&P 500 and 400)
+const heat = { color: 'chg', universe: 'sp500' };
+Object.assign(heat, store.get('heat', {}));
+/** Squarified treemap: items [{ w }] into the rectangle, returning [{ item, x, y, w, h }]. */
+function squarify(items, x, y, w, h) {
+  const out = [];
+  const total = items.reduce((a, it) => a + it.w, 0);
+  if (!total || w <= 0 || h <= 0) return out;
+  const scale = (w * h) / total;
+  const rest = items.map((it) => ({ it, a: it.w * scale })).sort((p, q) => q.a - p.a);
+  let rx = x; let ry = y; let rw = w; let rh = h;
+  const worst = (row, side) => {
+    const s = row.reduce((a, r) => a + r.a, 0);
+    let mx = 0;
+    for (const r of row) mx = Math.max(mx, Math.max((side * side * r.a) / (s * s), (s * s) / (side * side * r.a)));
+    return mx;
+  };
+  while (rest.length) {
+    const side = Math.min(rw, rh);
+    const row = [rest.shift()];
+    while (rest.length && worst([...row, rest[0]], side) <= worst(row, side)) row.push(rest.shift());
+    const s = row.reduce((a, r) => a + r.a, 0);
+    if (rw >= rh) {
+      const cw = s / rh; let cy = ry;
+      for (const r of row) { const ch = r.a / cw; out.push({ item: r.it, x: rx, y: cy, w: cw, h: ch }); cy += ch; }
+      rx += cw; rw -= cw;
+    } else {
+      const ch = s / rw; let cx = rx;
+      for (const r of row) { const cw = r.a / ch; out.push({ item: r.it, x: cx, y: ry, w: cw, h: ch }); cx += cw; }
+      ry += ch; rh -= ch;
+    }
+  }
+  return out;
+}
+const mixHex = (a, b, t) => {
+  const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [x, y] = [p(a), p(b)];
+  return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * t)).join(',')})`;
+};
+const HEAT_UP = '#089981';
+const HEAT_DOWN = '#f23645';
+const HEAT_MID = '#4a515c';
+function heatColor(v) {
+  if (v == null || !Number.isFinite(v)) return '#5a616b';
+  if (heat.color === 'rs') return v >= 50 ? mixHex(HEAT_MID, HEAT_UP, Math.min(1, (v - 50) / 45)) : mixHex(HEAT_MID, HEAT_DOWN, Math.min(1, (50 - v) / 45));
+  const t = Math.min(1, Math.abs(v) / 3);
+  return mixHex(HEAT_MID, v >= 0 ? HEAT_UP : HEAT_DOWN, t);
+}
+/** A member's day change: today's quote while the market is open, otherwise the relay's last session. */
+function dayChange(code) {
+  const q = state.quotes.get(code);
+  if (q && Number.isFinite(q.changeP) && q.time && etDay(q.time) === etDay(Date.now() / 1000)) return q.changeP;
+  return rsScores?.stats?.[ticker(code)]?.[8] ?? (q && Number.isFinite(q.changeP) ? q.changeP : null);
+}
+function renderHeat() {
+  const box = $('#heat');
+  if (!box || !$('#heatDlg').open) return;
+  for (const b of $$('#heatDlg [data-hc]')) b.setAttribute('aria-pressed', String(b.dataset.hc === heat.color));
+  for (const b of $$('#heatDlg [data-hu]')) b.setAttribute('aria-pressed', String(b.dataset.hu === heat.universe));
+  const lists = state.indexLists.filter((l) => heat.universe === 'both' || l.id === 'index:' + heat.universe);
+  const codes = [...new Set(lists.flatMap((l) => l.codes))];
+  if (!codes.length || !rsScores?.stats) { box.innerHTML = '<div class="heat-empty">Loading the index members and their figures…</div>'; return; }
+  const W = box.clientWidth;
+  const Hh = box.clientHeight;
+  const bySector = new Map();
+  const capOf = (c) => rsScores.stats[ticker(c)]?.[9] || 0;
+  const caps = codes.map(capOf).filter((v) => v > 0).sort((a, b) => a - b);
+  const median = caps[caps.length >> 1] || 1;
+  for (const c of codes) {
+    const s = sectorOf[c] || 'Other';
+    if (!bySector.has(s)) bySector.set(s, []);
+    const v = heat.color === 'rs' ? rsRating(c, null)?.rating ?? null : dayChange(c);
+    bySector.get(s).push({ code: c, w: capOf(c) || median * 0.3, v });
+  }
+  const sectors = [...bySector.entries()].map(([name, items]) => {
+    const w = items.reduce((a, it) => a + it.w, 0);
+    const vals = items.filter((it) => it.v != null);
+    const avg = vals.length ? vals.reduce((a, it) => a + it.v * it.w, 0) / vals.reduce((a, it) => a + it.w, 0) : null;
+    return { name, items, w, avg };
+  });
+  const fmtV = (v) => (v == null ? '—' : heat.color === 'rs' ? String(Math.round(v)) : fmtPct(v));
+  let html = '';
+  for (const s of squarify(sectors, 0, 0, W, Hh)) {
+    const sec = s.item;
+    const head = s.h > 40 && s.w > 70 ? 18 : 0;
+    html += `<div class="heat-sec" style="left:${s.x}px;top:${s.y}px;width:${s.w}px;height:${s.h}px">`;
+    if (head) html += `<button class="heat-sh" data-sector="${esc(sec.name)}" title="Show ${esc(sec.name)} in the scanner">${esc(sec.name)} <b>${fmtV(sec.avg)}</b></button>`;
+    for (const t of squarify(sec.items, 0, head, s.w, s.h - head)) {
+      const it = t.item;
+      const tk = ticker(it.code);
+      const big = t.w > 34 && t.h > 20;
+      const fs = Math.max(9, Math.min(22, Math.sqrt(t.w * t.h) / 4.2));
+      const name = metaOf(it.code).name || tk;
+      const capM = capOf(it.code);
+      const cap = capM ? (capM >= 1e6 ? `$${(capM / 1e6).toFixed(2)}T` : capM >= 1e3 ? `$${(capM / 1e3).toFixed(1)}B` : `$${capM}M`) : '';
+      html += `<button class="heat-t" data-code="${esc(it.code)}" style="left:${t.x}px;top:${t.y}px;width:${t.w}px;height:${t.h}px;background:${heatColor(it.v)};font-size:${fs.toFixed(1)}px" title="${esc(`${tk} · ${name} · ${heat.color === 'rs' ? 'RS ' : ''}${fmtV(it.v)}${cap ? ' · ' + cap : ''}`)}">${big ? `<b>${esc(tk)}</b>${t.h > fs * 2.6 ? `<span>${fmtV(it.v)}</span>` : ''}` : ''}</button>`;
+    }
+    html += '</div>';
+  }
+  box.innerHTML = html;
+  const asOf = rsScores?.asOf ? fmtDate(rsScores.asOf) : '';
+  $('#heatNote').textContent = heat.color === 'rs'
+    ? `RS Rating, 1 to 99 (green leads, red lags), as of the close ${asOf}. Tiles sized by market value.`
+    : `${marketStatus('us').open ? 'Today’s change where a quote is fresh, otherwise the last session' : `Change in the last session (${asOf})`}. Tiles sized by market value; colour runs to ±3%.`;
+}
+function openHeat() {
+  const d = $('#heatDlg');
+  if (!d.open) d.showModal();
+  requestAnimationFrame(renderHeat);
+  if (!rsScores?.stats) loadRsScores().then(renderHeat);
+}
+function bindHeat() {
+  $('#heatBtn').addEventListener('click', openHeat);
+  $('#heatClose').addEventListener('click', () => $('#heatDlg').close());
+  $('#heatDlg').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) { e.currentTarget.close(); return; }
+    const hc = e.target.closest('[data-hc]');
+    const hu = e.target.closest('[data-hu]');
+    if (hc || hu) {
+      if (hc) heat.color = hc.dataset.hc; else heat.universe = hu.dataset.hu;
+      store.set('heat', heat);
+      renderHeat();
+      return;
+    }
+    const tile = e.target.closest('[data-code]');
+    if (tile) {
+      $('#heatDlg').close();
+      selectSymbol(tile.dataset.code);
+      document.dispatchEvent(new CustomEvent('chartdesk:open'));
+      return;
+    }
+    const sec = e.target.closest('[data-sector]');
+    if (sec) {
+      // the sector in the scanner: its index list, filtered to it
+      $('#heatDlg').close();
+      state.lists.active = heat.universe === 'sp400' ? 'index:sp400' : 'index:sp500';
+      saveLists();
+      state.scan.sector = sec.dataset.sector;
+      store.set('scan', state.scan);
+      $('#wlRows').scrollTop = 0;
+      renderWatchlist();
+      pollQuotes();
+      document.dispatchEvent(new CustomEvent('chartdesk:list'));
+    }
+  });
+  window.addEventListener('resize', () => { if ($('#heatDlg').open) renderHeat(); });
 }
 
 // ---------------------------------------------------------------- watchlists
@@ -2435,7 +2652,7 @@ function renderWatchlist() {
     return `<div class="wl-row${code === state.code ? ' sel' : ''}${flash}${note?.dim ? ' dim' : ''}" role="option" aria-selected="${code === state.code}" data-code="${esc(code)}" tabindex="-1" title="${esc(note?.title || metaOf(code).name)}">
       <span class="wl-sym">${avatar(code)}<span class="wl-tk">${esc(ticker(code))}</span>${note?.badge ? `<span class="wl-badge${note.badgeClass ? ' ' + note.badgeClass : ''}">${esc(note.badge)}</span>` : ''}${earningsBadge(code)}${boBadge(code)}<i class="mkt-dot ${st.open ? 'open' : ''}${isLive(code) ? ' live' : ''}" title="${isLive(code) ? 'Live' : st.open ? 'Market open' : 'Market closed'}"></i></span>
       ${state.scan.view === 'scan' ? scanCells(code) : `${sparkline(code, q)}
-      <span class="num last">${q ? fmtNum(q.price, p) : '—'}${dayRange(q)}</span>
+      <span class="num last">${q ? `<span class="tick${flash ? (flash.includes('up') ? ' up' : ' down') : ''}">${fmtNum(q.price, p)}</span>` : '<span class="sk sk-num"></span>'}${dayRange(q)}</span>
       <span class="num chgp ${dirClass(q?.change)}" title="${q && Number.isFinite(q.change) ? esc(fmtSigned(q.change, p)) : ''}">${q ? fmtPct(q.changeP) : ''}</span>`}
       ${rsCell(code)}
       ${list.readonly ? '' : `<button class="wl-x" data-remove="${esc(code)}" title="Remove ${esc(ticker(code))} from ${esc(list.name)}" aria-label="Remove ${esc(ticker(code))}">${icon('x', 14)}</button>`}
@@ -3046,6 +3263,7 @@ function bindUI() {
   bindScanBar();
   bindPager();
   bindToday();
+  bindHeat();
   $('#mktHealth').addEventListener('click', (e) => {
     if (openMenu?.anchor === e.currentTarget) { closeMenu(); return; }
     renderHealthMenu();

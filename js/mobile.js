@@ -14,6 +14,7 @@ const ICON = {
   list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/>',
   details: '<rect x="4" y="3.5" width="16" height="17" rx="3"/><path d="M8 8.5h8M8 12h8M8 15.5h5"/>',
   today: '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8.5 3v4M15.5 3v4"/><path d="m9 15 2 2 4-4"/>',
+  heat: '<rect x="3.5" y="4" width="17" height="16" rx="2.5"/><path d="M11 4v16M11 12h9.5M15.5 12v8"/>',
   more: '<circle cx="5.5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="18.5" cy="12" r="1.5" fill="currentColor"/>',
   pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
   hline: '<path d="M3 12h18"/><circle cx="12" cy="12" r="2.2"/>',
@@ -104,6 +105,7 @@ function openMore() {
   sheet('More', [
     { icon: 'compare', label: $('#cmpBtn')?.textContent?.trim() ? `Compare ${$('#cmpBtn').textContent.trim()}` : 'Compare with SPY', on: cmpOn, run: () => press('#cmpBtn') },
     { icon: 'theme', label: themeTitle.replace('Theme: ', 'Theme: '), sub: 'Tap to switch: system, light, dark', run: () => { press('#themeBtn'); setTimeout(openMore, 240); } },
+    { icon: 'heat', label: 'Sector heatmap', sub: 'S&P 500 and 400 by sector: change or RS', run: () => $('#heatBtn')?.click() },
     { icon: 'gear', label: 'Settings', sub: 'Data, live prices, averages, volume, RS', run: () => press('#settingsBtn') },
     ...(!isStandalone() ? [{ icon: 'share', label: 'Install on this iPhone', sub: 'Share, then Add to Home Screen', run: showInstallHelp }] : []),
   ]);
@@ -176,6 +178,7 @@ export function initMobile(h = {}) {
 
   // a stock tapped on the Today screen opens its chart
   document.addEventListener('chartdesk:open', () => { if (window.matchMedia(PHONE).matches) setTab('chart'); });
+  document.addEventListener('chartdesk:list', () => { if (window.matchMedia(PHONE).matches) setTab('list'); });
   // a row tapped in the list, or a symbol picked in search, opens its chart
   $('#wlRows')?.addEventListener('click', (e) => {
     if (!window.matchMedia(PHONE).matches || e.target.closest('[data-remove]')) return;

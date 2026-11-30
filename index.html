@@ -15,6 +15,22 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Chart Desk">
+<style>html{background:#fff}@media (prefers-color-scheme:dark){html{background:#0f1318}}</style>
+<!-- iPhone launch screens, light and dark, one per screen size -->
+<link rel="apple-touch-startup-image" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="icons/launch/1320x2868-light.png">
+<link rel="apple-touch-startup-image" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="icons/launch/1320x2868-dark.png">
+<link rel="apple-touch-startup-image" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="icons/launch/1206x2622-light.png">
+<link rel="apple-touch-startup-image" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="icons/launch/1206x2622-dark.png">
+<link rel="apple-touch-startup-image" media="(device-width: 420px) and (device-height: 912px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="icons/launch/1260x2736-light.png">
+<link rel="apple-touch-startup-image" media="(device-width: 420px) and (device-height: 912px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="icons/launch/1260x2736-dark.png">
+<link rel="apple-touch-startup-image" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="icons/launch/1290x2796-light.png">
+<link rel="apple-touch-startup-image" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="icons/launch/1290x2796-dark.png">
+<link rel="apple-touch-startup-image" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="icons/launch/1179x2556-light.png">
+<link rel="apple-touch-startup-image" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="icons/launch/1179x2556-dark.png">
+<link rel="apple-touch-startup-image" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="icons/launch/1170x2532-light.png">
+<link rel="apple-touch-startup-image" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="icons/launch/1170x2532-dark.png">
+<link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait) and (prefers-color-scheme: light)" href="icons/launch/750x1334-light.png">
+<link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait) and (prefers-color-scheme: dark)" href="icons/launch/750x1334-dark.png">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="css/mobile.css">
 </head>
@@ -36,6 +52,7 @@
     <button class="btn cmp-btn" id="cmpBtn" aria-pressed="false">vs SPY</button>
     <button class="btn icon" id="undoBtn" title="Undo drawing change (Ctrl+Z)" data-icon="undo"></button>
     <div class="grow"></div>
+    <button class="btn today-btn" id="heatBtn" hidden title="Sector heatmap of the S&amp;P 500 and 400">Heatmap</button>
     <button class="btn today-btn" id="todayBtn" hidden>Today</button>
     <button class="mkt-health" id="mktHealth" aria-haspopup="true" aria-expanded="false" hidden></button>
     <div class="top-actions">
@@ -72,6 +89,7 @@
         <div class="lg-cmp" id="lgCmp" hidden></div>
       </div>
       <div class="vol-legend" id="volLegend"></div>
+      <div class="bar-clock" id="barClock" hidden></div>
       <div class="vol-legend rs-legend" id="rsLegend" hidden></div>
       <div class="pager" id="pager" hidden><button data-step="-1" aria-label="Previous in the list">&lsaquo;</button><span id="pagerTxt"></span><button data-step="1" aria-label="Next in the list">&rsaquo;</button></div>
       <div class="sel-bar" id="selBar" hidden></div>
@@ -131,6 +149,17 @@
 <div class="menu" id="listMenu" role="menu" hidden></div>
 <div class="menu" id="clearMenu" hidden></div>
 <div class="menu mh-menu" id="healthMenu" hidden></div>
+<dialog id="heatDlg" class="dlg dlg-heat" aria-labelledby="heatTitle">
+  <div class="heat-top">
+    <h2 id="heatTitle">Sectors</h2>
+    <div class="seg-mini" role="group" aria-label="Colour by"><button data-hc="chg">Change</button><button data-hc="rs">RS</button></div>
+    <div class="seg-mini" role="group" aria-label="Index"><button data-hu="sp500">S&amp;P 500</button><button data-hu="sp400">S&amp;P 400</button><button data-hu="both">Both</button></div>
+    <span class="grow"></span>
+    <button class="btn icon" id="heatClose" title="Close" data-icon="x"></button>
+  </div>
+  <div class="heat" id="heat"></div>
+  <p class="heat-note" id="heatNote"></p>
+</dialog>
 <dialog id="todayDlg" class="dlg dlg-today" aria-labelledby="todayTitle">
   <div class="s-head"><h2 id="todayTitle">Today</h2><button class="btn icon" id="todayClose" title="Close" data-icon="x"></button></div>
   <div class="today-body" id="todayBody"></div>
