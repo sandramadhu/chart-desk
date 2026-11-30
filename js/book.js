@@ -65,11 +65,15 @@ export function parseBooks(data) {
           const shares = e.shares * f;
           const price = e.price / f;
           const before = L.shares;
+          // A leftover from rounding in the ledger after a sale is no position: a buy onto one under 2% of the shares
+          // bought (or under $5) opens a new position, and a sale leaving under 1% of the position (or $5) closes it.
+          const leftover = e.side === 'buy' ? before < shares * 0.02 || before * price < 5 : false;
+          const rest = before - shares;
           const act = e.side === 'buy'
-            ? (before > 1e-9 ? 'add' : 'buy')
-            : (before - shares > 1e-6 * f ? 'trim' : 'sell');
+            ? (before > 1e-9 && !leftover ? 'add' : 'buy')
+            : (rest > 1e-6 * f && rest >= before * 0.01 && rest * price >= 5 ? 'trim' : 'sell');
           if (e.side === 'buy') {
-            if (L.shares <= 1e-9) { L.shares = 0; L.cost = 0; L.since = t; }
+            if (L.shares <= 1e-9 || leftover) { L.shares = 0; L.cost = 0; L.since = t; }
             L.shares += shares;
             L.cost += shares * price;
             L.raw += e.shares;
