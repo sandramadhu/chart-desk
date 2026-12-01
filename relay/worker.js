@@ -1053,10 +1053,56 @@ async function alpacaBars(env, ctx, cors, url) {
     token = j.next_page_token;
     if (!token) break;
   }
+  await iexTail(env, sym, rows);
   const body = new Response(JSON.stringify(rows), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=120' } });
   ctx.waitUntil(cache.put(key, body.clone()));
   for (const [k, v] of Object.entries(cors)) body.headers.set(k, v);
   return body;
+}
+
+/**
+ * The free SIP bars stop 15 minutes back, so the newest bars come from IEX, which is free and real time: their open,
+ * high, low and close as they are (IEX's prices track the whole market's closely), and their volume scaled up by how
+ * much more the whole market traded than IEX over the last day's shared bars. The bar SIP has only part of takes the
+ * IEX bar's later high, low and close. Bars from IEX carry a 7th field, 1.
+ */
+async function iexTail(env, sym, rows) {
+  if (!rows.length) return;
+  const u = new URL('https://data.alpaca.markets/v2/stocks/bars');
+  u.searchParams.set('symbols', sym);
+  u.searchParams.set('timeframe', '15Min');
+  u.searchParams.set('start', new Date(Date.now() - 2 * 86400e3).toISOString());
+  u.searchParams.set('feed', 'iex');
+  u.searchParams.set('adjustment', 'split');
+  u.searchParams.set('limit', '1000');
+  let iex;
+  try {
+    const r = await fetch(u.toString(), { headers: { 'APCA-API-KEY-ID': env.ALPACA_KEY_ID, 'APCA-API-SECRET-KEY': env.ALPACA_SECRET_KEY, Accept: 'application/json' } });
+    if (!r.ok) return;
+    iex = ((await r.json()).bars?.[sym] || []).map((b) => [Math.floor(Date.parse(b.t) / 1000), b.o, b.h, b.l, b.c, b.v]);
+  } catch { return; }
+  if (!iex.length) return;
+  const sip = new Map(rows.map((r) => [r[0], r]));
+  const lastT = rows[rows.length - 1][0];
+  let sv = 0;
+  let iv = 0;
+  for (const b of iex) {
+    const s = sip.get(b[0]);
+    if (s && b[0] < lastT) { sv += s[5]; iv += b[5]; }
+  }
+  const scale = iv > 0 && sv > iv ? sv / iv : 1;
+  for (const b of iex) {
+    if (b[0] < lastT) continue;
+    if (b[0] === lastT) {
+      const s = rows[rows.length - 1];
+      s[2] = Math.max(s[2], b[2]);
+      s[3] = Math.min(s[3], b[3]);
+      s[4] = b[4];
+      s[5] = Math.max(s[5], Math.round(b[5] * scale));
+      continue;
+    }
+    rows.push([b[0], b[1], b[2], b[3], b[4], Math.round(b[5] * scale), 1]);
+  }
 }
 
 // ---------------------------------------------------------------- the usage meter
