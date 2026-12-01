@@ -1267,7 +1267,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 42;
+const APP_VERSION = 43;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -1712,7 +1712,8 @@ function redrawLastBar() {
   }
   [ma1, ma2].forEach((s, j) => {
     const v = state.maVals[j][n - 1];
-    if (v != null && !state.maHidden[j]) s.update({ time, value: v });
+    // none on the 15-minute chart: a lone average point there stretched the price scale and squashed the candles
+    if (v != null && !state.maHidden[j] && !tf.intraday) s.update({ time, value: v });
   });
   drawings.refresh();
   if (!state.hovering) updateLegend(null);
