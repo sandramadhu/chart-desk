@@ -223,8 +223,13 @@ function createChart() {
     sizeRaf = setTimeout(() => { if (Math.abs(host.clientHeight - paneH) > 1) sizePanes(); else fitLegend(); }, 60);
     positionVolLegend();
     if (state.resetPending && host.clientWidth) requestAnimationFrame(() => { if (state.resetPending) resetChart(); });
+    // the chart changed width before you touched it (the page still laying out): open on the set view again
+    else if (state.viewAuto && state.bars.length && host.clientWidth !== viewW) { viewW = host.clientWidth; requestAnimationFrame(() => { if (state.viewAuto) applyVisibleRange(); }); }
   }).observe(host);
+  // a drag, scroll or pinch on the chart: the view is yours from then on
+  for (const ev of ['pointerdown', 'wheel', 'touchstart']) host.addEventListener(ev, () => { state.viewAuto = false; }, { passive: true, capture: true });
 }
+let viewW = 0; // the chart's width when the view was last set
 const isPhone = () => window.matchMedia('(max-width: 640px)').matches;
 let paneH = 0; // the chart's height when the panes were last sized
 function sizePanes() {
@@ -408,6 +413,8 @@ function resetPriceScale() {
   try { rsLine?.priceScale().applyOptions({ autoScale: true }); } catch { /* no RS pane */ }
 }
 function applyVisibleRange() {
+  state.viewAuto = true;
+  viewW = $('#chart').clientWidth;
   const bars = state.bars;
   const n = bars.length;
   const ts = chart.timeScale();
@@ -1247,7 +1254,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 35;
+const APP_VERSION = 36;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2209,6 +2216,7 @@ async function loadEarnings() {
   }
   state.earnings = next;
   state.earningsPast = past;
+  if (state.viewAuto && state.bars.length && !TIMEFRAMES[state.tf].intraday) applyVisibleRange(); // room for the date
   state.earningsReady = true;
   if (ok) earningsAt = Date.now();
   renderWatchlist();
