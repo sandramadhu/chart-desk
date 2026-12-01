@@ -437,6 +437,15 @@ function applyVisibleRange() {
     const e = !TIMEFRAMES[state.tf].intraday ? state.earnings.get(state.code) : null;
     const ahead = e && drawings ? drawings.timeToLogical(Date.parse(`${e.date}T00:00:00Z`) / 1000) - (n - 1) : NaN;
     if (ahead > 0 && ahead <= (phone ? 14 : 20)) gap = Math.max(gap, Math.ceil(ahead + 1.5));
+    if (phone && tf.src === '15a' && n) {
+      // the phone's 15-minute chart: the latest trading day alone, from its first bar (pre-market with EXT) to the
+      // newest, so the price scale fits just today's candles and they fill the width (8 hours' room at least)
+      const day = etDay(bars[n - 1].time);
+      let i0 = n - 1;
+      while (i0 > 0 && etDay(bars[i0 - 1].time) === day) i0--;
+      ts.setVisibleLogicalRange({ from: i0 - 0.5, to: Math.max(n + 1.5, i0 + 31.5) });
+      return;
+    }
     ts.setVisibleLogicalRange({ from: n - count - 0.5, to: n - 1 + gap });
   } else {
     const count = Math.max(40, Math.min(220, Math.round(ts.width() / 7)));
@@ -1258,7 +1267,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 41;
+const APP_VERSION = 42;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
