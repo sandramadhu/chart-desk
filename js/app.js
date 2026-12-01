@@ -1254,7 +1254,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 37;
+const APP_VERSION = 38;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2444,6 +2444,8 @@ function sharesOut(sec) {
   // the cover page's count, unless it's far older than the quarters (it stopped being filed)
   const useCover = cover && (!basic || Date.parse(cover.end) > Date.parse(basic.end) - 300 * 864e5);
   const x = useCover ? cover : basic;
+  // a count over 15 months old is another company's (GOOG's symbol finds the old Google Inc. at the SEC): none
+  if (x && Date.now() - Date.parse(x.end) > 456 * 864e5) return null;
   return x ? { n: x.val, end: x.end, form: x.form || '', basic: !useCover } : null;
 }
 /** Market cap for the listing line: "Market cap $1.45T mega", from the filed shares and the price now. */
