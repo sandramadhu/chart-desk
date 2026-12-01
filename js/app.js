@@ -427,8 +427,12 @@ function applyVisibleRange() {
     // Studio: the same span of time on every chart (at least 4 px a bar), the newest bar a set distance from the axis
     // On the phone: a shorter span (3 months, 1 year, 5 years) at least 5 px a bar, so the recent candles read
     const phone = isPhone();
-    const count = Math.max(30, Math.min((phone ? FRAME_PHONE : FRAME)[state.tf], Math.round(ts.width() / (phone ? 5 : 4))));
-    let gap = Math.max(3, Math.round(count * 0.05));
+    const tf = TIMEFRAMES[state.tf];
+    // the 15-minute chart: one trading day, as on TradingView (64 bars from 4 am to 8 pm ET, or 26 for the regular
+    // session alone), on the phone too
+    const count = tf.src === '15a' ? (tf.rth ? 26 : 64)
+      : Math.max(30, Math.min((phone ? FRAME_PHONE : FRAME)[state.tf], Math.round(ts.width() / (phone ? 5 : 4))));
+    let gap = tf.src === '15a' ? Math.round(count * 0.12) : Math.max(3, Math.round(count * 0.05));
     // room on the right for the next earnings date when it's close (14 bars on the phone, 20 on the desktop)
     const e = !TIMEFRAMES[state.tf].intraday ? state.earnings.get(state.code) : null;
     const ahead = e && drawings ? drawings.timeToLogical(Date.parse(`${e.date}T00:00:00Z`) / 1000) - (n - 1) : NaN;
@@ -439,8 +443,8 @@ function applyVisibleRange() {
     ts.setVisibleLogicalRange({ from: n - count, to: n + 6 });
   }
 }
-const FRAME = { D: 70, W: 70, M: 70, '15m': 160 }; // the same candle width: 3½ months, 16 months, 6 years; 2 or 3 days of 15 minutes
-const FRAME_PHONE = { D: 34, W: 34, M: 34, '15m': 64 }; // the same candle width: 7 weeks, 8 months, 3 years; a day and a bit
+const FRAME = { D: 70, W: 70, M: 70, '15m': 64 }; // the same candle width: 3½ months, 16 months, 6 years; one day of 15 minutes
+const FRAME_PHONE = { D: 34, W: 34, M: 34, '15m': 64 }; // the same candle width: 7 weeks, 8 months, 3 years; one day
 
 // ---------------------------------------------------------------- legend
 /** The price against a book's average cost, for the legend: +3.10% (green above the cost, red below). */
@@ -1254,7 +1258,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 39;
+const APP_VERSION = 40;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
