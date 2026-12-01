@@ -507,10 +507,19 @@ function bindPhoneSheet() {
 let heroLast = { code: null, price: null, timer: 0 };
 /** Studio: the latest price, large, with the day's change. */
 function renderHero() {
-  // the 15-minute chart: the day's price and change, as on the daily chart (the bars' own change is 15 minutes')
-  const bars = TIMEFRAMES[state.tf].intraday && state.daily?.length > 1 ? state.daily : state.bars;
-  const b = bars[bars.length - 1];
-  const pv = bars[bars.length - 2] || b;
+  // every timeframe: the price and its change from the previous day's close, as on the daily chart (a weekly or
+  // monthly bar's own change runs from last week's or last month's close; a 15-minute bar's from 15 minutes ago)
+  const d = state.daily;
+  const raw = state.curDaily;
+  const own = state.bars[state.bars.length - 1];
+  let b = own;
+  let pv = state.bars[state.bars.length - 2] || own;
+  if (d?.length > 1 && raw?.length) {
+    // the daily rows take every quote and trade at once; the built daily bars can be a day behind them
+    const today = raw[raw.length - 1];
+    pv = d[d.length - 1].time < today.time ? d[d.length - 1] : d[d.length - 2];
+    b = TIMEFRAMES[state.tf].intraday ? today : own; // the 15-minute bars run into after hours
+  }
   const p = precisionOf(state.code, b.close);
   const chg = b.close - pv.close;
   const el = $('#lgHero');
@@ -1192,6 +1201,7 @@ async function loadDetails() {
     state.daily = [];
   }
   renderDetails();
+  if (studio() && state.bars.length && state.barsCode === code && !state.hovering) renderHero(); // the day's change, now it's known
   renderBookOverlay();
   if (maMode() === 'weekly-line' && state.bars.length) setBars(state.bars, { keepRange: true });
 }
@@ -1233,7 +1243,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 31;
+const APP_VERSION = 32;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
