@@ -1046,6 +1046,13 @@ function volumeColor(b, v) {
 }
 /** Daily and weekly charts: high-volume bars labelled with the volume and % above average, HV, and an arrow on low-volume bars. */
 let volSpacing = 0;
+/** The daily or weekly bar is still trading: today's session (or this week's) hasn't closed yet. */
+function barOpen(b) {
+  const us = marketKind(metaOf(state.code)) === 'us';
+  let start = b.time;
+  if (state.tf === 'W') { const day = Math.floor(b.time / 86400); start = (day - ((new Date(b.time * 1000).getUTCDay() + 6) % 7) + 4) * 86400; } // its Friday
+  return Date.now() / 1000 < start + (us ? 21 * 3600 : 86400); // 4 pm ET is 9 pm UTC at the latest
+}
 function drawVolumeMarks(times, vma) {
   if (!volMarks) return;
   const daily = state.tf === 'D' || state.tf === 'W';
@@ -1075,7 +1082,7 @@ function drawVolumeMarks(times, vma) {
       if (studio() && !v.hv) return; // Studio: only the year's biggest, as HV (the figures show while pointing)
       const text = studio() ? 'HV' : `${v.hv ? 'HV ' : ''}${fmtVol(b.volume)}${pct != null && pct > 0 ? ` +${pct}%` : ''}`;
       list.push({ time: times[i], position: 'aboveBar', shape: 'circle', size: 0, color: studio() ? TH.faint : v.kind === 'highUp' ? TH.up : TH.muted, text });
-    } else if (v.kind === 'low') {
+    } else if (v.kind === 'low' && !(i === state.bars.length - 1 && barOpen(b))) { // not while the bar is still filling
       list.push({ time: times[i], position: 'aboveBar', shape: 'arrowDown', size: 0.6, color: TH.faint });
     }
   });
@@ -1267,7 +1274,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 44;
+const APP_VERSION = 45;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone

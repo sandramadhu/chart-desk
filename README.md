@@ -20,7 +20,7 @@ the chart), loaded from jsDelivr. Text uses TradingView's font stack: SF Pro on 
 - **Volume.** After TraderLion's Enhanced Volume: bars at least 1.5x their 50-bar average are drawn solid, and lime
   when the bar closed in the upper half of its range; bars at most 0.5x the average are faint. On daily and weekly
   charts, high-volume bars are labelled with the volume and its % above average, `HV` marks the highest volume in a
-  year (252 days, 52 weeks), and low-volume bars get a small down arrow. Thresholds, the average and the labels are in
+  year (252 days, 52 weeks), and low-volume bars get a small down arrow (not the day's or week's bar while it's still trading). Thresholds, the average and the labels are in
   Settings.
 - **RS line and RS Rating** (after Fred6724's *RS Rating*), in a pane below the volume: the close over SPY's
   (x 100), with a blue dot where it makes a 52-week high (52 weeks on weekly charts). Its level means nothing, only
