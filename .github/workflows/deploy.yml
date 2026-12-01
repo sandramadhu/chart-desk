@@ -40,6 +40,7 @@ jobs:
       BOOK_GITHUB_TOKEN: ${{ secrets.BOOK_GITHUB_TOKEN }}
       ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
       ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+      SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
       BOOK_REPO: ${{ vars.BOOK_REPO || format('{0}/signal-generator', github.repository_owner) }}
     steps:
       - name: Check the secrets are set
@@ -73,6 +74,11 @@ jobs:
             printf '%s' "$ALPACA_SECRET_KEY" | npx --yes wrangler@4.158.0 secret put ALPACA_SECRET_KEY
           else
             echo "::notice::No ALPACA_KEY_ID / ALPACA_SECRET_KEY secrets: no 15-minute chart."
+          fi
+          if [ -n "$SEC_CONTACT" ]; then
+            printf '%s' "$SEC_CONTACT" | npx --yes wrangler@4.158.0 secret put SEC_CONTACT
+          else
+            echo "::notice::No SEC_CONTACT secret: market caps of companies with share classes are estimates."
           fi
           if [ -n "$BOOK_GITHUB_TOKEN" ]; then
             printf '%s' "$BOOK_GITHUB_TOKEN" | npx --yes wrangler@4.158.0 secret put BOOK_GITHUB_TOKEN

@@ -19,6 +19,7 @@ const env = {
   ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS || '',
   ALPACA_KEY_ID: process.env.ALPACA_KEY_ID || '',
   ALPACA_SECRET_KEY: process.env.ALPACA_SECRET_KEY || '',
+  SEC_CONTACT: process.env.SEC_CONTACT || '',
 };
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' };
 

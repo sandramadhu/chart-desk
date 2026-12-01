@@ -1254,7 +1254,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 38;
+const APP_VERSION = 39;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2439,6 +2439,8 @@ function sharesOut(sec) {
     u.sort((a, b) => b.end.localeCompare(a.end) || String(b.filed).localeCompare(String(a.filed)));
     return u[0] || null;
   };
+  // every class from the latest filing's cover page, when the relay could read it
+  if (sec.cover?.n > 0) return { n: sec.cover.n, end: sec.cover.date, form: sec.cover.form || '', basic: false, classes: true };
   const cover = pick(sec.shares, false);
   const basic = pick(sec.sharesBasic, true);
   // the cover page's count, unless it's far older than the quarters (it stopped being filed)
@@ -2454,7 +2456,7 @@ function capHtml(code, price) {
   if (!s || !Number.isFinite(price) || price <= 0 || Date.now() - Date.parse(s.end) > 456 * 864e5) return '';
   const cap = s.n * price;
   const size = cap >= 200e9 ? 'mega' : cap >= 10e9 ? 'large' : cap >= 2e9 ? 'mid' : cap >= 300e6 ? 'small' : 'micro';
-  const why = `${fmtBig(s.n)} shares ${s.basic ? '(average basic shares, quarter to ' : '(as of '}${fmtDay(s.end)}${s.form ? `, ${s.form}` : ''}) \u00d7 the price`;
+  const why = `${fmtBig(s.n)} shares ${s.basic ? '(average basic shares, quarter to ' : s.classes ? '(every class, the cover of the ' : '(as of '}${s.classes ? `${s.form} filed ${fmtDay(s.end)}` : `${fmtDay(s.end)}${s.form ? `, ${s.form}` : ''}`}) \u00d7 the price`;
   return ` \u00b7 <span class="dt-cap" title="${esc(why)}">Market cap <b>` + '$' + `${fmtBig(cap)}</b> <small>${size}</small></span>`;
 }
 /** EPS and sales by quarter with growth against a year before, newest first; ▲ where growth sped up. */

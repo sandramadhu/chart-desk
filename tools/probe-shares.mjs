@@ -16,7 +16,7 @@ for (const s of ['SNAP', 'GOOGL', 'GOOG', 'AAPL', 'NVDA', 'BRK.B', 'META', 'SNDK
       const j = await r.json();
       const last = (c) => (c?.units?.shares || []).slice(-1)[0];
       const a = last(j.shares); const b = last(j.sharesBasic);
-      sec = `cover ${a ? `${(a.val / 1e6).toFixed(0)}M ${a.end}` : 'none'}, basic ${b ? `${(b.val / 1e6).toFixed(0)}M ${b.end}` : 'none'}${j.error ? ` (${j.error})` : ''}`;
+      sec = `${j.cover ? `every class ${(j.cover.n / 1e6).toFixed(0)}M (${j.cover.form} filed ${j.cover.date}), ` : 'no class counts, '}cover ${a ? `${(a.val / 1e6).toFixed(0)}M ${a.end}` : 'none'}, basic ${b ? `${(b.val / 1e6).toFixed(0)}M ${b.end}` : 'none'}${j.error ? ` (${j.error})` : ''}`;
     } catch (e) { sec = 'failed'; }
   }
   console.log(`${s.padEnd(6)} Finnhub: ${fh} | SEC: ${sec}`);

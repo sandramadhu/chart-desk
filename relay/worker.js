@@ -17,6 +17,8 @@
 //   PREFS            Durable Object binding (wrangler.toml): your settings, watchlists and drawings, for every device
 //   USAGE            Durable Object binding (wrangler.toml): the meter of EODHD calls, by day, hour, device and reason
 //   ALPACA_KEY_ID, ALPACA_SECRET_KEY  secrets, optional: Alpaca's free market data, for the 15-minute chart
+//   SEC_CONTACT     secret, optional: the email the SEC asks of automated readers of its filing archive; with it the
+//                   market cap adds up every share class from the latest 10-Q or 10-K's cover page
 
 const ROUTES = [/^\/api\/eod\/[^/]+$/, /^\/api\/intraday\/[^/]+$/, /^\/api\/real-time\/[^/]+$/, /^\/api\/search\/[^/]+$/,
   /^\/api\/calendar\/earnings$/, /^\/api\/fundamentals\/[^/]+$/];
@@ -471,7 +473,7 @@ async function results(env, ctx, cors, url) {
   const symbol = (url.searchParams.get('symbol') || '').toUpperCase();
   if (!/^[A-Z0-9.\-]{1,12}$/.test(symbol)) return json({ error: 'Give a symbol.' }, 400, cors);
   const cache = typeof caches !== 'undefined' ? caches.default : null;
-  const cacheKey = new Request(`https://relay.cache/results2/${symbol}`);
+  const cacheKey = new Request(`https://relay.cache/results3/${symbol}`);
   if (cache) {
     const hit = await cache.match(cacheKey);
     if (hit) {
@@ -512,12 +514,44 @@ async function results(env, ctx, cors, url) {
   ]);
   if (!submissions) return json({ error: "The SEC didn't answer. Try again in a minute." }, 502, cors);
   const raw = (t) => (t && /^\s*{/.test(t) ? t : 'null');
+  const cover = await coverShares(env, cik, submissions);
   const body = `{"symbol":${JSON.stringify(symbol)},"cik":${JSON.stringify(cik)},"submissions":${raw(submissions)},`
-    + `"eps":${raw(eps)},"shares":${raw(shares)},"sharesBasic":${raw(sharesBasic)},"revenue":[${revs.map(raw).join(',')}]}`;
+    + `"eps":${raw(eps)},"shares":${raw(shares)},"sharesBasic":${raw(sharesBasic)},"cover":${JSON.stringify(cover)},`
+    + `"revenue":[${revs.map(raw).join(',')}]}`;
   const out = new Response(body, { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=43200' } });
   if (cache) ctx?.waitUntil?.(cache.put(cacheKey, out.clone()));
   for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
   return out;
+}
+
+/**
+ * Every share class outstanding, from the cover page of the latest 10-Q or 10-K (its R1 page in the SEC's archive):
+ * SNAP's or GOOGL's classes A, B and C are only there. The archive asks automated readers for a contact email:
+ * without SEC_CONTACT this is skipped (the page then uses the average basic shares). { n, date, form } or null.
+ */
+async function coverShares(env, cik, submissionsText) {
+  if (!env.SEC_CONTACT) return null;
+  try {
+    const r = JSON.parse(submissionsText).filings?.recent;
+    const i = (r?.form || []).findIndex((f) => f === '10-Q' || f === '10-K');
+    if (i < 0) return null;
+    const accn = r.accessionNumber[i].replace(/-/g, '');
+    const res = await fetch(`https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${accn}/R1.htm`,
+      { headers: { 'User-Agent': `Chart Desk ${env.SEC_CONTACT}` } });
+    if (!res.ok) return null;
+    const html = await res.text();
+    if (!/Cover|Document and Entity/i.test(html.slice(0, 4000))) return null;
+    let n = 0;
+    for (const row of html.split(/<tr/i).slice(1)) {
+      if (!/Entity Common Stock,? Shares Outstanding/i.test(row)) continue;
+      const v = row.match(/class="nump"[^>]*>\s*([\d,]+)/i);
+      if (v) n += Number(v[1].replace(/,/g, ''));
+    }
+    const date = (html.match(/(\w{3}\. \d{1,2}, \d{4})/g) || []).pop() || r.reportDate[i];
+    return n > 0 ? { n, date: r.filingDate[i], asOf: date, form: r.form[i] } : null;
+  } catch {
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------- one shared Finnhub connection
