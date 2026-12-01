@@ -473,7 +473,7 @@ async function results(env, ctx, cors, url) {
   const symbol = (url.searchParams.get('symbol') || '').toUpperCase();
   if (!/^[A-Z0-9.\-]{1,12}$/.test(symbol)) return json({ error: 'Give a symbol.' }, 400, cors);
   const cache = typeof caches !== 'undefined' ? caches.default : null;
-  const cacheKey = new Request(`https://relay.cache/results3/${symbol}`);
+  const cacheKey = new Request(`https://relay.cache/results4/${symbol}`);
   if (cache) {
     const hit = await cache.match(cacheKey);
     if (hit) {
@@ -541,11 +541,14 @@ async function coverShares(env, cik, submissionsText) {
     if (!res.ok) return null;
     const html = await res.text();
     if (!/Cover|Document and Entity/i.test(html.slice(0, 4000))) return null;
+    // the page's header gives the unit: "shares in Thousands" or "in Millions"
+    const unit = html.match(/shares in (Thousands|Millions|Billions)/i)?.[1]?.toLowerCase();
+    const scale = unit === 'thousands' ? 1e3 : unit === 'millions' ? 1e6 : unit === 'billions' ? 1e9 : 1;
     let n = 0;
     for (const row of html.split(/<tr/i).slice(1)) {
       if (!/Entity Common Stock,? Shares Outstanding/i.test(row)) continue;
       const v = row.match(/class="nump"[^>]*>\s*([\d,]+)/i);
-      if (v) n += Number(v[1].replace(/,/g, ''));
+      if (v) n += Number(v[1].replace(/,/g, '')) * scale;
     }
     const date = (html.match(/(\w{3}\. \d{1,2}, \d{4})/g) || []).pop() || r.reportDate[i];
     return n > 0 ? { n, date: r.filingDate[i], asOf: date, form: r.form[i] } : null;

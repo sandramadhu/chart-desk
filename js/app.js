@@ -1258,7 +1258,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 40;
+const APP_VERSION = 41;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2407,7 +2407,7 @@ async function fetchResults(code) {
   const prov = state.provider;
   if (prov?.kind !== 'eodhd' || !code.endsWith('.US') || state.results.has(code) || code !== state.code) return;
   const kept = store.get('results.' + code, null); // kept in this browser for 12 hours
-  if (kept && kept.fund && 'shares' in kept && Date.now() - kept.at < 12 * 3600e3) {
+  if (kept && kept.fund && kept.v === 2 && Date.now() - kept.at < 12 * 3600e3) {
     state.results.set(code, kept.reports);
     fundOf.set(code, kept.fund);
     if (kept.shares) sharesOf.set(code, kept.shares);
@@ -2429,7 +2429,7 @@ async function fetchResults(code) {
   fundOf.set(code, fund);
   const shares = sec ? sharesOut(sec) : null;
   if (shares) sharesOf.set(code, shares);
-  if (sec && eps4) store.set('results.' + code, { at: Date.now(), reports, fund, shares });
+  if (sec && eps4) store.set('results.' + code, { at: Date.now(), reports, fund, shares, v: 2 });
   earningsMarks.requestUpdate?.();
   if (code === state.code) renderDetails();
 }
@@ -2444,9 +2444,11 @@ function sharesOut(sec) {
     return u[0] || null;
   };
   // every class from the latest filing's cover page, when the relay could read it
-  if (sec.cover?.n > 0) return { n: sec.cover.n, end: sec.cover.date, form: sec.cover.form || '', basic: false, classes: true };
   const cover = pick(sec.shares, false);
   const basic = pick(sec.sharesBasic, true);
+  // (unless it's far from the quarter's average shares: a page read wrong)
+  const near = (v) => !basic || (v > basic.val * 0.7 && v < basic.val * 1.4);
+  if (sec.cover?.n > 0 && near(sec.cover.n)) return { n: sec.cover.n, end: sec.cover.date, form: sec.cover.form || '', basic: false, classes: true };
   // the cover page's count, unless it's far older than the quarters (it stopped being filed)
   const useCover = cover && (!basic || Date.parse(cover.end) > Date.parse(basic.end) - 300 * 864e5);
   const x = useCover ? cover : basic;
