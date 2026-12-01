@@ -2451,7 +2451,7 @@ function sharesOut(sec) {
 /** Market cap for the listing line: "Market cap $1.45T mega", from the filed shares and the price now. */
 function capHtml(code, price) {
   const s = sharesOf.get(code);
-  if (!s || !Number.isFinite(price) || price <= 0) return '';
+  if (!s || !Number.isFinite(price) || price <= 0 || Date.now() - Date.parse(s.end) > 456 * 864e5) return '';
   const cap = s.n * price;
   const size = cap >= 200e9 ? 'mega' : cap >= 10e9 ? 'large' : cap >= 2e9 ? 'mid' : cap >= 300e6 ? 'small' : 'micro';
   const why = `${fmtBig(s.n)} shares ${s.basic ? '(average basic shares, quarter to ' : '(as of '}${fmtDay(s.end)}${s.form ? `, ${s.form}` : ''}) \u00d7 the price`;
