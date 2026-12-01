@@ -422,8 +422,8 @@ function applyVisibleRange() {
     const phone = isPhone();
     const count = Math.max(30, Math.min((phone ? FRAME_PHONE : FRAME)[state.tf], Math.round(ts.width() / (phone ? 5 : 4))));
     let gap = Math.max(3, Math.round(count * 0.05));
-    // the phone's weekly chart: room on the right for the next earnings date when it's within about 3 months
-    const e = phone && state.tf === 'W' ? state.earnings.get(state.code) : null;
+    // the phone: room on the right for the next earnings date when it's within 14 bars
+    const e = phone && !TIMEFRAMES[state.tf].intraday ? state.earnings.get(state.code) : null;
     const ahead = e && drawings ? drawings.timeToLogical(Date.parse(`${e.date}T00:00:00Z`) / 1000) - (n - 1) : NaN;
     if (ahead > 0 && ahead <= 14) gap = Math.max(gap, Math.ceil(ahead + 1.5));
     ts.setVisibleLogicalRange({ from: n - count - 0.5, to: n - 1 + gap });
@@ -433,7 +433,7 @@ function applyVisibleRange() {
   }
 }
 const FRAME = { D: 126, W: 104, M: 120, '15m': 160 }; // about 6 months of sessions, 2 years of weeks, 10 years of months, 2 or 3 days of 15 minutes
-const FRAME_PHONE = { D: 63, W: 34, M: 60, '15m': 64 }; // about 3 months, 8 months, 5 years, a day and a bit
+const FRAME_PHONE = { D: 34, W: 34, M: 34, '15m': 64 }; // the same candle width: 7 weeks, 8 months, 3 years; a day and a bit
 
 // ---------------------------------------------------------------- legend
 /** The price against a book's average cost, for the legend: +3.10% (green above the cost, red below). */
@@ -1247,7 +1247,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 33;
+const APP_VERSION = 34;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
