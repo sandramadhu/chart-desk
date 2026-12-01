@@ -1254,7 +1254,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 36;
+const APP_VERSION = 37;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2403,9 +2403,10 @@ async function fetchResults(code) {
   const prov = state.provider;
   if (prov?.kind !== 'eodhd' || !code.endsWith('.US') || state.results.has(code) || code !== state.code) return;
   const kept = store.get('results.' + code, null); // kept in this browser for 12 hours
-  if (kept && kept.fund && Date.now() - kept.at < 12 * 3600e3) {
+  if (kept && kept.fund && 'shares' in kept && Date.now() - kept.at < 12 * 3600e3) {
     state.results.set(code, kept.reports);
     fundOf.set(code, kept.fund);
+    if (kept.shares) sharesOf.set(code, kept.shares);
     if (code === state.code) renderDetails();
     earningsMarks.requestUpdate?.();
     return;
@@ -2422,11 +2423,38 @@ async function fetchResults(code) {
   state.results.set(code, reports);
   const fund = sec ? growth(sec) : [];
   fundOf.set(code, fund);
-  if (sec && eps4) store.set('results.' + code, { at: Date.now(), reports, fund });
+  const shares = sec ? sharesOut(sec) : null;
+  if (shares) sharesOf.set(code, shares);
+  if (sec && eps4) store.set('results.' + code, { at: Date.now(), reports, fund, shares });
   earningsMarks.requestUpdate?.();
   if (code === state.code) renderDetails();
 }
 const fundOf = new Map(); // code -> quarterly EPS and sales growth (SEC filings)
+const sharesOf = new Map(); // code -> { n, end, form, basic }: shares outstanding from the latest filing
+/** The shares outstanding from the SEC answer: the cover page's count, or the latest quarter's average basic shares. */
+function sharesOut(sec) {
+  const pick = (concept, quarterOnly) => {
+    const u = (concept?.units?.shares || []).filter((x) => x.val > 0 && x.end
+      && (!quarterOnly || !x.start || (Date.parse(x.end) - Date.parse(x.start)) / 864e5 < 100));
+    u.sort((a, b) => b.end.localeCompare(a.end) || String(b.filed).localeCompare(String(a.filed)));
+    return u[0] || null;
+  };
+  const cover = pick(sec.shares, false);
+  const basic = pick(sec.sharesBasic, true);
+  // the cover page's count, unless it's far older than the quarters (it stopped being filed)
+  const useCover = cover && (!basic || Date.parse(cover.end) > Date.parse(basic.end) - 300 * 864e5);
+  const x = useCover ? cover : basic;
+  return x ? { n: x.val, end: x.end, form: x.form || '', basic: !useCover } : null;
+}
+/** Market cap for the listing line: "Market cap $1.45T mega", from the filed shares and the price now. */
+function capHtml(code, price) {
+  const s = sharesOf.get(code);
+  if (!s || !Number.isFinite(price) || price <= 0) return '';
+  const cap = s.n * price;
+  const size = cap >= 200e9 ? 'mega' : cap >= 10e9 ? 'large' : cap >= 2e9 ? 'mid' : cap >= 300e6 ? 'small' : 'micro';
+  const why = `${fmtBig(s.n)} shares ${s.basic ? '(average basic shares, quarter to ' : '(as of '}${fmtDay(s.end)}${s.form ? `, ${s.form}` : ''}) \u00d7 the price`;
+  return ` \u00b7 <span class="dt-cap" title="${esc(why)}">Market cap <b>` + '$' + `${fmtBig(cap)}</b> <small>${size}</small></span>`;
+}
 /** EPS and sales by quarter with growth against a year before, newest first; ▲ where growth sped up. */
 function fundHtml(code) {
   const rows = fundOf.get(code);
@@ -4503,7 +4531,7 @@ function renderDetails() {
   let html = `
     <div class="dt-head">${avatar(code)}<div class="dt-id"><div class="dt-sym">${esc(ticker(code))}</div><div class="dt-name">${esc(m.name)}</div></div></div>
     ${studio() ? dtHero(code) : ''}
-    <div class="dt-ex">${esc([m.exchange === 'US' ? 'US listing' : m.exchange, m.type, m.currency].filter(Boolean).join(' · '))}</div>
+    <div class="dt-ex">${esc([m.exchange === 'US' ? 'US listing' : m.exchange, m.type, m.currency].filter(Boolean).join(' · '))}${capHtml(code, price)}</div>
     ${groupLine(code)}
     <div class="dt-price"><span class="dt-big">${fmtNum(price, p)}</span><span class="dt-cur">${esc(m.currency || '')}</span>
       <span class="dt-chg ${dirClass(change)}">${fmtSigned(change, p)}&nbsp; ${fmtPct(changeP)}</span></div>

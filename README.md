@@ -187,6 +187,10 @@ minute's poll. The desktop doesn't show the line.
 - **Earnings and sales growth** in Details: diluted EPS (GAAP) and sales for the last five quarters, each against the
   same quarter a year before, with an arrow where growth sped up and a tag when it sped up three quarters running.
   From the company's 10-Q and 10-K filings (SEC), not EODHD.
+- **Market cap** in Details, on the listing line: the shares outstanding from the latest 10-Q or 10-K cover page (for a
+  company with share classes, its latest quarter's average basic shares) times the price now, with its size (mega from
+  $200B, large from $10B, mid from $2B, small from $300M, else micro). Hover for the share count and its date. US
+  companies only; funds have none.
 - **Industry groups:** each S&P 500 and 400 stock's GICS sub-industry (Wikipedia's member tables), the groups ranked
   by their members' average RS score. Details shows the open stock's group and rank (click it for the group's
   stocks); the heatmap's Groups view ranks them all with their strongest members.

@@ -471,7 +471,7 @@ async function results(env, ctx, cors, url) {
   const symbol = (url.searchParams.get('symbol') || '').toUpperCase();
   if (!/^[A-Z0-9.\-]{1,12}$/.test(symbol)) return json({ error: 'Give a symbol.' }, 400, cors);
   const cache = typeof caches !== 'undefined' ? caches.default : null;
-  const cacheKey = new Request(`https://relay.cache/results/${symbol}`);
+  const cacheKey = new Request(`https://relay.cache/results2/${symbol}`);
   if (cache) {
     const hit = await cache.match(cacheKey);
     if (hit) {
@@ -501,15 +501,19 @@ async function results(env, ctx, cors, url) {
   if (!cik) return json({ error: `No SEC filer found for ${symbol} (funds and foreign listings have no quarterly results here).` }, 404, cors);
   const sec = (path) => fetch(`https://data.sec.gov/${path}`, { headers: { 'User-Agent': SEC_UA, Accept: 'application/json' } })
     .then((r) => (r.ok ? r.text() : null)).catch(() => null);
-  const [submissions, eps, ...revs] = await Promise.all([
+  // the shares outstanding (the filing's cover page; a company with share classes has none there, so the average
+  // basic shares of its latest quarter stand in) make the market cap
+  const [submissions, eps, shares, sharesBasic, ...revs] = await Promise.all([
     sec(`submissions/CIK${cik}.json`),
     sec(`api/xbrl/companyconcept/CIK${cik}/us-gaap/EarningsPerShareDiluted.json`),
+    sec(`api/xbrl/companyconcept/CIK${cik}/dei/EntityCommonStockSharesOutstanding.json`),
+    sec(`api/xbrl/companyconcept/CIK${cik}/us-gaap/WeightedAverageNumberOfSharesOutstandingBasic.json`),
     ...REVENUE_TAGS.map((t) => sec(`api/xbrl/companyconcept/CIK${cik}/us-gaap/${t}.json`)),
   ]);
   if (!submissions) return json({ error: "The SEC didn't answer. Try again in a minute." }, 502, cors);
   const raw = (t) => (t && /^\s*{/.test(t) ? t : 'null');
   const body = `{"symbol":${JSON.stringify(symbol)},"cik":${JSON.stringify(cik)},"submissions":${raw(submissions)},`
-    + `"eps":${raw(eps)},"revenue":[${revs.map(raw).join(',')}]}`;
+    + `"eps":${raw(eps)},"shares":${raw(shares)},"sharesBasic":${raw(sharesBasic)},"revenue":[${revs.map(raw).join(',')}]}`;
   const out = new Response(body, { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=43200' } });
   if (cache) ctx?.waitUntil?.(cache.put(cacheKey, out.clone()));
   for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
