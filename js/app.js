@@ -422,17 +422,17 @@ function applyVisibleRange() {
     const phone = isPhone();
     const count = Math.max(30, Math.min((phone ? FRAME_PHONE : FRAME)[state.tf], Math.round(ts.width() / (phone ? 5 : 4))));
     let gap = Math.max(3, Math.round(count * 0.05));
-    // the phone: room on the right for the next earnings date when it's within 14 bars
-    const e = phone && !TIMEFRAMES[state.tf].intraday ? state.earnings.get(state.code) : null;
+    // room on the right for the next earnings date when it's close (14 bars on the phone, 20 on the desktop)
+    const e = !TIMEFRAMES[state.tf].intraday ? state.earnings.get(state.code) : null;
     const ahead = e && drawings ? drawings.timeToLogical(Date.parse(`${e.date}T00:00:00Z`) / 1000) - (n - 1) : NaN;
-    if (ahead > 0 && ahead <= 14) gap = Math.max(gap, Math.ceil(ahead + 1.5));
+    if (ahead > 0 && ahead <= (phone ? 14 : 20)) gap = Math.max(gap, Math.ceil(ahead + 1.5));
     ts.setVisibleLogicalRange({ from: n - count - 0.5, to: n - 1 + gap });
   } else {
     const count = Math.max(40, Math.min(220, Math.round(ts.width() / 7)));
     ts.setVisibleLogicalRange({ from: n - count, to: n + 6 });
   }
 }
-const FRAME = { D: 126, W: 104, M: 120, '15m': 160 }; // about 6 months of sessions, 2 years of weeks, 10 years of months, 2 or 3 days of 15 minutes
+const FRAME = { D: 70, W: 70, M: 70, '15m': 160 }; // the same candle width: 3½ months, 16 months, 6 years; 2 or 3 days of 15 minutes
 const FRAME_PHONE = { D: 34, W: 34, M: 34, '15m': 64 }; // the same candle width: 7 weeks, 8 months, 3 years; a day and a bit
 
 // ---------------------------------------------------------------- legend
@@ -1247,7 +1247,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 34;
+const APP_VERSION = 35;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone

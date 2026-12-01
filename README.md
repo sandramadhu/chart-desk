@@ -218,7 +218,7 @@ Two chips in the legend (daily and weekly charts; also the palette, and the phon
   Today becomes a morning brief: one sentence on the market and your books, three cards (the market, each book against
   SPY over the same days, the leaders nearest a buy point) and what's worth a look. On the phone, a peek under the chart
   (your position, RS, group) pulls up into the details as a sheet.
-  Every chart opens on the same span: about 6 months of days, 2 years of weeks or 10 years of months (on the phone: 34 candles on each, about 7 weeks, 8 months or 3 years, with room on the right for the next earnings date when it is close).
+  Every chart opens at the same candle width: 70 candles on the desktop (about 3½ months of days, 16 months of weeks or 6 years of months) and 34 on the phone (about 7 weeks, 8 months or 3 years), with room on the right for the next earnings date when it is close.
 - **Earnings week:** this week's and next week's reports, by day and before the open or after the close, for your
   holdings and lists (or the whole S&P 500 and 400): your position, RS and the last four quarters' beats and misses.
   Views (Studio), the top bar, the palette, Today or the phone's More sheet.
