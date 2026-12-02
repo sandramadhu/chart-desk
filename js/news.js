@@ -7,14 +7,15 @@ const KINDS = [
   ['results', 'Results', /\b(reports?|reported|posts?|announces?)\b.{0,60}\b(results|earnings|quarter|q[1-4]|fiscal)\b|\b(q[1-4]|quarter(ly)?) (results|earnings)\b|\beps\b|\bbeats?\b|\bmiss(es|ed)?\b/i],
   // the company's own forecast: "guidance", or the company raising, cutting or issuing its outlook (not "a weak price outlook")
   ['guidance', 'Guidance', /\bguidance\b|\b(raises|lowers|cuts|reaffirms|sets|issues|boosts|trims|withdraws|reiterates|updates)\b.{0,40}\b(outlook|forecasts?|view|targets?)\b/i],
-  ['deal', 'Deal', /\b(acquir|acquisition|merger|merge|to buy|takeover|buyout|divest|spin-?off|stake in|joint venture)/i],
+  ['rating', 'Rating', /\b(upgrade[sd]?|downgrade[sd]?|initiat(es|ed)|top( \w+)? pick|conviction|outperform|underperform|overweight|underweight|(positive|negative|bullish|bearish) (stance|view|call))\b/i],
+  ['target', 'Price target', /\bprice targets?\b/i],
+  ['deal', 'Deal', /\b(acquir|acquisition|merger|merge[sd]?\b|agrees? to (buy|sell|acquire)|takeover|buyout|tender offer|divest|spin-?off|joint venture)/i],
+  ['insider', 'Insider', /\binsider\b|\bform 4\b|\b(director|officer|ceo|cfo|president|chair\w*)\b.{0,30}\b(buys|sells|sold|bought|discloses (stock|share) (sale|purchase))\b|\b(stock|share) (sale|purchase) in sec filing\b/i],
+  ['holder', 'Holders', /\b(stake|position|holding)s?\b.{0,20}\b(in|of)\b|\b(increases|raises|cuts|trims|exits|discloses|takes|builds|boosts|reduces|adds)\b.{0,30}\b(stake|position|holding)\b|\b13[dfg]\b/i],
   ['leader', 'Leadership', /\b(ceo|cfo|coo|chief executive|chief financial|president|chair(man|woman)?|board)\b.{0,40}\b(appoint|names?|named|resign|steps? down|depart|retire|succeed|hire|reinstat|return)|\b(reinstates?|ousts?|fires?)\b.{0,40}\b(ceo|cfo|chief|president)|\b(appoints?|names)\b.{0,40}\b(ceo|cfo|chief|president|director)/i],
   ['legal', 'Legal & policy', /\b(lawsuit|sues|sued|settle(ment|s)?|probe|investigation|antitrust|ftc|doj|fcc|sec charges|subpoena|recall|fine[ds]?|regulator[sy]?|ban(s|ned)?|injunction|export controls?|sanctions?|tariffs?|testify|hearing|creditwatch|rating[s]? (cut|lowered|raised)|moody'?s|s&p global ratings)\b/i],
   ['capital', 'Capital', /\b(buyback|repurchase|dividend|stock split|share split|offering|convertible|notes due|debt|credit facility|private placement)\b/i],
   ['index', 'Index', /\b(s&p 500|s&p midcap|nasdaq-100|added to|join(s|ing)? the)\b.{0,30}\b(index|s&p)/i],
-  ['rating', 'Rating', /\b(upgrade[sd]?|downgrade[sd]?|initiat(es|ed)|top( \w+)? pick|conviction|outperform|underperform|overweight|underweight|(positive|negative|bullish|bearish) (stance|view|call))\b/i],
-  ['target', 'Price target', /\bprice targets?\b/i],
-  ['insider', 'Insider', /\binsider\b|\bform 4\b|\b(director|officer|ceo|cfo|president|chair\w*)\b.{0,30}\b(buys|sells|sold|bought|discloses (stock|share) (sale|purchase))\b|\b(stock|share) (sale|purchase) in sec filing\b/i],
   ['product', 'Product', /\b(launch(es|ed)?|unveil(s|ed)?|introduc(es|ed)|partnership|partners with|contract|wins?|awarded|agreement|expands?|approval|approved|fda)\b/i],
 ];
 // stories that aren't about the company: lists, movers, market wraps, option flow, "why is it up"
@@ -43,7 +44,7 @@ export function classify(item, symbol, name = '') {
   return { kind: 'other', label: '', rank: 1 };
 }
 // 5 and 4: events that change the story; 3: worth knowing; 2 and 1: background (shown under "All")
-const RANK = { schedule: 1, results: 5, guidance: 5, deal: 4, leader: 4, legal: 4, capital: 3, index: 3, rating: 3, product: 2, insider: 2, target: 1 };
+const RANK = { holder: 1, schedule: 1, results: 5, guidance: 5, deal: 4, leader: 4, legal: 4, capital: 3, index: 3, rating: 3, product: 2, insider: 2, target: 1 };
 
 /** A notice of the results date is old news once the results are out: dropped when a results story follows it. */
 export function dropSuperseded(items) {
