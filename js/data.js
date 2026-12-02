@@ -226,8 +226,43 @@ export class EodhdProvider {
         });
       }
     }
+    await this.fillStale(out);
     for (const q of out) await this.fixPrev(q);
     return out;
+  }
+  /**
+   * In the regular session, a US quote from before today's open (the delayed feed hasn't caught up: the first 15-20
+   * minutes, or a stock it's slow on) takes the latest real-time trade from Alpaca's free IEX feed instead, with
+   * yesterday's close for the change. Many stocks in one call; nothing when the relay has no Alpaca keys.
+   */
+  async fillStale(out) {
+    const now = Date.now();
+    const f = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(now));
+    const part = (k) => f.find((x) => x.type === k)?.value;
+    const mins = Number(part('hour')) * 60 + Number(part('minute'));
+    if (['Sat', 'Sun'].includes(part('weekday')) || mins < 570 || mins >= 960) return;
+    const open = Math.floor((now - (mins - 570) * 60e3) / 60e3) * 60; // today's 9:30 ET, in seconds
+    const stale = out.filter((q) => /\.US$/.test(q.code) && !(q.time >= open));
+    if (!stale.length || this.noSnap) return;
+    let snap;
+    try {
+      snap = await this.get('/snap', { symbols: stale.map((q) => ticker(q.code)).join(','), _why: 'snap' });
+    } catch (err) {
+      if (/Alpaca keys/.test(err.message)) this.noSnap = true; // no Alpaca keys on the relay: don't ask again
+      return;
+    }
+    for (const q of stale) {
+      const x = snap?.[ticker(q.code)];
+      if (!x || !(x.p > 0) || !(x.t >= open - 1800) || !(x.pc > 0)) continue; // no trade since just before the open
+      q.price = x.p;
+      q.prevClose = x.pc;
+      q.change = x.p - x.pc;
+      q.changeP = (q.change / x.pc) * 100;
+      if (x.d >= open - 86400 / 2) { q.open = x.o; q.high = x.h; q.low = x.l; }
+      q.volume = undefined; // IEX's own volume is a sliver of the day's: the history's figure stands in
+      q.time = x.t;
+      q.src = 'iex';
+    }
   }
   /**
    * After its end-of-day update EODHD sends some stocks' previous close as the day's own close (a change of 0.00%).

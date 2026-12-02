@@ -89,6 +89,7 @@ export default {
     if (url.pathname === '/usage') return usage(env, ctx, cors, request);
     if (url.pathname === '/bars') return alpacaBars(env, ctx, cors, url);
     if (url.pathname === '/news') return alpacaNews(env, ctx, cors, url);
+    if (url.pathname === '/snap') return alpacaSnap(env, ctx, cors, url);
     if (url.pathname === '/book') return book(env, ctx, cors, url.searchParams.has('fresh'));
     if (url.pathname === '/next') return next(env, ctx, cors, url.searchParams.has('fresh'));
     if (url.pathname === '/earnings') return earnings(env, ctx, cors, url);
@@ -1145,6 +1146,36 @@ async function alpacaBars(env, ctx, cors, url) {
   }
   await iexTail(env, sym, rows);
   const body = new Response(JSON.stringify(rows), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=120' } });
+  ctx.waitUntil(cache.put(key, body.clone()));
+  for (const [k, v] of Object.entries(cors)) body.headers.set(k, v);
+  return body;
+}
+
+/**
+ * Real-time prices from Alpaca's free IEX feed, many stocks in one call: for the minutes after the open, before the
+ * delayed quotes catch up. /snap?symbols=SNAP,META -> { SNAP: { p, t, o, h, l, v, pc } } (price and time of the latest
+ * trade, the day's bar so far, the previous close). Cached 15 seconds.
+ */
+async function alpacaSnap(env, ctx, cors, url) {
+  if (!env.ALPACA_KEY_ID || !env.ALPACA_SECRET_KEY) return json({ error: 'Needs the Alpaca keys on the relay.' }, 501, cors);
+  const syms = [...new Set(String(url.searchParams.get('symbols') || '').toUpperCase().split(',').map((x) => x.trim().replace(/-/g, '.')).filter((x) => /^[A-Z][A-Z0-9.]{0,9}$/.test(x)))].sort();
+  if (!syms.length || syms.length > 200) return json({ error: 'Give 1 to 200 symbols.' }, 400, cors);
+  const cache = typeof caches !== 'undefined' ? caches.default : memCache;
+  const key = new Request(`https://relay.cache/snap1/${encodeURIComponent(syms.join(','))}`);
+  const hit = await cache.match(key);
+  if (hit) { const r = new Response(hit.body, hit); for (const [k, v] of Object.entries(cors)) r.headers.set(k, v); return r; }
+  let j;
+  try {
+    const r = await fetch(`https://data.alpaca.markets/v2/stocks/snapshots?symbols=${encodeURIComponent(syms.join(','))}&feed=iex`, { headers: { 'APCA-API-KEY-ID': env.ALPACA_KEY_ID, 'APCA-API-SECRET-KEY': env.ALPACA_SECRET_KEY, Accept: 'application/json' } });
+    if (!r.ok) return json({ error: `Alpaca answered ${r.status}.` }, 502, cors);
+    j = await r.json();
+  } catch { return json({ error: "The relay couldn't reach Alpaca." }, 502, cors); }
+  const out = {};
+  for (const [sym, x] of Object.entries(j || {})) {
+    if (!x?.latestTrade?.p) continue;
+    out[sym.replace(/\./g, '-')] = { p: x.latestTrade.p, t: Math.floor(Date.parse(x.latestTrade.t) / 1000), o: x.dailyBar?.o, h: x.dailyBar?.h, l: x.dailyBar?.l, v: x.dailyBar?.v, d: x.dailyBar?.t ? Math.floor(Date.parse(x.dailyBar.t) / 1000) : null, pc: x.prevDailyBar?.c };
+  }
+  const body = new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=15' } });
   ctx.waitUntil(cache.put(key, body.clone()));
   for (const [k, v] of Object.entries(cors)) body.headers.set(k, v);
   return body;
