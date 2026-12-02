@@ -1290,7 +1290,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 66;
+const APP_VERSION = 67;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -1454,23 +1454,7 @@ async function pollQuotes({ now = false } = {}) {
       if (q.code === state.code && prov.live) await applyLive(q);
     }
     // the US session: every stock's latest real-time trade (IEX, one call for all), between EODHD's delayed quotes
-    if (extSession() === 'regular' && prov.snap) {
-      const snap = await prov.snap(codes.filter((c) => !isLive(c) && state.quotes.get(c)));
-      if (prov !== state.provider) return;
-      for (const [t, x] of Object.entries(snap || {})) {
-        const code = codes.find((c) => ticker(c) === t);
-        const cur = code && state.quotes.get(code);
-        if (!cur || !(x.p > 0) || !(x.t > (cur.time || 0))) continue; // not newer than what's held
-        cur.price = x.p;
-        cur.time = x.t;
-        if (!(cur.prevClose > 0) && x.pc > 0) cur.prevClose = x.pc;
-        if (Number.isFinite(cur.high)) cur.high = Math.max(cur.high, x.p);
-        if (Number.isFinite(cur.low)) cur.low = Math.min(cur.low, x.p);
-        if (cur.prevClose > 0) { cur.change = x.p - cur.prevClose; cur.changeP = (cur.change / cur.prevClose) * 100; }
-        cur.src = 'iex';
-        if (code === state.code && prov.live) await applyLive(cur);
-      }
-    }
+    if (await applySnap(codes) === false) return;
     if (isLive(state.code) || (TIMEFRAMES[state.tf].src === '15a' && extSession() !== 'closed')) await refreshHistory();
   } catch (err) {
     jobErr = err;
@@ -1488,6 +1472,49 @@ async function pollQuotes({ now = false } = {}) {
     const anyOpen = codes.some((c) => marketStatus(marketKind(metaOf(c))).open);
     pollTimer = setTimeout(pollQuotes, anyOpen ? 60e3 : 5 * 60e3);
   }
+}
+
+/** The codes the price polls cover: the list's (a big list: the rows on screen) and the open stock. */
+const pollCodes = () => [...new Set([...(isBig() ? state.visibleCodes : activeList().codes), state.code].filter(Boolean))];
+/**
+ * The US session: the latest real-time trade of each stock not streaming live (Alpaca's free IEX feed, one call for
+ * all, no EODHD calls) onto the quotes held. False when the provider changed meanwhile.
+ */
+async function applySnap(codes) {
+  const prov = state.provider;
+  if (extSession() !== 'regular' || !prov?.snap || prov.noSnap) return true;
+  const snap = await prov.snap(codes.filter((c) => !isLive(c) && state.quotes.get(c)));
+  if (prov !== state.provider) return false;
+  let moved = false;
+  for (const [t, x] of Object.entries(snap || {})) {
+    const code = codes.find((c) => ticker(c) === t);
+    const cur = code && state.quotes.get(code);
+    if (!cur || !(x.p > 0) || !(x.t > (cur.time || 0))) continue; // not newer than what's held
+    cur.price = x.p;
+    cur.time = x.t;
+    if (!(cur.prevClose > 0) && x.pc > 0) cur.prevClose = x.pc;
+    if (Number.isFinite(cur.high)) cur.high = Math.max(cur.high, x.p);
+    if (Number.isFinite(cur.low)) cur.low = Math.min(cur.low, x.p);
+    if (cur.prevClose > 0) { cur.change = x.p - cur.prevClose; cur.changeP = (cur.change / cur.prevClose) * 100; }
+    cur.src = 'iex';
+    moved = true;
+    if (code === state.code && prov.live) await applyLive(cur);
+  }
+  return moved ? 'moved' : true;
+}
+/** Every 15 seconds in the US session while the page is on screen: the real-time prices (free; the relay shares them). */
+let snapTimer = null;
+async function snapTick() {
+  clearTimeout(snapTimer);
+  snapTimer = setTimeout(snapTick, 15e3);
+  if (away() || extSession() !== 'regular' || !state.provider?.snap || state.provider.noSnap || !state.quotes.size) return;
+  try {
+    if (await applySnap(pollCodes()) === 'moved') {
+      renderWatchlist();
+      if (studio() && !state.hovering) updateLegend(null);
+      if ($('#app').classList.contains('dt-open') || document.querySelector('.app.m-details')) renderDetails();
+    }
+  } catch { /* the next tick */ }
 }
 
 /** Fold a quote into the cached rows, then into the chart's last bar. */
@@ -4289,8 +4316,8 @@ async function loadExt() {
     if (Object.keys(pre).length) { extPre = { date: today, items: { ...(extPre?.date === today ? extPre.items : {}), ...pre } }; store.set('extPre', extPre); }
     renderExtAll();
   }
-  // pre-market and after hours: every 5 minutes while the window is open (live trades, where Finnhub streams them, in between)
-  let wait = s === 'pre' || s === 'post' ? 5 * 60e3 : s === 'regular' ? 15 * 60e3 : 60 * 60e3;
+  // pre-market and after hours: every 2 minutes while the window is open (live trades, where Finnhub streams them, in between)
+  let wait = s === 'pre' || s === 'post' ? 2 * 60e3 : s === 'regular' ? 15 * 60e3 : 60 * 60e3;
   // ... and at once when a window opens or closes (pre-market at 4 am ET, not up to an hour later)
   for (let k = 1; k * 60e3 < wait; k++) if (extSession(Date.now() + k * 60e3) !== s) { wait = k * 60e3 + 15e3; break; }
   extTimer = setTimeout(loadExt, wait);
@@ -5694,6 +5721,7 @@ function bindUI() {
   bindEarnWeek();
   bindNews();
   setTimeout(tidyStorage, 60e3);
+  snapTimer = setTimeout(snapTick, 15e3);
   // Studio: the list's filters fold behind one button that counts those on
   const countFilters = () => {
     const n = $$('#wlFilter .fchip[data-f][aria-pressed="true"]').length + ($('#wlSector').value && !$('#wlSector').hidden ? 1 : 0);

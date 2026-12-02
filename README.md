@@ -276,11 +276,13 @@ Each delayed quote costs an EODHD call (1 a ticker), so the page fetches only wh
   next session, even when crypto or currencies on screen keep trading.
 - **Live trades first.** A stock whose price streams from Finnhub has its day's open and volume fetched every 5 minutes,
   not every minute; its price still moves with every trade.
-- **Pre-market and after hours** are fetched every 5 minutes while that window is open.
+- **Pre-market and after hours** are fetched every 2 minutes while that window is open.
 - **One cache for every device.** The relay keeps each ticker's quote for 45 seconds (pre-market and after hours a minute),
   so what the phone fetched also answers the desktop.
-- **Real-time prices in the session from IEX.** In the US regular session each minute's price comes from Alpaca's free
-  real-time IEX feed (one call for every stock); EODHD's delayed quote is fetched every 5 minutes for the day's figures.
+- **Real-time prices in the session from IEX.** In the US regular session the list, chart and details take the latest
+  trade every 15 seconds from Alpaca's free real-time IEX feed (one call for every stock, shared by every device through
+  the relay); EODHD's delayed quote is fetched every 5 minutes for the day's figures. Stocks streaming from Finnhub move
+  with every trade.
 - **RS ratings once a session.** The relay works them out once for every device and keeps the result, and keeps each
   session's closes: a day's closes come back as the 3, 6, 9 and 12-month marks, so later sessions fetch only the days
   not kept yet (about 5,000 calls a day at first, falling toward about 1,000 as the year's closes are kept).

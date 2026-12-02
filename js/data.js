@@ -222,7 +222,13 @@ export class EodhdProvider {
     for (const [key, v] of this.cache) {
       const [code, res] = key.split('|');
       if (keep.has(code) || res === 'since') continue;
-      if (res === 'd') { if (!v.trimmed) { v.p = v.p.then((rows) => rows.slice(-300)); v.trimmed = true; } }
+      if (res === 'd') {
+        if (!v.trimmed) {
+          v.p = v.p.then((rows) => rows.slice(-300));
+          v.p.catch(() => this.cache.delete(key)); // a failed fetch stays a handled failure (fetched again next time)
+          v.trimmed = true;
+        }
+      }
       else this.cache.delete(key);
     }
   }
