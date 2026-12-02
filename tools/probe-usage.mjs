@@ -7,11 +7,14 @@ console.log('EODHD account today:', JSON.stringify(j.eodhd));
 const rows = Array.isArray(j.days) ? j.days : Object.entries(j.days || {}).flatMap(([d, v]) => (Array.isArray(v) ? v : Object.entries(v).map(([k, n]) => [d + '|' + k, n])));
 console.log('shape:', JSON.stringify(rows.slice(0, 2)));
 const by = {};
-for (const row of rows) {
-  const [k, n] = Array.isArray(row) ? row : [row.key, row.n];
-  const parts = String(k).split('|'); // hour|device|why|endpoint|cache-or-eodhd
-  const day = parts[0].slice(0, 10);
-  const g = `${day} ${parts[2] || '-'} ${parts[3]} ${parts[4]}`;
-  by[g] = (by[g] || 0) + Number(n || 0);
+const tot = {};
+for (const [k, v] of rows) {
+  const [day, , dev, why, ep, src] = String(k).split('|'); // date|hour|device|why|endpoint|cache-or-eodhd; [calls, requests]
+  const n = Array.isArray(v) ? Number(v[0]) : Number(v);
+  const g = `${day} ${(why || '-').padEnd(9)} ${ep.padEnd(10)} ${src}`;
+  by[g] = (by[g] || 0) + n;
+  const t = `${day} ${src}`;
+  tot[t] = (tot[t] || 0) + n;
 }
-for (const [g, n] of Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 60)) console.log(`USAGE ${g.padEnd(48)} ${n}`);
+for (const [g, n] of Object.entries(tot).sort()) console.log(`TOTAL ${g.padEnd(24)} ${n}`);
+for (const [g, n] of Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 45)) console.log(`USAGE ${g.padEnd(44)} ${n}`);
