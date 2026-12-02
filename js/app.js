@@ -1278,7 +1278,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 55;
+const APP_VERSION = 56;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2937,6 +2937,32 @@ function renderNewsFeed() {
 function bindNews() {
   $('#newsBtn').addEventListener('click', () => openNewsFeed());
   $('#newsClose').addEventListener('click', () => $('#newsDlg').close());
+  // the phone: drag the sheet's top down to close it
+  {
+    const dlg = $('#newsDlg');
+    let y0 = null;
+    let dy = 0;
+    $('#newsDlg .nz-top').addEventListener('pointerdown', (e) => {
+      if (!isPhone() || e.target.closest('button, a')) return;
+      y0 = e.clientY; dy = 0;
+      dlg.classList.add('dragging'); dlg.classList.remove('settle');
+      e.currentTarget.setPointerCapture(e.pointerId);
+    });
+    $('#newsDlg .nz-top').addEventListener('pointermove', (e) => {
+      if (y0 == null) return;
+      dy = Math.max(0, e.clientY - y0);
+      dlg.style.transform = `translateY(${dy}px)`;
+    });
+    const end = () => {
+      if (y0 == null) return;
+      y0 = null;
+      dlg.classList.remove('dragging'); dlg.classList.add('settle');
+      if (dy > 90) { dlg.style.transform = 'translateY(100%)'; setTimeout(() => { dlg.close(); dlg.style.transform = ''; dlg.classList.remove('settle'); }, 220); }
+      else dlg.style.transform = '';
+    };
+    $('#newsDlg .nz-top').addEventListener('pointerup', end);
+    $('#newsDlg .nz-top').addEventListener('pointercancel', end);
+  }
   $('#newsDlg').addEventListener('close', () => { if (nf.bar >= 0) { nf.bar = -1; } });
   $('#newsDlg').addEventListener('click', (e) => {
     if (e.target === e.currentTarget) { e.currentTarget.close(); return; }

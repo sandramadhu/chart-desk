@@ -552,7 +552,12 @@
 
 /* the news view on the phone: full screen, the filters scroll sideways */
 @media (max-width: 640px) {
-  .dlg-news { width: 100vw; }
+  /* a sheet from the bottom: the app shows above it, and a tap there or a swipe down closes it */
+  .dlg-heat.dlg-news { width: 100vw; height: calc(100dvh - env(safe-area-inset-top, 0px) - 52px); max-height: none; margin: auto 0 0; border-radius: 22px 22px 0 0; padding-top: 0; }
+  .dlg-news .nz-top { position: relative; padding-top: 22px; touch-action: none; }
+  .dlg-news .nz-top::before { content: ''; position: absolute; top: 8px; left: 50%; width: 38px; height: 5px; margin-left: -19px; border-radius: 3px; background: var(--line-strong, var(--line)); }
+  .dlg-news.dragging { transition: none; }
+  .dlg-news.settle { transition: transform .22s ease; }
   .nz-body { padding: 0 16px calc(env(safe-area-inset-bottom, 0px) + 40px); }
   .nz-row { grid-template-columns: 58px minmax(0, 1fr); gap: 10px; }
   .nz-ctl { flex-wrap: nowrap; overflow: hidden; order: 4; }
