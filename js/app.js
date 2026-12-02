@@ -1278,7 +1278,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 58;
+const APP_VERSION = 59;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2872,7 +2872,7 @@ function openNewsDay(i) {
 
 // the news view: your holdings and the open list, or one stock
 const nf = { mode: 'important', kind: 'all', code: null, bar: -1, list: null, open: new Set(), at: 0 };
-const NEWS_KINDS = [['all', 'Everything', null], ['results', 'Results', ['results', 'guidance']], ['deal', 'Deals', ['deal']], ['rating', 'Ratings', ['rating', 'target']], ['leader', 'Leadership', ['leader']], ['legal', 'Legal & policy', ['legal']]];
+const NEWS_KINDS = [['all', 'Everything', null], ['results', 'Results', ['results', 'guidance']], ['deal', 'Deals', ['deal']], ['rating', 'Ratings', ['rating', 'target']], ['leader', 'Leadership', ['leader']], ['legal', 'Legal & risk', ['legal']], ['restruct', 'Restructuring', ['restruct']]];
 const feedCodes = () => [...new Set([...holdingCodes(), ...(isBig() ? [] : activeList().codes)])].filter((c) => c.endsWith('.US')).slice(0, 100);
 let feedNews = null; // the holdings-and-list stories, for Today's line
 async function loadFeed({ quiet = false } = {}) {

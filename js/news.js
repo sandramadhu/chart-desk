@@ -12,10 +12,13 @@ const KINDS = [
   ['deal', 'Deal', /\b(acquir|acquisition|merger|merge[sd]?\b|agrees? to (buy|sell|acquire)|takeover|buyout|tender offer|divest|spin-?off|joint venture)/i],
   ['insider', 'Insider', /\binsider\b|\bform 4\b|\b(director|officer|ceo|cfo|president|chair\w*)\b.{0,30}\b(buys|sells|sold|bought|discloses (stock|share) (sale|purchase))\b|\b(stock|share) (sale|purchase) in sec filing\b/i],
   ['holder', 'Holders', /\b(stake|position|holding)s?\b.{0,20}\b(in|of)\b|\b(increases|raises|cuts|trims|exits|discloses|takes|builds|boosts|reduces|adds)\b.{0,30}\b(stake|position|holding)\b|\b13[dfg]\b/i],
-  ['leader', 'Leadership', /\b(ceo|cfo|coo|chief executive|chief financial|president|chair(man|woman)?|board)\b.{0,40}\b(appoint|names?|named|resign|steps? down|depart|retire|succeed|hire|reinstat|return)|\b(reinstates?|ousts?|fires?)\b.{0,40}\b(ceo|cfo|chief|president)|\b(appoints?|names)\b.{0,40}\b(ceo|cfo|chief|president|director)/i],
-  ['legal', 'Legal & policy', /\b(lawsuit|sues|sued|settle(ment|s)?|probe|investigation|antitrust|ftc|doj|fcc|sec charges|subpoena|recall|fine[ds]?|regulator[sy]?|ban(s|ned)?|injunction|export controls?|sanctions?|tariffs?|testify|hearing|creditwatch|rating[s]? (cut|lowered|raised)|moody'?s|s&p global ratings)\b/i],
+  // the company's own top people: its CEO, CFO, president or chair arriving or leaving (not a vice president, not a
+  // former officer joining another board)
+  ['leader', 'Leadership', /^(?!.*\b(former|vice president|vp\b))(?=.*\b(ceo|cfo|coo|chief executive|chief financial|chief operating|president|chair(man|woman)?)\b)(?=.*\b(appoint|names?|named|resign|steps? down|depart|retire|succeed|successor|hire|reinstat|return|oust|fire[sd]?|interim)).*/i],
+  ['legal', 'Legal & risk', /\b(lawsuit|sues|sued|settle(ment|s)?|probe|investigation|antitrust|ftc|doj|fcc|sec charges|subpoena|recall|fine[ds]?|regulator[sy]?|ban(s|ned)?|injunction|export controls?|sanctions?|tariffs?|testify|hearing|creditwatch|rating[s]? (cut|lowered|raised)|moody'?s|s&p global ratings|data breach|breach|cyberattack|outage|hack(ed)?)\b/i],
   ['capital', 'Capital', /\b(buyback|repurchase|dividend|stock split|share split|offering|convertible|notes due|debt|credit facility|private placement)\b/i],
-  ['index', 'Index', /\b(s&p 500|s&p midcap|nasdaq-100|added to|join(s|ing)? the)\b.{0,30}\b(index|s&p)/i],
+  ['restruct', 'Restructuring', /\b(restructur\w*|layoffs?|job cuts|cut(s|ting)? (\d[\d,]* )?jobs|workforce reduction|transformation charge|impairment|write-?downs?|plant closures?|reorgani[sz]\w*)\b/i],
+  ['index', 'Index', /\b(join(s|ing)?|added to|to be added|replace[sd]?|removed from|deleted from|move[sd]? to)\b.{0,60}\b(s&p (500|midcap|smallcap)|nasdaq-100|dow jones industrial)|\b(s&p 500|nasdaq-100)\b.{0,20}\b(index )?(inclusion|addition|rebalanc)/i],
   ['product', 'Product', /\b(launch(es|ed)?|unveil(s|ed)?|introduc(es|ed)|partnership|partners with|contract|wins?|awarded|agreement|expands?|approval|approved|fda)\b/i],
 ];
 // stories that aren't about the company: lists, movers, market wraps, option flow, "why is it up"
@@ -23,7 +26,14 @@ const NOISE = /\b(\d+x (long|short)|leveraged|daily etf|stocks? to (watch|buy)|t
 
 // the other names a company's stories go by (its brands and units), beside its own
 const ALSO = { GOOG: ['google', 'youtube', 'waymo', 'deepmind', 'gemini'], GOOGL: ['google', 'youtube', 'waymo', 'deepmind', 'gemini'],
-  META: ['facebook', 'instagram', 'whatsapp'], 'BRK.B': ['berkshire', 'buffett'], 'BRK.A': ['berkshire', 'buffett'] };
+  META: ['facebook', 'instagram', 'whatsapp'], 'BRK.B': ['berkshire', 'buffett'], 'BRK.A': ['berkshire', 'buffett'],
+  DIS: ['disney', 'disneyland', 'disney world', 'espn', 'pixar', 'marvel studios'], C: ['citi'], BK: ['bny', 'bank of new york'], GM: ['cadillac', 'chevrolet', 'gmc'],
+  CCL: ['carnival', 'princess cruises'], CMS: ['consumers energy'], ED: ['con edison', 'coned'], EXC: ['comed', 'peco', 'bge'],
+  KEY: ['keybank'], TTWO: ['rockstar', 'grand theft auto'], NEE: ['florida power', 'fpl'], PEG: ['pse&g', 'pseg'],
+  DHR: ['beckman', 'cepheid', 'leica'], CNC: ['fidelis', 'wellcare'], ELV: ['anthem'], JNJ: ['j&j', 'janssen'],
+  AMZN: ['aws', 'whole foods'], MSFT: ['azure', 'linkedin', 'xbox', 'openai'], AAPL: ['iphone'], L: ['loews'], ROP: ['roper'] };
+const esc = (x) => x.replace(/[.*+?^${}()|[\]\\&]/g, (c) => (c === '&' ? '&' : '\\' + c));
+const wordRe = (w) => new RegExp(`(^|[^a-z0-9])${esc(w)}($|[^a-z0-9])`, 'i');
 /** The same company under another share class: Alpaca files Alphabet's news under GOOG, for one. */
 export const SIBLINGS = { GOOGL: ['GOOG'], GOOG: ['GOOGL'], 'BRK.B': ['BRK.A'], 'BRK.A': ['BRK.B'], FOXA: ['FOX'], FOX: ['FOXA'], NWSA: ['NWS'], NWS: ['NWSA'], UAA: ['UA'], UA: ['UAA'] };
 
@@ -37,14 +47,15 @@ export function classify(item, symbol, name = '') {
   const lower = h.toLowerCase();
   // the headline names the company (its name's first word, a brand, or the ticker); with no name known yet, a story
   // tagged with this stock alone
-  const about = (word.length >= 3 ? lower.includes(word) : syms.length <= 1)
-    || (ALSO[symbol] || []).some((w) => lower.includes(w)) || new RegExp(`\\b${symbol.replace('.', '\\.')}\\b`, 'i').test(h);
+  // whole words: GEN (Gen Digital) is not "Generation", MRVL (Marvell) is not "Marvel"
+  const about = (word.length >= 2 ? wordRe(word).test(lower) : syms.length <= 1)
+    || (ALSO[symbol] || []).some((w) => wordRe(w).test(lower)) || new RegExp(`\\b${symbol.replace('.', '\\.')}\\b`, 'i').test(h);
   if (!about) return null; // tagged with the stock, but the headline is about another company
   for (const [kind, label, re] of KINDS) if (re.test(h)) return { kind, label, rank: RANK[kind] };
   return { kind: 'other', label: '', rank: 1 };
 }
 // 5 and 4: events that change the story; 3: worth knowing; 2 and 1: background (shown under "All")
-const RANK = { holder: 1, schedule: 1, results: 5, guidance: 5, deal: 4, leader: 4, legal: 4, capital: 3, index: 3, rating: 3, product: 2, insider: 2, target: 1 };
+const RANK = { restruct: 4, holder: 1, schedule: 1, results: 5, guidance: 5, deal: 4, leader: 4, legal: 4, capital: 3, index: 3, rating: 3, product: 2, insider: 2, target: 1 };
 
 /** A notice of the results date is old news once the results are out: dropped when a results story follows it. */
 export function dropSuperseded(items) {
