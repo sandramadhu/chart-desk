@@ -279,6 +279,24 @@ Each delayed quote costs an EODHD call (1 a ticker), so the page fetches only wh
 - **Pre-market and after hours** are fetched every 5 minutes while that window is open.
 - **One cache for every device.** The relay keeps each ticker's quote for 45 seconds (pre-market and after hours a minute),
   so what the phone fetched also answers the desktop.
+- **Real-time prices in the session from IEX.** In the US regular session each minute's price comes from Alpaca's free
+  real-time IEX feed (one call for every stock); EODHD's delayed quote is fetched every 5 minutes for the day's figures.
+- **RS ratings once a session.** The relay works them out once for every device and keeps the result, and keeps each
+  session's closes: a day's closes come back as the 3, 6, 9 and 12-month marks, so later sessions fetch only the days
+  not kept yet (about 5,000 calls a day at first, falling toward about 1,000 as the year's closes are kept).
+- **Daily history until it changes.** The relay keeps end-of-day history until 6:30 pm New York time, when the day's
+  row is added (at most 12 hours), not 5 minutes.
+
+### What the browser keeps
+
+- **The earnings calendar** only for the S&P 500 and 400, your lists, holdings and recent stocks (about 0.2 MB of the
+  1.4 MB Finnhub sends); any other stock fetches its own dates when it's opened.
+- **Tidied once a session:** each stock's earnings results past a day, quarterly EPS past a week, quotes kept for lists
+  that are gone, and earlier days' pre-market copies. Settings, lists, drawings and books are never touched.
+- **When storage is full,** the copies of relay data go first (they can be fetched again) and the save is tried again.
+- **Memory:** full daily histories for the open stock, the last ten opened and the benchmark; every other list stock
+  keeps its last 300 days (enough for its 20-day chart, RS, 52-week range and averages). Opening one fetches its full
+  history again from the relay's cache, with no EODHD call.
 
 **Settings > API usage** shows EODHD's own count for the day (it resets at midnight GMT, 4 pm PT in winter) and the
 relay's meter: the calls it made each hour, by reason and device, and how many its cache answered instead.

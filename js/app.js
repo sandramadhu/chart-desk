@@ -1254,6 +1254,7 @@ function showMsg(text, kind) {
 }
 const hideMsg = () => { $('#chartMsg').hidden = true; $('#chart').classList.remove('swap'); };
 
+let viewed = []; // the last stocks opened, newest first
 async function selectSymbol(code, { fromList = false } = {}) {
   if (!code) return;
   state.code = code;
@@ -1268,6 +1269,10 @@ async function selectSymbol(code, { fromList = false } = {}) {
   loadResults(code);
   state.newsBar = -1;
   loadStockNews(code);
+  ensureEarnings(code);
+  // memory: full histories for this stock, the last ten viewed and the benchmark; the rest trimmed
+  viewed = [code, ...viewed.filter((c) => c !== code)].slice(0, 10);
+  state.provider?.trim?.(new Set([...viewed, benchCode()]));
   await Promise.all([loadChart(), loadDetails(), ensureMeta(code), quoteNow(code)]);
 }
 async function ensureMeta(code) {
@@ -1285,7 +1290,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 65;
+const APP_VERSION = 66;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2250,7 +2255,7 @@ async function loadEarnings() {
         break;
       }
     }
-    if (ok) store.set('earningsCal', { at: Date.now(), rows: all });
+    if (ok) store.set('earningsCal', { at: Date.now(), rows: keepEarnRows(all) });
   }
   earningsLoading = false;
   if (prov !== state.provider) return;
@@ -2262,6 +2267,59 @@ async function loadEarnings() {
 }
 let earnRows = [];
 let nearTimer = null;
+/**
+ * What's kept of the calendar in the browser: the S&P 500 and 400, every list, your holdings and recent stocks
+ * (about 0.2 MB of the 1.4 MB Finnhub sends for every company). Any other stock fetches its own dates when opened.
+ */
+function earnUniverse() {
+  const set = new Set();
+  for (const w of ['sp500', 'sp400']) for (const t of Object.keys(store.get('index.' + w, null)?.members || {})) set.add(t);
+  for (const l of state.lists?.lists || []) for (const c of l.codes || []) if (c.endsWith('.US')) set.add(ticker(c));
+  for (const c of holdingCodes()) set.add(ticker(c));
+  for (const c of store.get('recent.' + (state.provider?.kind || 'eodhd'), [])) if (c.endsWith('.US')) set.add(ticker(c));
+  return set;
+}
+function keepEarnRows(rows) {
+  const u = earnUniverse();
+  return u.size > 50 ? rows.filter((e) => u.has(String(e.symbol).replace(/\./g, '-'))) : rows; // no members yet: all of it
+}
+const earnAsked = new Set();
+/**
+ * Once a session, a minute in: what the browser holds past its use. Each stock's earnings results and quarterly EPS
+ * past their day, quotes kept for lists that are gone, the pre-market copy of earlier days. Your settings, lists,
+ * drawings and books are never touched.
+ */
+function tidyStorage() {
+  const now = Date.now();
+  const ids = new Set((state.lists?.lists || []).map((l) => l.id));
+  let n = 0;
+  for (const k of store.keys()) {
+    const v = /^(results|epsq|sweep)\./.test(k) ? store.get(k, null) : null;
+    const old = (k.startsWith('results.') && (!v?.at || now - v.at > 24 * 3600e3))
+      || (k.startsWith('epsq.') && (!v?.at || now - v.at > 7 * 86400e3))
+      || (k.startsWith('sweep.') && (!ids.has(k.slice(6)) || !v?.at || now - v.at > 3 * 86400e3))
+      || (k === 'extPre' && store.get('extPre', null)?.date !== etParts(now).date);
+    if (old) { store.remove(k); n++; }
+  }
+  return n;
+}
+/** A stock outside what's kept, opened (from search): its own dates from Finnhub, once a session. */
+async function ensureEarnings(code) {
+  const prov = state.provider;
+  if (prov?.kind !== 'eodhd' || !code?.endsWith('.US') || !state.earningsReady || state.earnings.has(code) || earnAsked.has(code)) return;
+  earnAsked.add(code);
+  const day = (k) => new Date(Date.now() + k * 86400e3).toISOString().slice(0, 10);
+  try {
+    const r = await prov.finnhub('/earnings', { symbol: ticker(code).replace(/-/g, '.'), from: day(-45), to: day(119) });
+    const rows = (r.earningsCalendar || []).map((e) => ({ symbol: e.symbol, date: e.date, hour: e.hour || '', epsEstimate: e.epsEstimate, epsActual: e.epsActual,
+      revenueEstimate: e.revenueEstimate, revenueActual: e.revenueActual, quarter: e.quarter, year: e.year }));
+    if (!rows.length || prov !== state.provider) return;
+    earnRows = [...earnRows.filter((e) => e.symbol !== rows[0].symbol), ...rows];
+    const kept = store.get('earningsCal', null);
+    if (kept) store.set('earningsCal', { ...kept, rows: [...kept.rows.filter((e) => e.symbol !== rows[0].symbol), ...rows] });
+    applyEarnings();
+  } catch { /* the line says none; the next session asks again */ }
+}
 /** The calendar rows into the page's maps: the next date per stock (a company's own notice of it overrides), and the past. */
 function applyEarnings() {
   const all = earnRows;
@@ -2289,6 +2347,7 @@ function applyEarnings() {
   }
   state.earnings = next;
   state.earningsPast = past;
+  if (state.code && !next.has(state.code)) setTimeout(() => ensureEarnings(state.code), 0); // opened before the calendar came
   if (state.viewAuto && state.bars.length && !TIMEFRAMES[state.tf].intraday) applyVisibleRange(); // room for the date
   state.earningsReady = true;
   renderWatchlist();
@@ -2316,7 +2375,7 @@ async function refreshNearEarnings() {
   if (prov !== state.provider) return;
   const before = new Map(earnRows.filter((e) => e.date >= from && e.date <= to).map((e) => [e.symbol + '|' + e.date, e]));
   earnRows = [...earnRows.filter((e) => e.date < from || e.date > to), ...fresh];
-  store.set('earningsCal', { at: store.get('earningsCal', {}).at || Date.now(), rows: earnRows });
+  store.set('earningsCal', { at: store.get('earningsCal', {}).at || Date.now(), rows: keepEarnRows(earnRows) });
   for (const e of fresh) {
     const old = before.get(e.symbol + '|' + e.date);
     if (e.epsActual == null || old?.epsActual != null) continue;
@@ -3045,7 +3104,7 @@ async function loadSparks(codes) {
   // four at a time (each is one daily-history request, cached at the relay)
   const one = async (code) => {
     try {
-      const d = await prov.raw(code, 'd', { why: 'sparks' });
+      const d = await prov.raw(code, 'd', { why: 'sparks', short: true });
       if (prov !== state.provider) return;
       if (!rsOwn.has(code) && !(code.endsWith('.US') && rsScores?.scores?.[ticker(code)] != null)) {
         const sc = rsScoreFromRows(d);
@@ -5634,6 +5693,7 @@ function bindUI() {
   bindPhoneSheet();
   bindEarnWeek();
   bindNews();
+  setTimeout(tidyStorage, 60e3);
   // Studio: the list's filters fold behind one button that counts those on
   const countFilters = () => {
     const n = $$('#wlFilter .fchip[data-f][aria-pressed="true"]').length + ($('#wlSector').value && !$('#wlSector').hidden ? 1 : 0);

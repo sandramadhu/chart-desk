@@ -168,7 +168,7 @@ export class EodhdProvider {
    * Daily history: the last 6 years by default (enough for 5-year returns, the 40-week average and a year of RS);
    * { full: true } for everything since 1995 (the monthly chart, All, or scrolling back). A full copy serves both.
    */
-  raw(code, res, { full = false, why = '' } = {}) {
+  raw(code, res, { full = false, why = '', short = false } = {}) {
     const ttl = res === 'd' ? 15 * 60e3 : 3 * 60e3;
     if (res === 'd') {
       const whole = this.cache.get(code + '|dfull');
@@ -177,7 +177,9 @@ export class EodhdProvider {
     }
     const key = code + '|' + res;
     const hit = this.cache.get(key);
-    if (hit && Date.now() - hit.at < ttl) return hit.p;
+    // a trimmed copy (the last 300 days, kept for the list) serves the list, not a chart: that fetches again (the
+    // relay keeps daily history until the evening, so it costs no EODHD call)
+    if (hit && Date.now() - hit.at < ttl && (!hit.trimmed || short)) return hit.p;
     const previous = hit?.p;
     const now = Math.floor(Date.now() / 1000);
     const from = res === 'dfull' ? '1995-01-01' : new Date(Date.now() - 6 * 366 * 86400e3).toISOString().slice(0, 10);
@@ -211,6 +213,18 @@ export class EodhdProvider {
     p.catch(() => this.cache.delete(key));
     this.cache.set(key, { at: Date.now(), p });
     return p;
+  }
+  /**
+   * Memory: stocks outside `keep` (the open one, the last few viewed, the benchmark) keep only their last 300 days
+   * (the list's 20-day chart, RS, 52-week range and averages need no more); their full and intraday histories go.
+   */
+  trim(keep) {
+    for (const [key, v] of this.cache) {
+      const [code, res] = key.split('|');
+      if (keep.has(code) || res === 'since') continue;
+      if (res === 'd') { if (!v.trimmed) { v.p = v.p.then((rows) => rows.slice(-300)); v.trimmed = true; } }
+      else this.cache.delete(key);
+    }
   }
   async quotes(codes, why = 'prices') {
     const out = [];
