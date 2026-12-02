@@ -83,9 +83,14 @@ repository variable) names that repository if it isn't `<you>/signal-generator`.
 - **Screener**: the latest weekly screener's shortlist (`S`) and watch list (`W`), with its figures on hover.
 - **Earnings dates** (Finnhub's calendar, through the relay; EODHD's needs a bigger plan): an `E` marker on the
   chart's time axis, an `E 3d` badge in lists when a report is a week or less away, and the date in the details.
+  The calendar from 2 days ago to 4 days ahead reloads every 30 minutes, so a date set or moved this week, and the
+  results reported today, show within the half hour. For stocks in the open list and your books reporting within 30
+  days, the company's own notice of the date is looked for in its news (Finnhub's free company news, every 12 hours):
+  the same date shows `confirmed` (✓ on the badge); a different date within a month replaces the calendar's, marked
+  `moved from` the old one. Hover for the headline.
 - **Past earnings**: the last 8 reports as `E` markers on the time axis (green beat, red miss, gray no estimate);
   hovering one shows the date (sun: before the open, moon: after the close), the period, EPS reported (GAAP, from
-  the SEC filings), adjusted, estimate and surprise, and revenue reported, estimate and surprise. Surprises are reported (GAAP) EPS against the estimate, as on TradingView. Dates, reported EPS
+  the SEC filings), adjusted, estimate and surprise, and revenue reported, estimate and surprise. Reported is the adjusted EPS (what estimates forecast, as on TradingView), with GAAP beside it; the surprise is adjusted EPS against the estimate. A report shows from its release (the 8-K), before its 10-Q is filed. Dates, reported EPS
   and revenue come from SEC EDGAR (8-K item 2.02 and the 10-Q/10-K figures; a fourth fiscal quarter is the year less
   its first three). Estimates come from Finnhub's free plan: EPS for the last 4 quarters, revenue for the latest.
 

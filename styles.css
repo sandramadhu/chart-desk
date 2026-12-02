@@ -739,6 +739,9 @@ input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 
 .dt-earn i { font-style: normal; color: var(--faint); }
 .dt-earn.soon { color: var(--text); }
 .dt-earn.soon b { background: var(--amber); color: var(--on-accent); }
+.dt-earn em { font-style: normal; color: var(--faint); cursor: default; }
+.dt-earn em.moved { color: var(--amber); font-weight: 600; }
+.wl-earn.moved { background: var(--amber); color: var(--on-accent); }
 .wl-sym .wl-tk { flex: none; }
 .wl-sym .wl-badge, .wl-sym .wl-earn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 

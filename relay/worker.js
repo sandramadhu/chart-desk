@@ -444,7 +444,7 @@ async function dateNews(env, ctx, cors, url) {
   const symbol = (url.searchParams.get('symbol') || '').toUpperCase();
   if (!/^[A-Z0-9.\-]{1,12}$/.test(symbol)) return json({ error: 'Give a symbol.' }, 400, cors);
   const cache = typeof caches !== 'undefined' ? caches.default : memCache;
-  const cacheKey = new Request(`https://relay.cache/datenews1/${symbol}`);
+  const cacheKey = new Request(`https://relay.cache/datenews2/${symbol}`);
   const hit = await cache.match(cacheKey);
   if (hit) { const res = new Response(hit.body, hit); for (const [k, v] of Object.entries(cors)) res.headers.set(k, v); return res; }
   const day = (k) => new Date(Date.now() + k * 86400e3).toISOString().slice(0, 10);
@@ -464,12 +464,15 @@ async function dateNews(env, ctx, cors, url) {
 }
 /** The newest item that announces a results date, and the date it names (on or after the day it was published). */
 export function pickDateNews(items) {
-  const about = /\b(announce|report|release|host|present)s?\b[^.]{0,120}\b(results|earnings)\b|\b(results|earnings)\b[^.]{0,60}\b(date|conference call|call)\b/i;
+  // the company's own notice of the date: "to Announce ... Results", "Sets ... Earnings Release Date", "... Earnings
+  // and Conference Call"; not stories about the stock, previews or call transcripts
+  const about = /\b(to|will) (announce|report|release|host|present)\b.{0,100}\b(results|earnings|conference call)\b|\b(sets?|schedules?|confirms?)\b.{0,100}\b(results|earnings|conference call)\b|\b(results|earnings)\b.{0,60}\b(release date|date|conference call|webcast)\b/i;
+  const not = /transcript|should you|ahead of|preview|what to expect|\bstock\b|\bshares\b|price target|analysts?\b|\bvs\.?\b|\bbeats?\b|\bmiss(es)?\b/i;
   const dateRe = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.? (\d{1,2})(?:st|nd|rd|th)?,?(?: (\d{4}))?/gi;
   const sorted = items.filter((x) => x && x.headline).sort((a, b) => (b.datetime || 0) - (a.datetime || 0));
   for (const x of sorted) {
+    if (!about.test(x.headline) || not.test(x.headline)) continue;
     const text = `${x.headline}. ${x.summary || ''}`;
-    if (!about.test(text)) continue;
     const pub = new Date((x.datetime || 0) * 1000);
     for (const m of text.matchAll(dateRe)) {
       const mon = MONTHS.findIndex((n) => n.startsWith(m[1].toLowerCase().slice(0, 3)));
@@ -479,10 +482,10 @@ export function pickDateNews(items) {
       let t = Date.UTC(y, mon, d);
       if (!m[3] && t < pub.getTime() - 86400e3) t = Date.UTC(++y, mon, d); // "January 28" from a December story
       // a results date is after the story and within about 10 weeks of it
-      if (t < pub.getTime() - 86400e3 || t > pub.getTime() + 75 * 86400e3) continue;
+      if (t < pub.getTime() + 12 * 3600e3 || t > pub.getTime() + 75 * 86400e3) continue; // ahead of the story
       const tail = text.slice(Math.max(0, m.index - 80), m.index + 160); // "after the market close on Tuesday, December 1"
-      const when = /before (the )?(u\.s\. )?(market|stock market)s? open|pre-market|premarket/i.test(tail) ? 'bmo'
-        : /after (the )?(u\.s\. )?(market|stock market)s? close|after the bell|post-market/i.test(tail) ? 'amc' : '';
+      const when = /before (the )?(u\.s\. )?((stock )?market|trading)s? (open|opens|session)|before the open|pre-market|premarket|before market hours/i.test(tail) ? 'bmo'
+        : /after (the )?(u\.s\. )?((stock )?market|trading)s? (close|closes|session)|after the close|after the bell|post-market|after market hours/i.test(tail) ? 'amc' : '';
       return { date: new Date(t).toISOString().slice(0, 10), when, headline: String(x.headline).slice(0, 200), source: x.source || '', url: x.url || '', at: x.datetime || 0 };
     }
   }

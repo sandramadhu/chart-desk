@@ -1274,7 +1274,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 48;
+const APP_VERSION = 49;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2223,6 +2223,18 @@ async function loadEarnings() {
   }
   earningsLoading = false;
   if (prov !== state.provider) return;
+  earnRows = all;
+  applyEarnings();
+  if (ok) earningsAt = Date.now();
+  if (!nearTimer) nearTimer = setInterval(refreshNearEarnings, 30 * 60e3);
+  loadDateNews();
+}
+let earnRows = [];
+let nearTimer = null;
+/** The calendar rows into the page's maps: the next date per stock (a company's own notice of it overrides), and the past. */
+function applyEarnings() {
+  const all = earnRows;
+  const today = new Date().toISOString().slice(0, 10);
   const next = new Map();
   const past = new Map();
   for (const e of all) {
@@ -2235,14 +2247,90 @@ async function loadEarnings() {
     const cur = next.get(code);
     if (!cur || e.date < cur.date) next.set(code, e);
   }
+  // the company's own notice in the news: the same date is confirmed; another date within a month replaces it
+  for (const [code, n] of dateNews) {
+    if (!n?.date || n.date < today) continue;
+    const e = next.get(code);
+    if (!e) { if (daysUntil(n.date) <= 75) next.set(code, { symbol: ticker(code), date: n.date, hour: n.when || '', confirmed: true, news: n }); continue; }
+    const apart = Math.abs(daysUntil(n.date) - daysUntil(e.date));
+    if (apart === 0) next.set(code, { ...e, hour: e.hour || n.when || '', confirmed: true, news: n });
+    else if (apart <= 30) next.set(code, { ...e, date: n.date, hour: n.when || '', moved: e.date, confirmed: true, news: n });
+  }
   state.earnings = next;
   state.earningsPast = past;
   if (state.viewAuto && state.bars.length && !TIMEFRAMES[state.tf].intraday) applyVisibleRange(); // room for the date
   state.earningsReady = true;
-  if (ok) earningsAt = Date.now();
   renderWatchlist();
   renderDetails();
   earningsMarks.requestUpdate?.();
+}
+/**
+ * Every 30 minutes (while the page is on screen): the calendar from 2 days ago to 4 days ahead again, so a date set or
+ * moved this week and the results reported today show within the half hour. A report that just came in reloads that
+ * stock's past results.
+ */
+async function refreshNearEarnings() {
+  const prov = state.provider;
+  if (prov?.kind !== 'eodhd' || !earnRows.length) return;
+  if (away()) { missed.add(refreshNearEarnings); return; }
+  const day = (k) => new Date(Date.now() + k * 86400e3).toISOString().slice(0, 10);
+  const from = day(-2);
+  const to = day(4);
+  let fresh;
+  try {
+    const r = await prov.finnhub('/earnings', { from, to });
+    fresh = (r.earningsCalendar || []).map((e) => ({ symbol: e.symbol, date: e.date, hour: e.hour || '', epsEstimate: e.epsEstimate, epsActual: e.epsActual,
+      revenueEstimate: e.revenueEstimate, revenueActual: e.revenueActual, quarter: e.quarter, year: e.year }));
+  } catch { return; }
+  if (prov !== state.provider) return;
+  const before = new Map(earnRows.filter((e) => e.date >= from && e.date <= to).map((e) => [e.symbol + '|' + e.date, e]));
+  earnRows = [...earnRows.filter((e) => e.date < from || e.date > to), ...fresh];
+  store.set('earningsCal', { at: store.get('earningsCal', {}).at || Date.now(), rows: earnRows });
+  for (const e of fresh) {
+    const old = before.get(e.symbol + '|' + e.date);
+    if (e.epsActual == null || old?.epsActual != null) continue;
+    const code = codeOf(e.symbol); // just reported: its results again
+    state.results.delete(code);
+    store.set('results.' + code, null);
+    if (code === state.code) loadResults(code);
+  }
+  applyEarnings();
+  loadDateNews();
+}
+/** code -> the company's own notice of its next results date, from its news: { date, when, headline, source, url, at }. */
+const dateNews = new Map(Object.entries(store.get('dateNews', {})).map(([c, v]) => [c, v]));
+let dateNewsBusy = false;
+/**
+ * Each stock in the open list and your books that reports within 30 days: its news searched for the company's notice
+ * of the date, every 12 hours (one Finnhub call each, spaced out). Confirms the calendar's date, or moves it.
+ */
+async function loadDateNews() {
+  const prov = state.provider;
+  if (prov?.kind !== 'eodhd' || dateNewsBusy || !state.earningsReady) return;
+  if (away()) { missed.add(loadDateNews); return; }
+  const codes = [...new Set([...(activeList()?.codes || []), ...holdingCodes()])].filter((c) => {
+    if (!c.endsWith('.US')) return false;
+    const e = state.earnings.get(c);
+    const d = e ? daysUntil(e.moved || e.date) : NaN;
+    const n = dateNews.get(c);
+    return d >= 0 && d <= 30 && !(n && Date.now() - n.checked < 12 * 3600e3);
+  }).slice(0, 25);
+  if (!codes.length) return;
+  dateNewsBusy = true;
+  try {
+    for (const code of codes) {
+      let n;
+      try { n = await prov.finnhub('/datenews', { symbol: ticker(code) }); } catch { break; } // Finnhub's limit: later
+      if (prov !== state.provider) return;
+      dateNews.set(code, { ...(n?.date ? n : {}), checked: Date.now() });
+    }
+    const keep = {};
+    for (const [c, v] of dateNews) if (Date.now() - v.checked < 3 * 86400e3) keep[c] = v;
+    store.set('dateNews', keep);
+  } finally {
+    dateNewsBusy = false;
+  }
+  applyEarnings();
 }
 const daysUntil = (date) => Math.round((Date.parse(date + 'T00:00:00Z') - Date.parse(new Date().toISOString().slice(0, 10) + 'T00:00:00Z')) / 86400e3);
 function earningsBadge(code) {
@@ -2250,7 +2338,7 @@ function earningsBadge(code) {
   if (!e) return '';
   const d = daysUntil(e.date);
   if (d < 0 || d > 7) return '';
-  return `<span class="wl-earn" title="Earnings ${esc(fmtDate(e.date))}${HOUR[e.hour] ? ', ' + HOUR[e.hour] : ''}">E ${d === 0 ? 'today' : d + 'd'}</span>`;
+  return `<span class="wl-earn${e.moved ? ' moved' : ''}" title="Earnings ${esc(fmtDate(e.date))}${HOUR[e.hour] ? ', ' + HOUR[e.hour] : ''}${e.moved ? `, moved from ${esc(fmtDate(e.moved))}` : e.confirmed ? ', confirmed by the company' : ''}">E ${d === 0 ? 'today' : d + 'd'}${e.confirmed ? ' \u2713' : ''}</span>`;
 }
 function earningsLine(code) {
   if (state.provider?.kind !== 'eodhd' || !code.endsWith('.US')) return '';
@@ -2259,7 +2347,9 @@ function earningsLine(code) {
   const e = state.earnings.get(code);
   const d = daysUntil(e.date);
   const when = d === 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d} days`;
-  return `<div class="dt-earn${d <= 7 ? ' soon' : ''}"><b>E</b><span>Earnings ${esc(fmtDate(e.date))}${HOUR[e.hour] ? `, ${HOUR[e.hour]}` : ''} <i>\u00b7 ${when}</i></span></div>`;
+  const src = e.news ? ` title="${esc(`${e.news.headline}${e.news.source ? ` (${e.news.source})` : ''}`)}"` : '';
+  const note = e.moved ? ` <em class="moved"${src}>\u00b7 moved from ${esc(fmtDate(e.moved))}</em>` : e.confirmed ? ` <em${src}>\u00b7 confirmed</em>` : '';
+  return `<div class="dt-earn${d <= 7 ? ' soon' : ''}"><b>E</b><span>Earnings ${esc(fmtDate(e.date))}${HOUR[e.hour] ? `, ${HOUR[e.hour]}` : ''} <i>\u00b7 ${when}</i>${note}</span></div>`;
 }
 /**
  * The 15-minute chart's sessions: pre-market and after hours as soft bands behind the candles and the volume, as on
