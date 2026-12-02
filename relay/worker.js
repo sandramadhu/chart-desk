@@ -467,13 +467,13 @@ const REVENUE_TAGS = ['RevenueFromContractWithCustomerExcludingAssessedTax', 'Re
 /**
  * A company's reported quarters from SEC EDGAR (official and free): its earnings-release filings (8-K item 2.02,
  * with their exact time) and its diluted EPS and revenue facts. The SEC company number comes from Finnhub's filings
- * list. The filings and facts pass through as text for the page to read. /results?symbol=AAPL, cached 12 hours.
+ * list. The filings and facts pass through as text for the page to read. /results?symbol=AAPL, cached 3 hours.
  */
 async function results(env, ctx, cors, url) {
   const symbol = (url.searchParams.get('symbol') || '').toUpperCase();
   if (!/^[A-Z0-9.\-]{1,12}$/.test(symbol)) return json({ error: 'Give a symbol.' }, 400, cors);
   const cache = typeof caches !== 'undefined' ? caches.default : null;
-  const cacheKey = new Request(`https://relay.cache/results4/${symbol}`);
+  const cacheKey = new Request(`https://relay.cache/results5/${symbol}`);
   if (cache) {
     const hit = await cache.match(cacheKey);
     if (hit) {
@@ -518,7 +518,7 @@ async function results(env, ctx, cors, url) {
   const body = `{"symbol":${JSON.stringify(symbol)},"cik":${JSON.stringify(cik)},"submissions":${raw(submissions)},`
     + `"eps":${raw(eps)},"shares":${raw(shares)},"sharesBasic":${raw(sharesBasic)},"cover":${JSON.stringify(cover)},`
     + `"revenue":[${revs.map(raw).join(',')}]}`;
-  const out = new Response(body, { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=43200' } });
+  const out = new Response(body, { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=10800' } });
   if (cache) ctx?.waitUntil?.(cache.put(cacheKey, out.clone()));
   for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
   return out;

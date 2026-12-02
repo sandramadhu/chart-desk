@@ -2424,7 +2424,7 @@ async function fetchResults(code) {
   const prov = state.provider;
   if (prov?.kind !== 'eodhd' || !code.endsWith('.US') || state.results.has(code) || code !== state.code) return;
   const kept = store.get('results.' + code, null); // kept in this browser for 12 hours
-  if (kept && kept.fund && kept.v === 3 && Date.now() - kept.at < 12 * 3600e3) {
+  if (kept && kept.fund && kept.v === 4 && Date.now() - kept.at < 3 * 3600e3) {
     state.results.set(code, kept.reports);
     fundOf.set(code, kept.fund);
     if (kept.shares) sharesOf.set(code, kept.shares);
@@ -2447,7 +2447,7 @@ async function fetchResults(code) {
   fundOf.set(code, fund);
   const shares = sec ? sharesOut(sec) : null;
   if (shares) sharesOf.set(code, shares);
-  if (sec && eps4) store.set('results.' + code, { at: Date.now(), reports, fund, shares, v: 3 });
+  if (sec && eps4) store.set('results.' + code, { at: Date.now(), reports, fund, shares, v: 4 });
   earningsMarks.requestUpdate?.();
   if (code === state.code) renderDetails();
 }
