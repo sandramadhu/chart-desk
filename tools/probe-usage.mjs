@@ -10,7 +10,7 @@ const by = {};
 const tot = {};
 for (const [k, v] of rows) {
   const [day, , dev, why, ep, src] = String(k).split('|'); // date|hour|device|why|endpoint|cache-or-eodhd; [calls, requests]
-  const n = Array.isArray(v) ? Number(v[0]) : Number(v);
+  const n = Array.isArray(v) ? Number(v[1]) : Number(v); // [requests, EODHD calls]
   const g = `${day} ${(why || '-').padEnd(9)} ${ep.padEnd(10)} ${src}`;
   by[g] = (by[g] || 0) + n;
   const t = `${day} ${src}`;
