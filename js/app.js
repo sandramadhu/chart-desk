@@ -1274,7 +1274,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 49;
+const APP_VERSION = 50;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2249,12 +2249,12 @@ function applyEarnings() {
   }
   // the company's own notice in the news: the same date is confirmed; another date within a month replaces it
   for (const [code, n] of dateNews) {
-    if (!n?.date || n.date < today) continue;
+    if (!n?.date || n.date < today || !aboutCompany(code, n.headline)) continue;
     const e = next.get(code);
-    if (!e) { if (daysUntil(n.date) <= 75) next.set(code, { symbol: ticker(code), date: n.date, hour: n.when || '', confirmed: true, news: n }); continue; }
+    if (!e) { if (n.inHeadline && daysUntil(n.date) <= 75) next.set(code, { symbol: ticker(code), date: n.date, hour: n.when || '', confirmed: true, news: n }); continue; }
     const apart = Math.abs(daysUntil(n.date) - daysUntil(e.date));
     if (apart === 0) next.set(code, { ...e, hour: e.hour || n.when || '', confirmed: true, news: n });
-    else if (apart <= 30) next.set(code, { ...e, date: n.date, hour: n.when || '', moved: e.date, confirmed: true, news: n });
+    else if (apart <= 30 && n.inHeadline) next.set(code, { ...e, date: n.date, hour: n.when || '', moved: e.date, confirmed: true, news: n });
   }
   state.earnings = next;
   state.earningsPast = past;
@@ -2296,6 +2296,12 @@ async function refreshNearEarnings() {
   }
   applyEarnings();
   loadDateNews();
+}
+/** The headline names the company (a stock's news also carries other companies' stories): its name's first word, or its ticker. */
+function aboutCompany(code, headline) {
+  const h = String(headline || '').toLowerCase();
+  const word = String(metaOf(code).name || '').replace(/^the\s+/i, '').split(/[\s,.]+/)[0].toLowerCase();
+  return (word.length >= 3 && h.includes(word)) || new RegExp(`\\b${ticker(code).toLowerCase()}\\b`).test(h);
 }
 /** code -> the company's own notice of its next results date, from its news: { date, when, headline, source, url, at }. */
 const dateNews = new Map(Object.entries(store.get('dateNews', {})).map(([c, v]) => [c, v]));

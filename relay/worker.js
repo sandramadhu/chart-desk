@@ -444,7 +444,7 @@ async function dateNews(env, ctx, cors, url) {
   const symbol = (url.searchParams.get('symbol') || '').toUpperCase();
   if (!/^[A-Z0-9.\-]{1,12}$/.test(symbol)) return json({ error: 'Give a symbol.' }, 400, cors);
   const cache = typeof caches !== 'undefined' ? caches.default : memCache;
-  const cacheKey = new Request(`https://relay.cache/datenews2/${symbol}`);
+  const cacheKey = new Request(`https://relay.cache/datenews3/${symbol}`);
   const hit = await cache.match(cacheKey);
   if (hit) { const res = new Response(hit.body, hit); for (const [k, v] of Object.entries(cors)) res.headers.set(k, v); return res; }
   const day = (k) => new Date(Date.now() + k * 86400e3).toISOString().slice(0, 10);
@@ -486,7 +486,9 @@ export function pickDateNews(items) {
       const tail = text.slice(Math.max(0, m.index - 80), m.index + 160); // "after the market close on Tuesday, December 1"
       const when = /before (the )?(u\.s\. )?((stock )?market|trading)s? (open|opens|session)|before the open|pre-market|premarket|before market hours/i.test(tail) ? 'bmo'
         : /after (the )?(u\.s\. )?((stock )?market|trading)s? (close|closes|session)|after the close|after the bell|post-market|after market hours/i.test(tail) ? 'amc' : '';
-      return { date: new Date(t).toISOString().slice(0, 10), when, headline: String(x.headline).slice(0, 200), source: x.source || '', url: x.url || '', at: x.datetime || 0 };
+      // the date in the headline itself is the company's word; one from the story's text, less sure
+      const inHeadline = m.index < x.headline.length;
+      return { date: new Date(t).toISOString().slice(0, 10), when, inHeadline, headline: String(x.headline).slice(0, 200), source: x.source || '', url: x.url || '', at: x.datetime || 0 };
     }
   }
   return null;

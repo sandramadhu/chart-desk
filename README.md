@@ -87,7 +87,7 @@ repository variable) names that repository if it isn't `<you>/signal-generator`.
   results reported today, show within the half hour. For stocks in the open list and your books reporting within 30
   days, the company's own notice of the date is looked for in its news (Finnhub's free company news, every 12 hours):
   the same date shows `confirmed` (✓ on the badge); a different date within a month replaces the calendar's, marked
-  `moved from` the old one. Hover for the headline.
+  `moved from` the old one, but only when the headline itself names the date and the company. Hover for the headline.
 - **Past earnings**: the last 8 reports as `E` markers on the time axis (green beat, red miss, gray no estimate);
   hovering one shows the date (sun: before the open, moon: after the close), the period, EPS reported (GAAP, from
   the SEC filings), adjusted, estimate and surprise, and revenue reported, estimate and surprise. Reported is the adjusted EPS (what estimates forecast, as on TradingView), with GAAP beside it; the surprise is adjusted EPS against the estimate. A report shows from its release (the 8-K), before its 10-Q is filed. Dates, reported EPS
