@@ -2,7 +2,7 @@
 import { classify } from '../js/news.js';
 const relay = process.env.RELAY_URL;
 const key = process.env.CHARTS_ACCESS_KEY || '';
-for (const [sym, name] of [['GOOGL', 'Alphabet Inc. (Class A)'], ['PLTR', 'Palantir Technologies']]) {
+for (const [sym, name] of [['GOOG', 'Alphabet Inc. (Class C)'], ['BRK.B', 'Berkshire Hathaway'], ['META', 'Meta Platforms'], ['FOXA', 'Fox Corp']]) {
   const r = await fetch(`${relay}/news?symbols=${sym}&days=60&key=${encodeURIComponent(key)}`, { headers: { 'X-Access-Key': key } });
   const j = r.ok ? await r.json() : await r.text();
   console.log(`${sym}: HTTP ${r.status}, ${Array.isArray(j) ? j.length + ' stories' : j}`);
