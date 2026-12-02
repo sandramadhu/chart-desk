@@ -55,6 +55,7 @@
     <button class="btn today-btn views-btn" id="viewsBtn" aria-haspopup="menu" aria-expanded="false">Views<span data-icon="chevron" data-size="14"></span></button>
     <button class="btn today-btn" id="dtBtn" hidden aria-pressed="false" title="Details for this symbol (I)">Details</button>
     <button class="btn today-btn" id="earnBtn" hidden title="Earnings this week and next">Earnings</button>
+    <button class="btn today-btn" id="newsBtn" hidden title="News on your holdings and the open list">News</button>
     <button class="btn today-btn" id="heatBtn" hidden title="Sector heatmap of the S&amp;P 500 and 400">Heatmap</button>
     <button class="btn today-btn" id="pfBtn" hidden>Portfolio</button>
     <button class="btn today-btn" id="todayBtn" hidden>Today</button>
@@ -184,6 +185,15 @@
   </div>
   <div class="heat" id="heat"></div>
   <p class="heat-note" id="heatNote"></p>
+</dialog>
+<dialog id="newsDlg" class="dlg dlg-heat dlg-news" aria-labelledby="newsTitle">
+  <div class="heat-top nz-top">
+    <h2 id="newsTitle">News</h2><small id="newsSub" class="nz-sub"></small>
+    <span class="grow"></span>
+    <button class="btn icon" id="newsClose" title="Close" data-icon="x"></button>
+    <div class="nz-ctl" id="newsCtl"></div>
+  </div>
+  <div class="nz-body" id="newsBody"></div>
 </dialog>
 <dialog id="earnDlg" class="dlg dlg-heat dlg-earn" aria-labelledby="earnTitle">
   <div class="heat-top">

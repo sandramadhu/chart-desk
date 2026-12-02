@@ -88,6 +88,7 @@ export default {
     ctx = { waitUntil: (p) => (outer?.waitUntil ? outer.waitUntil(p) : p), tag, env };
     if (url.pathname === '/usage') return usage(env, ctx, cors, request);
     if (url.pathname === '/bars') return alpacaBars(env, ctx, cors, url);
+    if (url.pathname === '/news') return alpacaNews(env, ctx, cors, url);
     if (url.pathname === '/book') return book(env, ctx, cors, url.searchParams.has('fresh'));
     if (url.pathname === '/next') return next(env, ctx, cors, url.searchParams.has('fresh'));
     if (url.pathname === '/earnings') return earnings(env, ctx, cors, url);
@@ -1144,6 +1145,47 @@ async function alpacaBars(env, ctx, cors, url) {
   }
   await iexTail(env, sym, rows);
   const body = new Response(JSON.stringify(rows), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=120' } });
+  ctx.waitUntil(cache.put(key, body.clone()));
+  for (const [k, v] of Object.entries(cors)) body.headers.set(k, v);
+  return body;
+}
+
+/**
+ * Company news from Alpaca (free with the account): many stocks in one call. /news?symbols=MRVL,NVDA&days=7 ->
+ * [{ id, t, h, s, src, u, sy }] newest first (time in seconds, headline, summary, source, link, the stocks tagged), at
+ * most 300. Cached 5 minutes.
+ */
+async function alpacaNews(env, ctx, cors, url) {
+  if (!env.ALPACA_KEY_ID || !env.ALPACA_SECRET_KEY) return json({ error: 'News needs the Alpaca keys on the relay.' }, 501, cors);
+  const syms = [...new Set(String(url.searchParams.get('symbols') || '').toUpperCase().split(',').map((x) => x.trim().replace(/-/g, '.')).filter((x) => /^[A-Z][A-Z0-9.]{0,9}$/.test(x)))].sort();
+  if (!syms.length || syms.length > 100) return json({ error: 'Give 1 to 100 symbols.' }, 400, cors);
+  const days = Math.max(1, Math.min(90, Number(url.searchParams.get('days')) || 14));
+  const cache = typeof caches !== 'undefined' ? caches.default : memCache;
+  const key = new Request(`https://relay.cache/news1/${days}/${encodeURIComponent(syms.join(','))}`);
+  const hit = await cache.match(key);
+  if (hit) { const r = new Response(hit.body, hit); for (const [k, v] of Object.entries(cors)) r.headers.set(k, v); return r; }
+  const u = new URL('https://data.alpaca.markets/v1beta1/news');
+  u.searchParams.set('symbols', syms.join(','));
+  u.searchParams.set('start', new Date(Date.now() - days * 86400e3).toISOString());
+  u.searchParams.set('limit', '50');
+  u.searchParams.set('sort', 'desc');
+  const out = [];
+  let token = null;
+  for (let page = 0; page < 6; page++) {
+    if (token) u.searchParams.set('page_token', token);
+    let r;
+    try {
+      r = await fetch(u.toString(), { headers: { 'APCA-API-KEY-ID': env.ALPACA_KEY_ID, 'APCA-API-SECRET-KEY': env.ALPACA_SECRET_KEY, Accept: 'application/json' } });
+    } catch { return json({ error: "The relay couldn't reach Alpaca." }, 502, cors); }
+    if (!r.ok) return json({ error: r.status === 429 ? 'Alpaca asked to slow down; try again in a minute.' : `Alpaca answered ${r.status}.` }, 502, cors);
+    const j = await r.json();
+    for (const n of j.news || []) {
+      out.push({ id: n.id, t: Math.floor(Date.parse(n.created_at) / 1000), h: String(n.headline || '').slice(0, 300), s: String(n.summary || '').slice(0, 600), src: n.source || '', u: n.url || '', sy: (n.symbols || []).slice(0, 12) });
+    }
+    token = j.next_page_token;
+    if (!token) break;
+  }
+  const body = new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' } });
   ctx.waitUntil(cache.put(key, body.clone()));
   for (const [k, v] of Object.entries(cors)) body.headers.set(k, v);
   return body;

@@ -549,3 +549,16 @@
   }
   :root[data-look="studio"] body:has(.m-hint) .toasts { bottom: calc(var(--g-bar) + var(--g-gap) + 76px); } /* notices above the hint */
 }
+
+/* the news view on the phone: full screen, the filters scroll sideways */
+@media (max-width: 640px) {
+  .dlg-news { width: 100vw; }
+  .nz-body { padding: 0 16px calc(env(safe-area-inset-bottom, 0px) + 40px); }
+  .nz-row { grid-template-columns: 58px minmax(0, 1fr); gap: 10px; }
+  .nz-ctl { flex-wrap: nowrap; overflow: hidden; order: 4; }
+  .nz-top #newsClose { order: 2; }
+  .nz-top .nz-sub { order: 3; flex-basis: 100%; margin-top: -6px; }
+  .nz-top .grow { order: 1; }
+  .nz-chips { min-width: 0; }
+  .nz-txt .h { font-size: 15px; }
+}

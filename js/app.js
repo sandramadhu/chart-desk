@@ -8,6 +8,7 @@ import { LiveFeed } from './live.js';
 import { parseBooks, holdingsOf, fillsOf, codeOf, tickerOf, weeklyExit, STOP_DESIGNS } from './book.js';
 import { nextInLine, rankMove, parseScreener, return63to21 } from './next.js';
 import { pastReports, growth } from './results.js';
+import { classify, dedupe } from './news.js';
 import { replay, combine, stats } from './portfolio.js';
 import { findBases, findTight } from './patterns.js';
 import { startSync, syncState } from './sync.js';
@@ -145,6 +146,7 @@ function applyThemeSetting() {
   // the look (Classic, Midnight, Paper) and the accent colour, on top of light / dark
   if (settings.look && settings.look !== 'classic') root.dataset.look = settings.look; else delete root.dataset.look;
   $('#dtBtn').hidden = !studio();
+  $('#newsBtn').hidden = !studio();
   if (!studio()) toggleDetails(false);
   if (settings.accent && settings.accent !== 'blue') root.dataset.accent = settings.accent; else delete root.dataset.accent;
   $('#themeBtn').innerHTML = icon(settings.theme === 'dark' ? 'moon' : settings.theme === 'light' ? 'sun' : 'auto');
@@ -1257,6 +1259,8 @@ async function selectSymbol(code, { fromList = false } = {}) {
   renderWatchlist();
   if (!fromList) scrollRowIntoView();
   loadResults(code);
+  state.newsBar = -1;
+  loadStockNews(code);
   await Promise.all([loadChart(), loadDetails(), ensureMeta(code), quoteNow(code)]);
 }
 async function ensureMeta(code) {
@@ -1274,7 +1278,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 51;
+const APP_VERSION = 52;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2422,6 +2426,48 @@ const earningsMarks = {
     return [this.view];
   },
   spots: [],
+  newsSpots: [],
+  /** Studio: an N above the strip on each session with news that matters (blue: results; amber: an event; gray: other). */
+  drawNews(ctx, size) {
+    this.newsSpots = [];
+    const list = stockNews.get(state.code)?.list;
+    if (!list?.length || TIMEFRAMES[state.tf].intraday) return;
+    const ts = chart.timeScale();
+    // which bars have news: worked out again only when the stories, the bars or the history change (not while panning)
+    const key = [state.code, state.tf, list.length, state.bars.length, state.bars[0]?.time, state.curDaily?.length].join('|');
+    if (this.newsKey !== key) {
+      this.newsKey = key;
+      this.newsBars = new Map();
+      for (const x of list) {
+        if (!importantNews(x)) continue;
+        const i = newsBar(x.t);
+        if (i >= 0) this.newsBars.set(i, Math.max(this.newsBars.get(i) || 0, x.rank));
+      }
+    }
+    const byBar = this.newsBars;
+    const cy = size.height - 12 - 14 - 13;
+    ctx.save();
+    for (const [i, rank] of byBar) {
+      const x = ts.logicalToCoordinate(i);
+      if (x == null || x < -10 || x > size.width + 10) continue;
+      const sel = state.newsBar === i;
+      const color = rank >= 5 ? TH.accent : rank >= 4 ? TH.amber : TH.faint;
+      ctx.beginPath();
+      ctx.arc(x, cy, 8, 0, Math.PI * 2);
+      ctx.fillStyle = sel ? color : TH.surface;
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+      ctx.fillStyle = sel ? TH.surface : color;
+      ctx.font = `650 9.5px ${TH.fontNum}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('N', x, cy + 0.5);
+      this.newsSpots.push({ x, y: cy, i });
+    }
+    ctx.restore();
+  },
   /** Studio: one strip along the bottom of the price pane: breakouts (a ring), your fills (filled: bought; ring: sold). */
   drawRail(ctx, size) {
     const ts = chart.timeScale();
@@ -2477,7 +2523,7 @@ const earningsMarks = {
     }
     const e = state.earnings.get(state.code);
     if (e && !items.some((x) => x.date === e.date)) items.push({ date: e.date, color: TH.amber, upcoming: e, dashed: true });
-    if (studio()) this.drawRail(ctx, size);
+    if (studio()) { this.drawRail(ctx, size); this.drawNews(ctx, size); } else this.newsSpots = [];
     ctx.save();
     for (const it of items) {
       const x = xOf(it.date);
@@ -2674,6 +2720,247 @@ function renderEarnTip(param) {
   tip.style.left = `${Math.max(8, left)}px`;
   tip.style.top = `${Math.max(8, spot.y - tip.offsetHeight - 8)}px`;
   return true;
+}
+
+
+// ---------------------------------------------------------------- company news (Alpaca, through the relay)
+const newsCache = new Map(); // "days|symbols" -> { at, items }
+const alpacaSym = (code) => ticker(code).replace(/-/g, '.');
+/** Stories for these stocks over the last `days` days, newest first (one call; the relay keeps it 5 minutes). */
+async function fetchNews(codes, days) {
+  const prov = state.provider;
+  if (prov?.kind !== 'eodhd') return [];
+  const syms = [...new Set(codes.filter((c) => c.endsWith('.US')).map(alpacaSym))].slice(0, 100);
+  if (!syms.length) return [];
+  const key = days + '|' + [...syms].sort().join(',');
+  const hit = newsCache.get(key);
+  if (hit && Date.now() - hit.at < 5 * 60e3) return hit.items;
+  const items = await prov.get('/news', { symbols: syms.join(','), days, _why: 'news' });
+  newsCache.set(key, { at: Date.now(), items: Array.isArray(items) ? items : [] });
+  return newsCache.get(key).items;
+}
+/** The stories that matter for these stocks: a row per stock a story is about, typed, near-copies dropped, newest first. */
+function relevantNews(items, codes) {
+  const bySym = new Map(codes.map((c) => [alpacaSym(c), c]));
+  const out = [];
+  for (const it of items) {
+    for (const s of it.sy || []) {
+      const code = bySym.get(s);
+      if (!code) continue;
+      const c = classify({ headline: it.h, symbols: it.sy }, s, metaOf(code).name || '');
+      if (!c) continue;
+      out.push({ ...it, code, sym: s, kind: c.kind, label: c.label, rank: c.rank, headline: it.h, created_at: new Date(it.t * 1000).toISOString() });
+    }
+  }
+  out.sort((a, b) => b.t - a.t);
+  return dedupe(out);
+}
+const newsDaily = new Map(); // code -> daily rows already loaded (the lists' 20-day charts load them): for each story's move
+async function loadNewsDaily(codes) {
+  const cache = state.provider?.cache;
+  if (!cache) return;
+  for (const c of codes) {
+    const hit = cache.get(c + '|d') || cache.get(c + '|dfull');
+    if (hit) { const rows = await hit.p.catch(() => null); if (rows?.length) newsDaily.set(c, rows); }
+  }
+}
+/** The session a story fell in: its day, or the next one when it came after the 4 pm ET close. */
+function storySession(t) {
+  const day = etDay(t);
+  const mins = ((t + tzOffset(t, 'America/New_York')) - day) / 60;
+  return { day, after: mins >= 960 };
+}
+/** The stock's move (%) in the session the story fell in, from its daily history; NaN when it isn't loaded. */
+function storyMove(code, t) {
+  const rows = (code === state.code && state.curDaily) || newsDaily.get(code);
+  if (!rows?.length) return NaN;
+  const { day, after } = storySession(t);
+  const i = rows.findIndex((r) => (after ? r.time > day : r.time >= day));
+  if (i < 1) return NaN;
+  const q = state.quotes.get(code);
+  const close = i === rows.length - 1 && Number.isFinite(q?.price) ? q.price : rows[i].close;
+  return (close / rows[i - 1].close - 1) * 100;
+}
+/** Important: an event that changes the story, or any story on a day the stock moved 4% or more. */
+const importantNews = (x) => x.rank >= 3 || Math.abs(storyMove(x.code, x.t)) >= 4;
+const newsTag = (x) => (x.label && x.rank >= 2 ? `<span class="nz-tag k${Math.min(5, Math.max(3, x.rank))}">${esc(x.label)}</span>` : '');
+const newsTime = (t) => new Intl.DateTimeFormat('en-US', { timeZone: tzName(), hour: 'numeric', minute: '2-digit' }).format(new Date(t * 1000)).toLowerCase().replace(' ', ' ');
+function newsDayLabel(t) {
+  const f = (d) => new Intl.DateTimeFormat('en-US', { timeZone: tzName(), weekday: 'short', month: 'short', day: 'numeric' }).format(d);
+  const day = f(new Date(t * 1000));
+  if (day === f(new Date())) return `Today · ${day}`;
+  if (day === f(new Date(Date.now() - 86400e3))) return `Yesterday · ${day}`;
+  return day;
+}
+const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : '');
+/** The chart bar a story belongs to (the session it fell in), or -1. */
+function newsBar(t) {
+  const bars = state.bars;
+  if (!bars.length || TIMEFRAMES[state.tf].intraday) return -1;
+  const { day, after } = storySession(t);
+  const target = after ? day + 86400 : day;
+  let lo = 0;
+  let hi = bars.length - 1;
+  if (target < bars[0].time) return -1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (bars[m].time <= target) lo = m; else hi = m - 1; }
+  return lo;
+}
+
+const stockNews = new Map(); // code -> { at, list }
+/** The open stock's news (60 days), for Details and the chart's N markers. */
+async function loadStockNews(code) {
+  if (!code?.endsWith('.US') || state.provider?.kind !== 'eodhd') return;
+  const cur = stockNews.get(code);
+  if (cur && Date.now() - cur.at < 5 * 60e3) return;
+  stockNews.set(code, { at: Date.now(), list: cur?.list || null });
+  try {
+    const items = await fetchNews([code], 60);
+    stockNews.set(code, { at: Date.now(), list: relevantNews(items, [code]) });
+  } catch {
+    stockNews.set(code, { at: 0, list: cur?.list || null }); // no news (no keys, or Alpaca down): no block, not "none"
+    return;
+  }
+  if (code === state.code) { renderDetails(); earningsMarks.requestUpdate?.(); }
+}
+/** Details: the stock's latest stories that matter, by day; the chart marker's day highlighted. */
+function newsHtml(code) {
+  if (!studio() || !code?.endsWith('.US') || state.provider?.kind !== 'eodhd') return '';
+  const s = stockNews.get(code);
+  if (!s?.list) return '';
+  if (!s.list.length) return '<div class="dt-block nz-blk"><div class="dt-lbl">News</div><p class="nz-none">No company news in the last 60 days.</p></div>';
+  const hlBar = state.newsBar ?? -1;
+  const lit = (x) => hlBar >= 0 && newsBar(x.t) === hlBar;
+  let shown = s.list.filter((x) => x.rank >= 2 || importantNews(x)).slice(0, 5);
+  const extra = s.list.filter((x) => lit(x) && !shown.includes(x));
+  shown = [...shown, ...extra].sort((a, b) => b.t - a.t);
+  const more = s.list.length - shown.length;
+  let h = `<div class="dt-block nz-blk" id="nzBlock"><div class="dt-lbl">News<button class="nz-all" data-news-stock>All</button></div>`;
+  let day = '';
+  for (const x of shown) {
+    const d = newsDayLabel(x.t);
+    if (d !== day) { h += `<div class="nz-day">${esc(d)}</div>`; day = d; }
+    const u = safeUrl(x.u);
+    h += `<a class="nz-it${lit(x) ? ' hl' : ''}"${u ? ` href="${esc(u)}" target="_blank" rel="noopener"` : ''}><b>${newsTag(x)}${esc(x.h)}</b><small>${esc(x.src || 'News')} · ${newsTime(x.t)}</small></a>`;
+  }
+  if (more > 0) h += `<button class="nz-more" data-news-stock>${more} more in the last 60 days</button>`;
+  return h + '</div>';
+}
+/** A tap on a chart N marker: that session's stories, highlighted in Details (the phone: the news view, at that day). */
+function openNewsDay(i) {
+  state.newsBar = i;
+  earningsMarks.requestUpdate?.();
+  if (isPhone()) { openNewsFeed({ code: state.code, bar: i }); return; }
+  toggleDetails(true);
+  renderDetails();
+  requestAnimationFrame(() => $('#details .nz-it.hl')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+}
+
+// the news view: your holdings and the open list, or one stock
+const nf = { mode: 'important', kind: 'all', code: null, bar: -1, list: null, open: new Set(), at: 0 };
+const NEWS_KINDS = [['all', 'Everything', null], ['results', 'Results', ['results', 'guidance']], ['deal', 'Deals', ['deal']], ['rating', 'Ratings', ['rating', 'target']], ['leader', 'Leadership', ['leader']], ['legal', 'Legal & policy', ['legal']]];
+const feedCodes = () => [...new Set([...holdingCodes(), ...(isBig() ? [] : activeList().codes)])].filter((c) => c.endsWith('.US')).slice(0, 100);
+let feedNews = null; // the holdings-and-list stories, for Today's line
+async function loadFeed({ quiet = false } = {}) {
+  const codes = nf.code ? [nf.code] : feedCodes();
+  if (!codes.length) { nf.list = []; return; }
+  try {
+    const items = await fetchNews(codes, nf.code ? 60 : 7);
+    await loadNewsDaily(codes);
+    nf.list = relevantNews(items, codes);
+    if (!nf.code) feedNews = nf.list;
+  } catch (err) {
+    if (!quiet) nf.list = nf.list || [];
+    nf.err = err.message;
+  }
+}
+async function openNewsFeed({ code = null, bar = -1 } = {}) {
+  nf.code = code;
+  nf.bar = bar;
+  nf.open = new Set();
+  nf.list = null;
+  if (code) nf.mode = 'all';
+  const d = $('#newsDlg');
+  if (!d.open) d.showModal();
+  renderNewsFeed();
+  await loadFeed();
+  renderNewsFeed();
+  if (bar >= 0) requestAnimationFrame(() => $('#newsBody .nz-row.hl')?.scrollIntoView({ block: 'start' }));
+}
+function renderNewsFeed() {
+  const codes = nf.code ? [nf.code] : feedCodes();
+  $('#newsTitle').textContent = nf.code ? `${ticker(nf.code)} news` : 'News';
+  $('#newsSub').textContent = nf.code ? 'the last 60 days' : `${codes.length} stocks · your holdings${isBig() ? '' : ` and ${activeList().name}`} · 7 days`;
+  $('#newsCtl').innerHTML = `<div class="nz-seg" role="group" aria-label="Which stories">${[['important', 'Important'], ['all', 'All']].map(([k, l]) => `<button data-nm="${k}" aria-pressed="${nf.mode === k}">${l}</button>`).join('')}</div>`
+    + `<div class="nz-chips">${NEWS_KINDS.map(([k, l]) => `<button class="nz-chip" data-nk="${k}" aria-pressed="${nf.kind === k}">${esc(l)}</button>`).join('')}</div>`;
+  const body = $('#newsBody');
+  if (!nf.list) { body.innerHTML = '<p class="nz-none">Loading the news…</p>'; return; }
+  const kinds = NEWS_KINDS.find(([k]) => k === nf.kind)?.[2];
+  const pool = nf.list.filter((x) => !kinds || kinds.includes(x.kind));
+  const shown = pool.filter((x) => nf.mode === 'all' || importantNews(x) || (nf.bar >= 0 && newsBar(x.t) === nf.bar));
+  if (!shown.length) { body.innerHTML = `<p class="nz-none">${nf.err ? esc(nf.err) : nf.mode === 'important' && pool.length ? 'Nothing important. <button class="nz-link" data-nm="all">Show all stories</button>' : 'No stories.'}</p>`; return; }
+  let h = '';
+  let day = '';
+  for (const x of shown) {
+    const d = newsDayLabel(x.t);
+    if (d !== day) { h += `<div class="nz-dh">${esc(d)}</div>`; day = d; }
+    const mv = storyMove(x.code, x.t);
+    const key = x.id + '|' + x.code;
+    const open = nf.open.has(key);
+    const u = safeUrl(x.u);
+    h += `<div class="nz-row${open ? ' open' : ''}${nf.bar >= 0 && newsBar(x.t) === nf.bar ? ' hl' : ''}" data-nid="${esc(key)}">
+      <div class="nz-sym"><b>${esc(ticker(x.code))}</b>${Number.isFinite(mv) ? `<span class="${dirClass(mv)}">${fmtPct(mv)}</span>` : ''}</div>
+      <div class="nz-txt"><div class="h">${newsTag(x)}${esc(x.h)}</div>${x.s ? `<div class="s">${esc(x.s)}</div>` : ''}<div class="m">${esc(x.src || 'News')} · ${newsTime(x.t)}</div>
+      ${open ? `<div class="nz-acts">${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">Read the article ↗</a>` : ''}<button data-nchart="${esc(x.code)}">Chart</button></div>` : ''}</div></div>`;
+  }
+  if (nf.mode === 'important') {
+    const bg = pool.filter((x) => !shown.includes(x));
+    if (bg.length) {
+      const by = {};
+      for (const x of bg) { const k = x.kind === 'target' ? 'price-target changes' : x.kind === 'product' ? 'product news' : x.kind === 'insider' ? 'insider trades' : 'other stories'; by[k] = (by[k] || 0) + 1; }
+      h += `<button class="nz-group" data-nm="all"><b>${bg.length} more</b> in All: ${Object.entries(by).map(([k, n]) => `${k} (${n})`).join(', ')}</button>`;
+    }
+  }
+  body.innerHTML = h;
+}
+function bindNews() {
+  $('#newsBtn').addEventListener('click', () => openNewsFeed());
+  $('#newsClose').addEventListener('click', () => $('#newsDlg').close());
+  $('#newsDlg').addEventListener('close', () => { if (nf.bar >= 0) { nf.bar = -1; } });
+  $('#newsDlg').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) { e.currentTarget.close(); return; }
+    const m = e.target.closest('[data-nm]');
+    if (m) { nf.mode = m.dataset.nm; renderNewsFeed(); return; }
+    const k = e.target.closest('[data-nk]');
+    if (k) { nf.kind = k.dataset.nk; renderNewsFeed(); return; }
+    const c = e.target.closest('[data-nchart]');
+    if (c) { $('#newsDlg').close(); selectSymbol(c.dataset.nchart); document.dispatchEvent(new CustomEvent('chartdesk:open')); return; }
+    if (e.target.closest('a')) return; // the article opens in a new tab
+    const row = e.target.closest('[data-nid]');
+    if (row) { const id = row.dataset.nid; if (nf.open.has(id)) nf.open.delete(id); else nf.open.add(id); renderNewsFeed(); }
+  });
+  $('#details').addEventListener('click', (e) => { if (e.target.closest('[data-news-stock]')) openNewsFeed({ code: state.code }); });
+  chart.subscribeClick((p) => {
+    if (!p?.point) return;
+    const s = earningsMarks.newsSpots.find((x) => Math.abs(p.point.x - x.x) <= 11 && Math.abs(p.point.y - x.y) <= 11);
+    if (s) openNewsDay(s.i);
+  });
+  // the holdings-and-list stories every 10 minutes while the page is on screen, for Today's line
+  const tick = async () => {
+    if (state.provider?.kind !== 'eodhd' || !studio()) return;
+    if (away()) { missed.add(tick); return; }
+    const was = nf.code;
+    if (was || $('#newsDlg').open) return;
+    await loadFeed({ quiet: true });
+    if (todayOpen()) renderToday();
+  };
+  setInterval(tick, 10 * 60e3);
+  setTimeout(tick, 8000);
+}
+/** Today's line: how many important stories on your stocks in the last day. */
+function newsLine() {
+  if (!feedNews || !studio()) return '';
+  const n = feedNews.filter((x) => Date.now() / 1000 - x.t < 86400 && importantNews(x)).length;
+  return n ? `<button class="br-news" data-news><span class="t"><b>${n}</b> important ${n === 1 ? 'story' : 'stories'} on your stocks in the last day</span><span class="go">›</span></button>` : '';
 }
 
 // ---------------------------------------------------------------- watchlist sparklines
@@ -3307,6 +3594,7 @@ function renderBrief(targets) {
   if (then.length) said.push(`${then.join(', and ')}.`.replace(/^./, (c) => c.toUpperCase()));
   let h = `<div class="br-date">${esc(date)} · ${open ? 'Market open' : 'Market closed'} <span class="td-fresh" id="todayFresh">${todayAt ? `Updated ${ago(todayAt)}` : ''}</span></div>`;
   h += `<h2 class="br-head">${said.join(' ') || 'Getting the day ready…'}</h2>`;
+  h += newsLine();
   h += '<div class="br-cards">';
   // the market
   const spy = health?.SPY;
@@ -3434,6 +3722,7 @@ function bindToday() {
         document.dispatchEvent(new CustomEvent('chartdesk:open'));
         return;
       }
+      if (e.target.closest('[data-news]')) { if ($('#todayDlg').open) $('#todayDlg').close(); openNewsFeed(); return; }
       if (e.target.closest('[data-pf-open]')) { if ($('#todayDlg').open) $('#todayDlg').close(); openPortfolio(); return; }
       if (e.target.closest('[data-heat]')) { if ($('#todayDlg').open) $('#todayDlg').close(); openHeat(); return; }
       if (e.target.closest('[data-earn-week]')) { if ($('#todayDlg').open) $('#todayDlg').close(); openEarnWeek(); return; }
@@ -4675,7 +4964,7 @@ function renderDetails() {
       <span class="dt-chg ${dirClass(change)}">${fmtSigned(change, p)}&nbsp; ${fmtPct(changeP)}</span></div>
     <div class="dt-status"><i class="mkt-dot ${st.open ? 'open' : ''}"></i>${esc(statusText)}</div>${extDetail(code)}
     ${updated ? `<div class="dt-upd">${liveQuote ? 'Last quote' : 'Last close'} ${esc(fmtWhen(updated, { withTime: !!liveQuote }))}</div>` : ''}
-    ${earningsLine(code)}`;
+    ${earningsLine(code)}${newsHtml(code)}`;
 
   if (!d) {
     html += `<div class="dt-loading">Loading statistics…</div>`;
@@ -5273,6 +5562,7 @@ function bindUI() {
   bindPortfolio();
   bindPhoneSheet();
   bindEarnWeek();
+  bindNews();
   // Studio: the list's filters fold behind one button that counts those on
   const countFilters = () => {
     const n = $$('#wlFilter .fchip[data-f][aria-pressed="true"]').length + ($('#wlSector').value && !$('#wlSector').hidden ? 1 : 0);
@@ -5304,7 +5594,7 @@ function bindUI() {
     if (openMenu?.anchor === e.currentTarget) { closeMenu(); return; }
     const item = (id, label, sub) => ($(id).hidden ? '' : `<button class="menu-item" data-view="${id}"><span>${label}</span><small>${sub}</small></button>`);
     $('#viewsMenu').innerHTML = item('#todayBtn', 'Today', 'the morning brief') + item('#pfBtn', 'Portfolio', 'books vs SPY')
-      + item('#heatBtn', 'Heatmap', 'sectors and groups') + item('#earnBtn', 'Earnings', 'this week and next') + '<div class="menu-sep"></div><button class="menu-item" data-view="#cmdBtn"><span>Everything else</span><small>⌘K</small></button>';
+      + item('#heatBtn', 'Heatmap', 'sectors and groups') + item('#earnBtn', 'Earnings', 'this week and next') + item('#newsBtn', 'News', 'your holdings and list') + '<div class="menu-sep"></div><button class="menu-item" data-view="#cmdBtn"><span>Everything else</span><small>⌘K</small></button>';
     showMenu($('#viewsMenu'), e.currentTarget, 'right');
   });
   $('#viewsMenu').addEventListener('click', (e) => {

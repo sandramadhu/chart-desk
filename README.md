@@ -88,6 +88,15 @@ repository variable) names that repository if it isn't `<you>/signal-generator`.
   days, the company's own notice of the date is looked for in its news (Finnhub's free company news, every 12 hours):
   the same date shows `confirmed` (✓ on the badge); a different date within a month replaces the calendar's, marked
   `moved from` the old one, but only when the headline itself names the date and the company. Hover for the headline.
+- **News** (Studio; Alpaca's free company news through the relay, the `ALPACA_KEY_ID` / `ALPACA_SECRET_KEY` secrets):
+  stories about many stocks, lists, movers, market wraps, previews, transcripts and other companies' news are left
+  out; each story gets a type (Results, Guidance, Deal, Leadership, Legal & policy, Capital, Index, Rating, then
+  product news, insider trades and price-target changes as background). *Important* is the first seven, plus any story
+  on a session the stock moved 4% or more. Details shows the stock's latest stories by day; an `N` above the chart's
+  marker strip marks each session with an important story (blue results, amber an event, gray other), and a click
+  highlights that day's stories. **News** in the top bar (on the phone, the line in Today) opens one feed for your
+  holdings and the open list: the last 7 days by day, Important or All, filtered by type, each with its day's move;
+  a tap opens the summary, the article and the chart.
 - **Past earnings**: the last 8 reports as `E` markers on the time axis (green beat, red miss, gray no estimate);
   hovering one shows the date (sun: before the open, moon: after the close), the period, EPS reported (GAAP, from
   the SEC filings), adjusted, estimate and surprise, and revenue reported, estimate and surprise. Reported is the adjusted EPS (what estimates forecast, as on TradingView), with GAAP beside it; the surprise is adjusted EPS against the estimate. A report shows from its release (the 8-K), before its 10-Q is filed. Dates, reported EPS

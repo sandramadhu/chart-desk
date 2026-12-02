@@ -27,7 +27,7 @@ if (!env.EODHD_API_TOKEN) console.warn('EODHD_API_TOKEN is not set: only the sam
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
-  if (url.pathname.startsWith('/api/') || url.pathname === '/usage' || url.pathname === '/ext' || url.pathname === '/bars') { // the relay's routes
+  if (url.pathname.startsWith('/api/') || url.pathname === '/usage' || url.pathname === '/ext' || url.pathname === '/bars' || url.pathname === '/news') { // the relay's routes
     const headers = new Headers();
     for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v);
     const out = await worker.fetch(new Request(url, { method: req.method, headers }), env, {});
