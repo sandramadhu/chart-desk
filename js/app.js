@@ -1274,7 +1274,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 47;
+const APP_VERSION = 48;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2439,7 +2439,8 @@ async function fetchResults(code) {
     prov.finnhub('/eps', { symbol }).catch(() => null),
   ]);
   // the bulk calendar already holds the last 45 days' dates, with their revenue estimates
-  const calendar = state.earningsPast.get(code) || [];
+  const today = state.earnings.get(code);
+  const calendar = [...(state.earningsPast.get(code) || []), ...(today ? [today] : [])]; // with today's, once it's out
   const reports = sec ? pastReports(sec, { eps4: Array.isArray(eps4) ? eps4 : [], calendar }) : [];
   state.results.set(code, reports);
   const fund = sec ? growth(sec) : [];

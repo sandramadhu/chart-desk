@@ -64,6 +64,14 @@ const near = (a, b, days) => Math.abs(ms(a) - ms(b)) <= days * DAY;
  * surprisePct }, revenue: { reported, derived, estimate, surprise, surprisePct } }.
  * `eps4` is Finnhub's /stock/earnings list; `calendar` its earnings calendar entries (past and coming).
  */
+/** The quarter after one ending on `end`: 3 months on, kept at the month's end when it ended on one (Jul 31, Oct 31). */
+function nextQuarterEnd(end) {
+  const d = new Date(ms(end));
+  const monthEnd = new Date(d.getTime() + DAY).getUTCDate() === 1;
+  const n = monthEnd ? new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 4, 0)) : new Date(d.getTime() + 91 * DAY);
+  return n.toISOString().slice(0, 10);
+}
+
 export function pastReports(sec, { eps4 = [], calendar = [], count = 8 } = {}) {
   const r = sec?.submissions?.filings?.recent;
   if (!r?.form) return [];
@@ -81,7 +89,12 @@ export function pastReports(sec, { eps4 = [], calendar = [], count = 8 } = {}) {
   const out = [];
   for (const rep of reports) {
     // the quarter it reports: the latest one that ended in the ~3.5 months before the release
-    const end = ends.filter((e) => e < rep.date && ms(rep.date) - ms(e) <= 105 * DAY).pop();
+    let end = ends.filter((e) => e < rep.date && ms(rep.date) - ms(e) <= 105 * DAY).pop();
+    // the release comes days or weeks before the 10-Q: the quarter after the last one filed (its figures from Finnhub)
+    if (!end && ends.length) {
+      const next = nextQuarterEnd(ends[ends.length - 1]);
+      if (next < rep.date && ms(rep.date) - ms(next) <= 105 * DAY) end = next;
+    }
     if (!end) continue;
     if (out.some((x) => x.periodEnd === end)) continue; // a second filing on the same quarter (an amendment)
     const e = eq.find((x) => x.end === end);
