@@ -2,6 +2,8 @@
 
 // what kind of event, from the headline: the first rule that matches
 const KINDS = [
+  // a notice of the date (before the results): background, and gone once the results are out
+  ['schedule', 'Date set', /\bscheduled? to (report|announce|release|host)\b|\b(to|will) (report|announce|release|host)\b.{0,80}\b(results|earnings)\b|\b(sets?|schedules?|confirms?)\b.{0,60}\b(date|conference call|webcast|call)\b|\b(earnings|results) (date|conference call|call|webcast)\b|\bconference call\b|\bearnings preview\b/i],
   ['results', 'Results', /\b(reports?|reported|posts?|announces?)\b.{0,60}\b(results|earnings|quarter|q[1-4]|fiscal)\b|\b(q[1-4]|quarter(ly)?) (results|earnings)\b|\beps\b|\bbeats?\b|\bmiss(es|ed)?\b/i],
   ['guidance', 'Guidance', /\bguidance\b|\boutlook\b|\bforecasts?\b|\b(raises|lowers|cuts|reaffirms|sets)\b.{0,40}\b(view|target|forecast|guidance|outlook)\b/i],
   ['deal', 'Deal', /\b(acquir|acquisition|merger|merge|to buy|takeover|buyout|divest|spin-?off|stake in|joint venture)/i],
@@ -15,7 +17,7 @@ const KINDS = [
   ['product', 'Product', /\b(launch(es|ed)?|unveil(s|ed)?|introduc(es|ed)|partnership|partners with|contract|wins?|awarded|agreement|expands?|approval|approved|fda)\b/i],
 ];
 // stories that aren't about the company: lists, movers, market wraps, option flow, "why is it up"
-const NOISE = /\b(\d+x (long|short)|leveraged|daily etf|stocks? to (watch|buy)|top (gainers|losers|movers)|movers|market (wrap|update|recap)|futures|dow jones|nasdaq (rises|falls|gains)|options? (activity|flow|traders)|unusual|why (is|are|did)|what's going on|here'?s why|should you (buy|sell)|is it time|vs\.?|\d+ stocks|etf|week ahead|earnings preview|what to expect|transcript)\b/i;
+const NOISE = /\b(\d+x (long|short)|leveraged|daily etf|stocks? to (watch|buy)|top (gainers|losers|movers)|movers|market (wrap|update|recap)|futures|dow jones|nasdaq (rises|falls|gains)|options? (activity|flow|traders)|unusual|why (is|are|did)|what's going on|here'?s why|should you (buy|sell)|is it time|vs\.?|\d+ stocks|etf|week ahead|what to expect|transcript)\b/i;
 
 /** { kind, label, rank } for a story about `symbol` (company name `name`), or null when it's noise for that stock. */
 export function classify(item, symbol, name = '') {
@@ -30,7 +32,12 @@ export function classify(item, symbol, name = '') {
   return { kind: 'other', label: '', rank: 1 };
 }
 // 5 and 4: events that change the story; 3: worth knowing; 2 and 1: background (shown under "All")
-const RANK = { results: 5, guidance: 5, deal: 4, leader: 4, legal: 4, capital: 3, index: 3, rating: 3, product: 2, insider: 2, target: 1 };
+const RANK = { schedule: 1, results: 5, guidance: 5, deal: 4, leader: 4, legal: 4, capital: 3, index: 3, rating: 3, product: 2, insider: 2, target: 1 };
+
+/** A notice of the results date is old news once the results are out: dropped when a results story follows it. */
+export function dropSuperseded(items) {
+  return items.filter((x) => x.kind !== 'schedule' || !items.some((y) => y.code === x.code && (y.kind === 'results' || y.kind === 'guidance') && y.t >= x.t && y.t - x.t < 21 * 86400));
+}
 
 /** Near-copies of the same story about the same stock within a day (the same event twice): keep the first. */
 export function dedupe(items) {

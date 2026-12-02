@@ -8,7 +8,7 @@ import { LiveFeed } from './live.js';
 import { parseBooks, holdingsOf, fillsOf, codeOf, tickerOf, weeklyExit, STOP_DESIGNS } from './book.js';
 import { nextInLine, rankMove, parseScreener, return63to21 } from './next.js';
 import { pastReports, growth } from './results.js';
-import { classify, dedupe } from './news.js';
+import { classify, dedupe, dropSuperseded } from './news.js';
 import { replay, combine, stats } from './portfolio.js';
 import { findBases, findTight } from './patterns.js';
 import { startSync, syncState } from './sync.js';
@@ -1278,7 +1278,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 52;
+const APP_VERSION = 53;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2753,7 +2753,7 @@ function relevantNews(items, codes) {
     }
   }
   out.sort((a, b) => b.t - a.t);
-  return dedupe(out);
+  return dropSuperseded(dedupe(out));
 }
 const newsDaily = new Map(); // code -> daily rows already loaded (the lists' 20-day charts load them): for each story's move
 async function loadNewsDaily(codes) {
@@ -2780,6 +2780,19 @@ function storyMove(code, t) {
   const q = state.quotes.get(code);
   const close = i === rows.length - 1 && Number.isFinite(q?.price) ? q.price : rows[i].close;
   return (close / rows[i - 1].close - 1) * 100;
+}
+/** The move to show beside a story: its session's, or, before that session trades, the pre-market or after-hours move. */
+function storyMoveInfo(code, t) {
+  const v = storyMove(code, t);
+  if (Number.isFinite(v)) return { pct: v, tag: '' };
+  const rows = (code === state.code && state.curDaily) || newsDaily.get(code);
+  const e = extShown(code);
+  if (!rows?.length || !e || !Number.isFinite(e.pct)) return { pct: NaN, tag: '' };
+  const { day, after } = storySession(t);
+  const last = rows[rows.length - 1].time;
+  // the story came after the latest session's close, or before today's open: the extended-hours move is its reaction
+  if ((after && day >= last) || (!after && day > last)) return { pct: e.pct, tag: e.kind === 'pre' ? 'pre' : 'after hours' };
+  return { pct: NaN, tag: '' };
 }
 /** Important: an event that changes the story, or any story on a day the stock moved 4% or more. */
 const importantNews = (x) => x.rank >= 3 || Math.abs(storyMove(x.code, x.t)) >= 4;
@@ -2903,12 +2916,12 @@ function renderNewsFeed() {
   for (const x of shown) {
     const d = newsDayLabel(x.t);
     if (d !== day) { h += `<div class="nz-dh">${esc(d)}</div>`; day = d; }
-    const mv = storyMove(x.code, x.t);
+    const mi = storyMoveInfo(x.code, x.t);
     const key = x.id + '|' + x.code;
     const open = nf.open.has(key);
     const u = safeUrl(x.u);
     h += `<div class="nz-row${open ? ' open' : ''}${nf.bar >= 0 && newsBar(x.t) === nf.bar ? ' hl' : ''}" data-nid="${esc(key)}">
-      <div class="nz-sym"><b>${esc(ticker(x.code))}</b>${Number.isFinite(mv) ? `<span class="${dirClass(mv)}">${fmtPct(mv)}</span>` : ''}</div>
+      <div class="nz-sym"><b>${esc(ticker(x.code))}</b>${Number.isFinite(mi.pct) ? `<span class="${dirClass(mi.pct)}">${fmtPct(mi.pct)}</span>${mi.tag ? `<small>${mi.tag}</small>` : ''}` : ''}</div>
       <div class="nz-txt"><div class="h">${newsTag(x)}${esc(x.h)}</div>${x.s ? `<div class="s">${esc(x.s)}</div>` : ''}<div class="m">${esc(x.src || 'News')} · ${newsTime(x.t)}</div>
       ${open ? `<div class="nz-acts">${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">Read the article ↗</a>` : ''}<button data-nchart="${esc(x.code)}">Chart</button></div>` : ''}</div></div>`;
   }
