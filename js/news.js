@@ -5,7 +5,8 @@ const KINDS = [
   // a notice of the date (before the results): background, and gone once the results are out
   ['schedule', 'Date set', /\bscheduled? to (report|announce|release|host)\b|\b(to|will) (report|announce|release|host)\b.{0,80}\b(results|earnings)\b|\b(sets?|schedules?|confirms?)\b.{0,60}\b(date|conference call|webcast|call)\b|\b(earnings|results) (date|conference call|call|webcast)\b|\bconference call\b|\bearnings preview\b/i],
   ['results', 'Results', /\b(reports?|reported|posts?|announces?)\b.{0,60}\b(results|earnings|quarter|q[1-4]|fiscal)\b|\b(q[1-4]|quarter(ly)?) (results|earnings)\b|\beps\b|\bbeats?\b|\bmiss(es|ed)?\b/i],
-  ['guidance', 'Guidance', /\bguidance\b|\boutlook\b|\bforecasts?\b|\b(raises|lowers|cuts|reaffirms|sets)\b.{0,40}\b(view|target|forecast|guidance|outlook)\b/i],
+  // the company's own forecast: "guidance", or the company raising, cutting or issuing its outlook (not "a weak price outlook")
+  ['guidance', 'Guidance', /\bguidance\b|\b(raises|lowers|cuts|reaffirms|sets|issues|boosts|trims|withdraws|reiterates|updates)\b.{0,40}\b(outlook|forecasts?|view|targets?)\b/i],
   ['deal', 'Deal', /\b(acquir|acquisition|merger|merge|to buy|takeover|buyout|divest|spin-?off|stake in|joint venture)/i],
   ['leader', 'Leadership', /\b(ceo|cfo|coo|chief executive|chief financial|president|chair(man|woman)?|board)\b.{0,40}\b(appoint|names?|named|resign|steps? down|depart|retire|succeed|hire|reinstat|return)|\b(reinstates?|ousts?|fires?)\b.{0,40}\b(ceo|cfo|chief|president)|\b(appoints?|names)\b.{0,40}\b(ceo|cfo|chief|president|director)/i],
   ['legal', 'Legal & policy', /\b(lawsuit|sues|sued|settle(ment|s)?|probe|investigation|antitrust|ftc|doj|fcc|sec charges|subpoena|recall|fine[ds]?|regulator[sy]?|ban(s|ned)?|injunction|export controls?|sanctions?|tariffs?|testify|hearing|creditwatch|rating[s]? (cut|lowered|raised)|moody'?s|s&p global ratings)\b/i],
@@ -13,7 +14,7 @@ const KINDS = [
   ['index', 'Index', /\b(s&p 500|s&p midcap|nasdaq-100|added to|join(s|ing)? the)\b.{0,30}\b(index|s&p)/i],
   ['rating', 'Rating', /\b(upgrade[sd]?|downgrade[sd]?|initiat(es|ed)|top( \w+)? pick|conviction|outperform|underperform|overweight|underweight|(positive|negative|bullish|bearish) (stance|view|call))\b/i],
   ['target', 'Price target', /\bprice targets?\b/i],
-  ['insider', 'Insider', /\binsider\b|\bform 4\b|\b(director|officer|ceo|cfo) (buys|sells|sold|bought)\b/i],
+  ['insider', 'Insider', /\binsider\b|\bform 4\b|\b(director|officer|ceo|cfo|president|chair\w*)\b.{0,30}\b(buys|sells|sold|bought|discloses (stock|share) (sale|purchase))\b|\b(stock|share) (sale|purchase) in sec filing\b/i],
   ['product', 'Product', /\b(launch(es|ed)?|unveil(s|ed)?|introduc(es|ed)|partnership|partners with|contract|wins?|awarded|agreement|expands?|approval|approved|fda)\b/i],
 ];
 // stories that aren't about the company: lists, movers, market wraps, option flow, "why is it up"

@@ -1519,11 +1519,13 @@ select.fchip { max-width: 120px; padding-right: 4px; appearance: auto; }
 .nz-more { display: block; margin-top: 6px; color: var(--muted); }
 .nz-more:hover { color: var(--accent); }
 .nz-day { font-size: 11px; color: var(--faint); margin: 10px 0 2px; }
-.nz-it { display: block; padding: 7px 10px; margin: 0 -10px; border-radius: 10px; color: var(--text); text-decoration: none; }
+.nz-blk { gap: 0; }
+.nz-blk .dt-lbl { margin-bottom: 4px; }
+.nz-it { display: block; padding: 6px 10px; margin: 0 -10px; border-radius: 10px; color: var(--text); text-decoration: none; }
 a.nz-it[href]:hover { background: var(--surface-2); }
 .nz-it.hl { background: color-mix(in srgb, var(--amber) 11%, transparent); }
 .nz-it b { display: block; font-weight: 550; font-size: 13.5px; line-height: 1.38; }
-.nz-it small { display: block; color: var(--faint); font-size: 11.5px; margin-top: 2px; }
+.nz-it small { display: block; color: var(--faint); font-size: 11.5px; margin-top: 1px; }
 .nz-none { color: var(--muted); font-size: 13px; margin: 6px 0; }
 .dlg-news { width: min(860px, 96vw); }
 .nz-top { flex-wrap: wrap; row-gap: 10px; }

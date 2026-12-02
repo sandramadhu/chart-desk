@@ -1278,7 +1278,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 53;
+const APP_VERSION = 54;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2848,12 +2848,11 @@ function newsHtml(code) {
   shown = [...shown, ...extra].sort((a, b) => b.t - a.t);
   const more = s.list.length - shown.length;
   let h = `<div class="dt-block nz-blk" id="nzBlock"><div class="dt-lbl">News<button class="nz-all" data-news-stock>All</button></div>`;
-  let day = '';
   for (const x of shown) {
-    const d = newsDayLabel(x.t);
-    if (d !== day) { h += `<div class="nz-day">${esc(d)}</div>`; day = d; }
+    // the day goes in the meta line, not a header per day: the panel is narrow
+    const d = newsDayLabel(x.t).replace(/ · .*/, '').replace(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), /, '');
     const u = safeUrl(x.u);
-    h += `<a class="nz-it${lit(x) ? ' hl' : ''}"${u ? ` href="${esc(u)}" target="_blank" rel="noopener"` : ''}><b>${newsTag(x)}${esc(x.h)}</b><small>${esc(x.src || 'News')} · ${newsTime(x.t)}</small></a>`;
+    h += `<a class="nz-it${lit(x) ? ' hl' : ''}"${u ? ` href="${esc(u)}" target="_blank" rel="noopener"` : ''}><b>${newsTag(x)}${esc(x.h)}</b><small>${esc(d)}, ${newsTime(x.t)} · ${esc(x.src || 'News')}</small></a>`;
   }
   if (more > 0) h += `<button class="nz-more" data-news-stock>${more} more in the last 60 days</button>`;
   return h + '</div>';
