@@ -20,6 +20,12 @@ const KINDS = [
 // stories that aren't about the company: lists, movers, market wraps, option flow, "why is it up"
 const NOISE = /\b(\d+x (long|short)|leveraged|daily etf|stocks? to (watch|buy)|top (gainers|losers|movers)|movers|market (wrap|update|recap)|futures|dow jones|nasdaq (rises|falls|gains)|options? (activity|flow|traders)|unusual|why (is|are|did)|what's going on|here'?s why|should you (buy|sell)|is it time|vs\.?|\d+ stocks|etf|week ahead|what to expect|transcript)\b/i;
 
+// the other names a company's stories go by (its brands and units), beside its own
+const ALSO = { GOOG: ['google', 'youtube', 'waymo', 'deepmind', 'gemini'], GOOGL: ['google', 'youtube', 'waymo', 'deepmind', 'gemini'],
+  META: ['facebook', 'instagram', 'whatsapp'], 'BRK.B': ['berkshire', 'buffett'], 'BRK.A': ['berkshire', 'buffett'] };
+/** The same company under another share class: Alpaca files Alphabet's news under GOOG, for one. */
+export const SIBLINGS = { GOOGL: ['GOOG'], GOOG: ['GOOGL'], 'BRK.B': ['BRK.A'], 'BRK.A': ['BRK.B'], FOXA: ['FOX'], FOX: ['FOXA'], NWSA: ['NWS'], NWS: ['NWSA'], UAA: ['UA'], UA: ['UAA'] };
+
 /** { kind, label, rank } for a story about `symbol` (company name `name`), or null when it's noise for that stock. */
 export function classify(item, symbol, name = '') {
   const h = String(item.headline || '');
@@ -27,7 +33,11 @@ export function classify(item, symbol, name = '') {
   if (syms.length > 3) return null; // a story about many stocks: a roundup
   if (NOISE.test(h)) return null;
   const word = String(name).replace(/^the\s+/i, '').split(/[\s,.]+/)[0].toLowerCase();
-  const about = (word.length >= 3 && h.toLowerCase().includes(word)) || new RegExp(`\\b${symbol}\\b`, 'i').test(h);
+  const lower = h.toLowerCase();
+  // the headline names the company (its name's first word, a brand, or the ticker); with no name known yet, a story
+  // tagged with this stock alone
+  const about = (word.length >= 3 ? lower.includes(word) : syms.length <= 1)
+    || (ALSO[symbol] || []).some((w) => lower.includes(w)) || new RegExp(`\\b${symbol.replace('.', '\\.')}\\b`, 'i').test(h);
   if (!about) return null; // tagged with the stock, but the headline is about another company
   for (const [kind, label, re] of KINDS) if (re.test(h)) return { kind, label, rank: RANK[kind] };
   return { kind: 'other', label: '', rank: 1 };

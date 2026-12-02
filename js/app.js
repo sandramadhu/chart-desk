@@ -8,7 +8,7 @@ import { LiveFeed } from './live.js';
 import { parseBooks, holdingsOf, fillsOf, codeOf, tickerOf, weeklyExit, STOP_DESIGNS } from './book.js';
 import { nextInLine, rankMove, parseScreener, return63to21 } from './next.js';
 import { pastReports, growth } from './results.js';
-import { classify, dedupe, dropSuperseded } from './news.js';
+import { classify, dedupe, dropSuperseded, SIBLINGS } from './news.js';
 import { replay, combine, stats } from './portfolio.js';
 import { findBases, findTight } from './patterns.js';
 import { startSync, syncState } from './sync.js';
@@ -1278,7 +1278,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 56;
+const APP_VERSION = 57;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2730,7 +2730,7 @@ const alpacaSym = (code) => ticker(code).replace(/-/g, '.');
 async function fetchNews(codes, days) {
   const prov = state.provider;
   if (prov?.kind !== 'eodhd') return [];
-  const syms = [...new Set(codes.filter((c) => c.endsWith('.US')).map(alpacaSym))].slice(0, 100);
+  const syms = [...new Set(codes.filter((c) => c.endsWith('.US')).flatMap((c) => [alpacaSym(c), ...(SIBLINGS[alpacaSym(c)] || [])]))].slice(0, 100);
   if (!syms.length) return [];
   const key = days + '|' + [...syms].sort().join(',');
   const hit = newsCache.get(key);
@@ -2741,13 +2741,16 @@ async function fetchNews(codes, days) {
 }
 /** The stories that matter for these stocks: a row per stock a story is about, typed, near-copies dropped, newest first. */
 function relevantNews(items, codes) {
-  const bySym = new Map(codes.map((c) => [alpacaSym(c), c]));
+  const bySym = new Map();
+  for (const c of codes) for (const s of [alpacaSym(c), ...(SIBLINGS[alpacaSym(c)] || [])]) if (!bySym.has(s)) bySym.set(s, c);
   const out = [];
   for (const it of items) {
+    const seen = new Set();
     for (const s of it.sy || []) {
       const code = bySym.get(s);
-      if (!code) continue;
-      const c = classify({ headline: it.h, symbols: it.sy }, s, metaOf(code).name || '');
+      if (!code || seen.has(code)) continue; // GOOG and GOOGL on one story: once
+      seen.add(code);
+      const c = classify({ headline: it.h, symbols: (it.sy || []).filter((x) => bySym.get(x) !== code || x === s) }, alpacaSym(code), metaOf(code).name || '');
       if (!c) continue;
       out.push({ ...it, code, sym: s, kind: c.kind, label: c.label, rank: c.rank, headline: it.h, created_at: new Date(it.t * 1000).toISOString() });
     }
