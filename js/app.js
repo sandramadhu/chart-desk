@@ -1274,7 +1274,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 46;
+const APP_VERSION = 47;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2424,7 +2424,7 @@ async function fetchResults(code) {
   const prov = state.provider;
   if (prov?.kind !== 'eodhd' || !code.endsWith('.US') || state.results.has(code) || code !== state.code) return;
   const kept = store.get('results.' + code, null); // kept in this browser for 12 hours
-  if (kept && kept.fund && kept.v === 2 && Date.now() - kept.at < 12 * 3600e3) {
+  if (kept && kept.fund && kept.v === 3 && Date.now() - kept.at < 12 * 3600e3) {
     state.results.set(code, kept.reports);
     fundOf.set(code, kept.fund);
     if (kept.shares) sharesOf.set(code, kept.shares);
@@ -2446,7 +2446,7 @@ async function fetchResults(code) {
   fundOf.set(code, fund);
   const shares = sec ? sharesOut(sec) : null;
   if (shares) sharesOf.set(code, shares);
-  if (sec && eps4) store.set('results.' + code, { at: Date.now(), reports, fund, shares, v: 2 });
+  if (sec && eps4) store.set('results.' + code, { at: Date.now(), reports, fund, shares, v: 3 });
   earningsMarks.requestUpdate?.();
   if (code === state.code) renderDetails();
 }
@@ -2539,10 +2539,10 @@ function earnCardHtml(it) {
     ${row('Date', `${fmtDay(r.date)} ${timingIcon(r.timing)}`)}
     ${row('Period ending', fmtMonth(r.periodEnd))}
     <div class="et-sec">Earnings per share</div>
-    ${row('Reported (GAAP)', num(r.eps.gaap) + (r.eps.gaapDerived ? '*' : ''), '', 'Diluted EPS from the company\'s SEC filings')}
-    ${row('Adjusted', num(r.eps.std), '', 'Finnhub\'s actual, which usually leaves out one-off items')}
+    ${row('Reported', num(r.eps.std), '', 'Adjusted EPS (Finnhub), which leaves out one-off items: what the estimates forecast, as TradingView shows it')}
+    ${row('GAAP', num(r.eps.gaap) + (r.eps.gaapDerived ? '*' : ''), '', 'Diluted EPS from the company\'s SEC filings')}
     ${row('Estimate', num(r.eps.estimate, 3))}
-    ${row('Surprise', sTxt(r.eps.surprise, r.eps.surprisePct, (v) => num(v, 3)), sCls(r.eps.surprise), 'Reported (GAAP) EPS against the estimate, as TradingView shows it')}
+    ${row('Surprise', sTxt(r.eps.surprise, r.eps.surprisePct, (v) => num(v, 3)), sCls(r.eps.surprise), Number.isFinite(r.eps.std) ? 'Reported (adjusted) EPS against the estimate' : 'GAAP EPS against the estimate (no adjusted figure)')}
     <div class="et-sec">Revenue</div>
     ${row('Reported', fmtBig(r.revenue.reported) + (r.revenue.derived ? '*' : ''))}
     ${row('Estimate', fmtBig(r.revenue.estimate))}

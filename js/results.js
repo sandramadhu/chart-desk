@@ -1,6 +1,6 @@
 // Past earnings reports, as on TradingView's earnings markers, from free sources:
 // SEC EDGAR (through the relay's /results) for each report's date and time and the
-// reported (GAAP) diluted EPS and revenue; Finnhub for the EPS estimate and surprise
+// reported (GAAP) diluted EPS and revenue; Finnhub for the adjusted EPS, its estimate and the surprise
 // (its free plan: the last 4 quarters) and the revenue estimate (about the last month).
 
 const DAY = 86400e3;
@@ -86,20 +86,26 @@ export function pastReports(sec, { eps4 = [], calendar = [], count = 8 } = {}) {
     if (out.some((x) => x.periodEnd === end)) continue; // a second filing on the same quarter (an amendment)
     const e = eq.find((x) => x.end === end);
     const v = rq.find((x) => x.end === end);
-    const fh = eps4.find((x) => x.period && near(x.period, end, 12));
+    // Finnhub's quarter: its period can be the calendar quarter's end, up to two months after a fiscal quarter's
+    // (Marvell's quarter to Oct 31 is its 2026-12-31): the nearest from 12 days before to 75 days after
+    const gap = (x) => (ms(x.period) - ms(end)) / DAY;
+    const fh = eps4.filter((x) => x.period && gap(x) >= -12 && gap(x) <= 75).sort((a, b) => Math.abs(gap(a)) - Math.abs(gap(b)))[0];
     const cal = calendar.find((x) => x.date && near(x.date, rep.date, 3));
     const revEst = cal?.revenueEstimate ?? null;
     const rev = v?.val ?? cal?.revenueActual ?? null;
-    // The surprise is reported (GAAP) EPS against the estimate, as TradingView shows it.
+    // The surprise is the adjusted EPS (what the estimates forecast, and TradingView's "Reported") against the
+    // estimate; GAAP's stands in when there's no adjusted figure
     const gaap = e?.val ?? null;
+    const std = fh?.actual ?? cal?.epsActual ?? null;
     const epsEst = fh?.estimate ?? cal?.epsEstimate ?? null;
-    const hasBoth = gaap != null && epsEst != null;
+    const actual = std ?? gaap;
+    const hasBoth = actual != null && epsEst != null;
     out.push({
       date: rep.date, timing: rep.timing || cal?.hour || '', periodEnd: end,
       eps: {
-        gaap, gaapDerived: !!e?.derived, std: fh?.actual ?? cal?.epsActual ?? null, estimate: epsEst,
-        surprise: hasBoth ? gaap - epsEst : null,
-        surprisePct: hasBoth && epsEst !== 0 ? ((gaap - epsEst) / Math.abs(epsEst)) * 100 : null,
+        gaap, gaapDerived: !!e?.derived, std, estimate: epsEst,
+        surprise: hasBoth ? actual - epsEst : null,
+        surprisePct: hasBoth && epsEst !== 0 ? ((actual - epsEst) / Math.abs(epsEst)) * 100 : null,
       },
       revenue: {
         reported: rev, derived: !!v?.derived, estimate: revEst,
