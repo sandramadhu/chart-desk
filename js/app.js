@@ -1278,7 +1278,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 60;
+const APP_VERSION = 61;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -4204,7 +4204,10 @@ async function loadExt() {
     renderExtAll();
   }
   // pre-market and after hours: every 5 minutes while the window is open (live trades, where Finnhub streams them, in between)
-  extTimer = setTimeout(loadExt, s === 'pre' || s === 'post' ? 5 * 60e3 : s === 'regular' ? 15 * 60e3 : 60 * 60e3);
+  let wait = s === 'pre' || s === 'post' ? 5 * 60e3 : s === 'regular' ? 15 * 60e3 : 60 * 60e3;
+  // ... and at once when a window opens or closes (pre-market at 4 am ET, not up to an hour later)
+  for (let k = 1; k * 60e3 < wait; k++) if (extSession(Date.now() + k * 60e3) !== s) { wait = k * 60e3 + 15e3; break; }
+  extTimer = setTimeout(loadExt, wait);
 }
 /** A live trade outside the regular session (Finnhub, for streamed symbols): the extended-hours price, at once. */
 let extFlush = null;
