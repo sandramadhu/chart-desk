@@ -223,7 +223,26 @@ export class EodhdProvider {
         });
       }
     }
+    for (const q of out) await this.fixPrev(q);
     return out;
+  }
+  /**
+   * After its end-of-day update EODHD sends some stocks' previous close as the day's own close (a change of 0.00%).
+   * Take the previous close from the daily history already loaded (the list's 20-day charts load it), if it's here.
+   */
+  async fixPrev(q) {
+    if (!(q.prevClose === q.price && q.change === 0 && Number.isFinite(q.time))) return;
+    const hit = this.cache.get(q.code + '|d') || this.cache.get(q.code + '|dfull');
+    const rows = hit ? await hit.p.catch(() => null) : null;
+    if (!rows?.length) return;
+    const day = Math.floor(q.time / 86400) * 86400;
+    let i = rows.length - 1;
+    while (i >= 0 && rows[i].time >= day) i--;
+    const prev = rows[i]?.close;
+    if (!(prev > 0) || prev === q.price || rows[i].time < day - 5 * 86400) return; // a history days old: no guess
+    q.prevClose = prev;
+    q.change = q.price - prev;
+    q.changeP = (q.change / prev) * 100;
   }
   /** Daily rows from a date (the portfolio page: each traded stock since the books began), kept 15 minutes. */
   since(code, from) {

@@ -1274,7 +1274,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 45;
+const APP_VERSION = 46;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2588,6 +2588,8 @@ async function loadSparks(codes) {
         if (sc != null) rsOwn.set(code, sc);
       }
       ownStats.set(code, statsFromRows(d));
+      const q = state.quotes.get(code);
+      if (q && prov.fixPrev) await prov.fixPrev(q); // a quote that came before its history: its change, if EODHD sent 0
       const tail = d.slice(-20);
       sparks.set(code, { time: tail[tail.length - 1]?.time ?? 0, closes: tail.map((r) => r.close) });
     } catch {
