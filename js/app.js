@@ -1290,7 +1290,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 67;
+const APP_VERSION = 68;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -1673,9 +1673,16 @@ function foldLatest(code, rows, src) {
     last.close = q.price;
     last.adj = q.price;
     if (Number.isFinite(q.volume)) last.volume = Math.max(last.volume, q.volume);
-  } else if (dayT > last.time && marketStatus(kind).open) {
+  } else if (dayT > last.time && (marketStatus(kind).open || sessionQuote(kind, q.time))) {
+    // a session the history hasn't added yet: while it trades, and after its close until EODHD's evening update
     rows.push({ time: dayT, open: Number.isFinite(q.open) ? q.open : q.price, high: hi, low: lo, close: q.price, volume: Number.isFinite(q.volume) ? q.volume : 0, adj: q.price });
   }
+}
+/** A US quote from a session (a trading day, at or after its 9:30 ET open), not from the pre-market before it. */
+function sessionQuote(kind, t) {
+  if (kind !== 'us' || !Number.isFinite(t)) return false;
+  const e = etParts(t * 1000);
+  return isUsTradingDay(e.date) && e.mins >= 570;
 }
 /** Put a trade into the open chart's cached rows: today's daily bar and the current intraday bar. */
 /** Put a trade into the open intraday chart's cached rows: the current bar, or a new one. */
