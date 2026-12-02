@@ -1285,7 +1285,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 64;
+const APP_VERSION = 65;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -1399,7 +1399,9 @@ function lastUsClose() {
  */
 function needsQuote(code, q = state.quotes.get(code)) {
   const kind = marketKind(metaOf(code));
-  if (marketStatus(kind).open) return !(isLive(code) && q?.at && Date.now() - q.at < 5 * 60e3);
+  // in the US session the price comes from live trades or the real-time IEX feed each minute: EODHD's delayed quote
+  // (the day's volume, the official figures) every 5 minutes is enough
+  if (marketStatus(kind).open) return !((isLive(code) || (kind === 'us' && !state.provider?.noSnap && extSession() === 'regular')) && q?.at && Date.now() - q.at < 5 * 60e3);
   if (!q?.at) return true;
   if (kind !== 'us') return Date.now() - q.at > 30 * 60e3;
   const day = lastUsClose();
@@ -1434,8 +1436,8 @@ async function pollQuotes({ now = false } = {}) {
     state.quoteAt = Date.now();
     for (const q of qs) {
       const cur = state.quotes.get(q.code);
-      if (cur && isLive(q.code)) {
-        // A live trade is newer than EODHD's delayed quote: keep its price, take the day's figures.
+      if (cur && (isLive(q.code) || (cur.src === 'iex' && cur.time > q.time && extSession() === 'regular'))) {
+        // A live or real-time trade is newer than EODHD's delayed quote: keep its price, take the day's figures.
         Object.assign(cur, { prevClose: q.prevClose, open: q.open, volume: q.volume, at: q.at });
         if (Number.isFinite(q.high)) cur.high = Math.max(cur.high, q.high);
         if (Number.isFinite(q.low)) cur.low = Math.min(cur.low, q.low);
@@ -1445,6 +1447,24 @@ async function pollQuotes({ now = false } = {}) {
       }
       state.quotes.set(q.code, q);
       if (q.code === state.code && prov.live) await applyLive(q);
+    }
+    // the US session: every stock's latest real-time trade (IEX, one call for all), between EODHD's delayed quotes
+    if (extSession() === 'regular' && prov.snap) {
+      const snap = await prov.snap(codes.filter((c) => !isLive(c) && state.quotes.get(c)));
+      if (prov !== state.provider) return;
+      for (const [t, x] of Object.entries(snap || {})) {
+        const code = codes.find((c) => ticker(c) === t);
+        const cur = code && state.quotes.get(code);
+        if (!cur || !(x.p > 0) || !(x.t > (cur.time || 0))) continue; // not newer than what's held
+        cur.price = x.p;
+        cur.time = x.t;
+        if (!(cur.prevClose > 0) && x.pc > 0) cur.prevClose = x.pc;
+        if (Number.isFinite(cur.high)) cur.high = Math.max(cur.high, x.p);
+        if (Number.isFinite(cur.low)) cur.low = Math.min(cur.low, x.p);
+        if (cur.prevClose > 0) { cur.change = x.p - cur.prevClose; cur.changeP = (cur.change / cur.prevClose) * 100; }
+        cur.src = 'iex';
+        if (code === state.code && prov.live) await applyLive(cur);
+      }
     }
     if (isLive(state.code) || (TIMEFRAMES[state.tf].src === '15a' && extSession() !== 'closed')) await refreshHistory();
   } catch (err) {

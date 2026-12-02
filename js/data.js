@@ -232,6 +232,19 @@ export class EodhdProvider {
     for (const q of out) await this.fixPrev(q);
     return out;
   }
+  /** Real-time IEX prices for US stocks (Alpaca's free feed, through the relay): { TICKER: { p, t, o, h, l, v, d, pc } }, or null. */
+  async snap(codes) {
+    const us = [...new Set(codes.filter((c) => /\.US$/.test(c)).map((c) => ticker(c)))];
+    if (!us.length || this.noSnap) return null;
+    try {
+      const out = {};
+      for (let i = 0; i < us.length; i += 200) Object.assign(out, await this.get('/snap', { symbols: us.slice(i, i + 200).join(','), _why: 'snap' }));
+      return out;
+    } catch (err) {
+      if (/Alpaca keys/.test(err.message)) this.noSnap = true; // no Alpaca keys on the relay: don't ask again
+      return null;
+    }
+  }
   /**
    * In the regular session, a US quote from before today's open (the delayed feed hasn't caught up: the first 15-20
    * minutes, or a stock it's slow on) takes the latest real-time trade from Alpaca's free IEX feed instead, with
@@ -246,13 +259,8 @@ export class EodhdProvider {
     const open = Math.floor((now - (mins - 570) * 60e3) / 60e3) * 60; // today's 9:30 ET, in seconds
     const stale = out.filter((q) => /\.US$/.test(q.code) && !(q.time >= open));
     if (!stale.length || this.noSnap) return;
-    let snap;
-    try {
-      snap = await this.get('/snap', { symbols: stale.map((q) => ticker(q.code)).join(','), _why: 'snap' });
-    } catch (err) {
-      if (/Alpaca keys/.test(err.message)) this.noSnap = true; // no Alpaca keys on the relay: don't ask again
-      return;
-    }
+    const snap = await this.snap(stale.map((q) => q.code));
+    if (!snap) return;
     for (const q of stale) {
       const x = snap?.[ticker(q.code)];
       if (!x || !(x.p > 0) || !(x.t >= open - 1800) || !(x.pc > 0)) continue; // no trade since just before the open
