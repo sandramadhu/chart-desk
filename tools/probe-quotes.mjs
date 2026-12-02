@@ -2,7 +2,7 @@
 const key = process.env.EODHD_API_KEY;
 const relay = process.env.RELAY_URL;
 const access = process.env.CHARTS_ACCESS_KEY || '';
-const codes = ['AMAT.US', 'CVX.US', 'LRCX.US', 'STX.US', 'VRT.US', 'XOM.US', 'ANET.US', 'AVGO.US', 'DIS.US'];
+const codes = ['SNAP.US', 'META.US', 'GOOGL.US', 'TSLA.US', 'SPY.US'];
 const show = (src, rows) => {
   for (const q of [].concat(rows)) console.log(`${src.padEnd(6)} ${String(q.code).padEnd(8)} close ${q.close} prev ${q.previousClose} chg ${q.change} (${q.change_p}%) at ${new Date(q.timestamp * 1000).toISOString()}`);
 };
