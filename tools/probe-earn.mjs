@@ -6,7 +6,7 @@ const get = async (path) => {
   const r = await fetch(`${relay}${path}${path.includes('?') ? '&' : '?'}key=${encodeURIComponent(access)}`, { headers: { 'X-Access-Key': access } });
   return r.ok ? r.json() : { error: r.status };
 };
-for (const s of ['OKTA']) {
+for (const s of ['MRVL', 'AAPL']) {
   const [sec, eps4] = await Promise.all([get(`/results?symbol=${s}`), get(`/eps?symbol=${s}`)]);
   const r = sec?.submissions?.filings?.recent;
   if (r) for (let i = 0; i < 6; i++) console.log(`filing ${r.form[i]} ${r.filingDate[i]} items ${r.items?.[i] || ''} report ${r.reportDate?.[i] || ''}`);

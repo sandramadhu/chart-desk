@@ -538,7 +538,7 @@ async function results(env, ctx, cors, url) {
   const symbol = (url.searchParams.get('symbol') || '').toUpperCase();
   if (!/^[A-Z0-9.\-]{1,12}$/.test(symbol)) return json({ error: 'Give a symbol.' }, 400, cors);
   const cache = typeof caches !== 'undefined' ? caches.default : null;
-  const cacheKey = new Request(`https://relay.cache/results5/${symbol}`);
+  const cacheKey = new Request(`https://relay.cache/results6/${symbol}`);
   if (cache) {
     const hit = await cache.match(cacheKey);
     if (hit) {
@@ -570,14 +570,17 @@ async function results(env, ctx, cors, url) {
     .then((r) => (r.ok ? r.text() : null)).catch(() => null);
   // the shares outstanding (the filing's cover page; a company with share classes has none there, so the average
   // basic shares of its latest quarter stand in) make the market cap
-  const [submissions, eps, shares, sharesBasic, ...revs] = await Promise.all([
+  // two requests: the filings list, and the company's facts in one file (1-5 MB), from which only the few figures
+  // used are cut out as text (parsing all of it would cost the relay's CPU)
+  const [submissions, facts] = await Promise.all([
     sec(`submissions/CIK${cik}.json`),
-    sec(`api/xbrl/companyconcept/CIK${cik}/us-gaap/EarningsPerShareDiluted.json`),
-    sec(`api/xbrl/companyconcept/CIK${cik}/dei/EntityCommonStockSharesOutstanding.json`),
-    sec(`api/xbrl/companyconcept/CIK${cik}/us-gaap/WeightedAverageNumberOfSharesOutstandingBasic.json`),
-    ...REVENUE_TAGS.map((t) => sec(`api/xbrl/companyconcept/CIK${cik}/us-gaap/${t}.json`)),
+    sec(`api/xbrl/companyfacts/CIK${cik}.json`),
   ]);
   if (!submissions) return json({ error: "The SEC didn't answer. Try again in a minute." }, 502, cors);
+  const eps = factText(facts, 'EarningsPerShareDiluted');
+  const shares = factText(facts, 'EntityCommonStockSharesOutstanding');
+  const sharesBasic = factText(facts, 'WeightedAverageNumberOfSharesOutstandingBasic');
+  const revs = REVENUE_TAGS.map((t) => factText(facts, t));
   const raw = (t) => (t && /^\s*{/.test(t) ? t : 'null');
   const cover = await coverShares(env, cik, submissions);
   const body = `{"symbol":${JSON.stringify(symbol)},"cik":${JSON.stringify(cik)},"submissions":${raw(submissions)},`
@@ -587,6 +590,27 @@ async function results(env, ctx, cors, url) {
   if (cache) ctx?.waitUntil?.(cache.put(cacheKey, out.clone()));
   for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
   return out;
+}
+
+/** One concept's object ({ label, description, units }) cut from the company-facts text, or null. */
+export function factText(text, tag) {
+  if (!text) return null;
+  const key = `"${tag}":{`;
+  const at = text.indexOf(key);
+  if (at < 0) return null;
+  const start = at + key.length - 1;
+  let depth = 0;
+  let inStr = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    if (inStr) {
+      if (ch === 92) i++; // a backslash: skip what it escapes
+      else if (ch === 34) inStr = false;
+    } else if (ch === 34) inStr = true;
+    else if (ch === 123) depth++;
+    else if (ch === 125 && --depth === 0) return text.slice(start, i + 1);
+  }
+  return null;
 }
 
 /**
