@@ -9,12 +9,12 @@ const KINDS = [
   ['guidance', 'Guidance', /\bguidance\b|\b(raises|lowers|cuts|reaffirms|sets|issues|boosts|trims|withdraws|reiterates|updates)\b.{0,40}\b(outlook|forecasts?|view|targets?)\b/i],
   ['rating', 'Rating', /\b(upgrade[sd]?|downgrade[sd]?|initiat(es|ed)|top( \w+)? pick|conviction|outperform|underperform|overweight|underweight|(positive|negative|bullish|bearish) (stance|view|call))\b/i],
   ['target', 'Price target', /\bprice targets?\b/i],
+  ['holder', 'Holders', /\b(acquires|buys|sells|purchases|trims|adds)\b.{0,20}\b[\d,]+ shares\b|\b(increases|raises|cuts|trims|exits|discloses|takes|builds|boosts|reduces|adds|lowers|grows)\b.{0,40}\b(stake|position|holding|voting rights)s?\b|\b(change in|new) (stake|position|holding|voting rights)\b|\b13[dfg]\b/i],
   ['deal', 'Deal', /\b(acquir|acquisition|merger|merge[sd]?\b|agrees? to (buy|sell|acquire)|takeover|buyout|tender offer|divest|spin-?off|joint venture)/i],
   ['insider', 'Insider', /\binsider\b|\bform 4\b|\b(director|officer|ceo|cfo|president|chair\w*)\b.{0,30}\b(buys|sells|sold|bought|discloses (stock|share) (sale|purchase))\b|\b(stock|share) (sale|purchase) in sec filing\b/i],
-  ['holder', 'Holders', /\b(stake|position|holding)s?\b.{0,20}\b(in|of)\b|\b(increases|raises|cuts|trims|exits|discloses|takes|builds|boosts|reduces|adds)\b.{0,30}\b(stake|position|holding)\b|\b13[dfg]\b/i],
   // the company's own top people: its CEO, CFO, president or chair arriving or leaving (not a vice president, not a
   // former officer joining another board)
-  ['leader', 'Leadership', /^(?!.*\b(former|vice president|vp\b))(?=.*\b(ceo|cfo|coo|chief executive|chief financial|chief operating|president|chair(man|woman)?)\b)(?=.*\b(appoint|names?|named|resign|steps? down|depart|retire|succeed|successor|hire|reinstat|return|oust|fire[sd]?|interim)).*/i],
+  ['leader', 'Leadership', /^(?!.*\b(former|vice president|vp|market president|regional president|division president|president of|fireside|conference|to (speak|present|participate)|fund|obligation)\b)(?=.*\b(ceo|cfo|coo|chief executive|chief financial|chief operating|president|chair(man|woman)?)\b)(?=.*\b(appoint|names?|named|resign|steps? down|depart|retire|succeed|successor|hire[sd]?\b|reinstat|return|oust|\bfire[sd]?\b|interim)).*/i],
   ['legal', 'Legal & risk', /\b(lawsuit|sues|sued|settle(ment|s)?|probe|investigation|antitrust|ftc|doj|fcc|sec charges|subpoena|recall|fine[ds]?|regulator[sy]?|ban(s|ned)?|injunction|export controls?|sanctions?|tariffs?|testify|hearing|creditwatch|rating[s]? (cut|lowered|raised)|moody'?s|s&p global ratings|data breach|breach|cyberattack|outage|hack(ed)?)\b/i],
   ['capital', 'Capital', /\b(buyback|repurchase|dividend|stock split|share split|offering|convertible|notes due|debt|credit facility|private placement)\b/i],
   ['restruct', 'Restructuring', /\b(restructur\w*|layoffs?|job cuts|cut(s|ting)? (\d[\d,]* )?jobs|workforce reduction|transformation charge|impairment|write-?downs?|plant closures?|reorgani[sz]\w*)\b/i],
@@ -31,7 +31,7 @@ const ALSO = { GOOG: ['google', 'youtube', 'waymo', 'deepmind', 'gemini'], GOOGL
   CCL: ['carnival', 'princess cruises'], CMS: ['consumers energy'], ED: ['con edison', 'coned'], EXC: ['comed', 'peco', 'bge'],
   KEY: ['keybank'], TTWO: ['rockstar', 'grand theft auto'], NEE: ['florida power', 'fpl'], PEG: ['pse&g', 'pseg'],
   DHR: ['beckman', 'cepheid', 'leica'], CNC: ['fidelis', 'wellcare'], ELV: ['anthem'], JNJ: ['j&j', 'janssen'],
-  AMZN: ['aws', 'whole foods'], MSFT: ['azure', 'linkedin', 'xbox', 'openai'], AAPL: ['iphone'], L: ['loews'], ROP: ['roper'] };
+  AMZN: ['aws', 'whole foods'], MSFT: ['azure', 'linkedin', 'xbox', 'openai'], AAPL: ['iphone'], L: ['loews'], ROP: ['roper'], COO: ['coopersurgical', 'coopervision'] };
 const esc = (x) => x.replace(/[.*+?^${}()|[\]\\&]/g, (c) => (c === '&' ? '&' : '\\' + c));
 const wordRe = (w) => new RegExp(`(^|[^a-z0-9])${esc(w)}($|[^a-z0-9])`, 'i');
 /** The same company under another share class: Alpaca files Alphabet's news under GOOG, for one. */
