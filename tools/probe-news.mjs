@@ -16,7 +16,7 @@ for (const n of all) {
   const c = s ? classify(n, s, names[s]) : null;
   rows.push({ n, s, c });
 }
-const keep = dedupe(rows.filter((x) => x.c).map((x) => ({ ...x, headline: x.n.headline })));
+const keep = dedupe(rows.filter((x) => x.c).map((x) => ({ ...x, headline: x.n.headline, created_at: x.n.created_at, sym: x.s })));
 for (const x of rows) {
   const k = keep.includes(keep.find((y) => y.n === x.n));
   if (k) kept++;
