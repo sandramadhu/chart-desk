@@ -30,6 +30,7 @@ export function normalizeCode(text) {
 }
 
 const num = (v) => (typeof v === 'number' ? v : v == null || v === 'NA' ? NaN : Number(v));
+const pos = (v) => { const n = num(v); return n > 0 ? n : NaN; }; // a price: a 0 is none
 const validRow = (r) => [r.open, r.high, r.low, r.close].every(Number.isFinite);
 
 function fromArrays(rows) {
@@ -221,8 +222,9 @@ export class EodhdProvider {
         const price = num(q.close);
         if (!q || !Number.isFinite(price)) continue;
         out.push({
-          code: q.code, price, prevClose: num(q.previousClose), change: num(q.change), changeP: num(q.change_p),
-          open: num(q.open), high: num(q.high), low: num(q.low), volume: num(q.volume) || 0, time: num(q.timestamp), at,
+          // a 0 open, high, low or previous close (EODHD's quote at the open, before its first trade) is no price
+          code: q.code, price, prevClose: pos(q.previousClose), change: num(q.change), changeP: num(q.change_p),
+          open: pos(q.open), high: pos(q.high), low: pos(q.low), volume: num(q.volume) || 0, time: num(q.timestamp), at,
         });
       }
     }
@@ -269,11 +271,28 @@ export class EodhdProvider {
    * Take the previous close from the daily history already loaded (the list's 20-day charts load it), if it's here.
    */
   async fixPrev(q) {
-    if (!(q.prevClose === q.price && q.change === 0 && Number.isFinite(q.time))) return;
+    if (!Number.isFinite(q.time)) return;
     const hit = this.cache.get(q.code + '|d') || this.cache.get(q.code + '|dfull');
     const rows = hit ? await hit.p.catch(() => null) : null;
     if (!rows?.length) return;
-    const day = Math.floor(q.time / 86400) * 86400;
+    // the quote's own day (New York's, for US stocks); the previous close is the last daily close before it
+    const ymd = /\.US$/.test(q.code) ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(q.time * 1000)) : null;
+    const day = ymd ? Date.parse(ymd + 'T00:00:00Z') / 1000 : Math.floor(q.time / 86400) * 86400;
+    const rolled = q.prevClose === q.price && q.change === 0;
+    // EODHD can also send the close from two days back as the previous one after it rolls to a new day (a stale
+    // change that sticks all morning): the history's close for the day before wins when they differ by over 0.3%
+    if (!rolled) {
+      let j = rows.length - 1;
+      while (j >= 0 && rows[j].time >= day) j--;
+      const hp = rows[j]?.close;
+      if (!(hp > 0) || !(q.prevClose > 0) || Math.abs(hp / q.prevClose - 1) <= 0.003 || rows[j].time < day - 5 * 86400) return;
+      // only when EODHD's figure is exactly the close a session earlier (so it's EODHD that's behind, not the history)
+      if (!(rows[j - 1]?.close > 0) || Math.abs(rows[j - 1].close / q.prevClose - 1) > 0.0005) return;
+      q.prevClose = hp;
+      q.change = q.price - hp;
+      q.changeP = (q.change / hp) * 100;
+      return;
+    }
     let i = rows.length - 1;
     while (i >= 0 && rows[i].time >= day) i--;
     const prev = rows[i]?.close;
