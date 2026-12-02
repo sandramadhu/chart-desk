@@ -1278,7 +1278,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 54;
+const APP_VERSION = 55;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -5592,6 +5592,20 @@ function bindUI() {
   $('#dtBtn').addEventListener('click', () => toggleDetails());
   $('#lgStory').addEventListener('click', () => (isPhone() ? document.querySelector('.m-tabbar [data-tab="details"]')?.click() : toggleDetails(true)));
   $('#dtClose').addEventListener('click', () => toggleDetails(false));
+  // a click or tap anywhere outside the details closes them (not on their own button, a dialog or menu over them, or
+  // a chart N marker, which opens them at its day)
+  document.addEventListener('pointerdown', (e) => {
+    if (!$('#app').classList.contains('dt-open')) return;
+    const t = e.target;
+    if (!(t instanceof Element) || t.closest('#details, #dtBtn, #dtClose, #lgStory, dialog, .menu, .toast')) return;
+    if (t.closest('#chart')) {
+      const r = $('#chart').getBoundingClientRect();
+      const x = e.clientX - r.left;
+      const y = e.clientY - r.top;
+      if (earningsMarks.newsSpots.some((s) => Math.abs(x - s.x) <= 11 && Math.abs(y - s.y) <= 11)) return;
+    }
+    toggleDetails(false);
+  }, true);
   document.addEventListener('keydown', (e) => {
     if (!studio() || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || document.querySelector('dialog[open]')) return;
     if (e.key === 'i' || e.key === 'I') { e.preventDefault(); e.stopImmediatePropagation(); toggleDetails(); }
