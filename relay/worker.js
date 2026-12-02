@@ -91,6 +91,7 @@ export default {
     if (url.pathname === '/book') return book(env, ctx, cors, url.searchParams.has('fresh'));
     if (url.pathname === '/next') return next(env, ctx, cors, url.searchParams.has('fresh'));
     if (url.pathname === '/earnings') return earnings(env, ctx, cors, url);
+    if (url.pathname === '/datenews') return dateNews(env, ctx, cors, url);
     if (url.pathname === '/eps') return epsHistory(env, ctx, cors, url);
     if (url.pathname === '/results') return results(env, ctx, cors, url);
     if (url.pathname === '/index') return indexMembers(env, ctx, cors, url);
@@ -423,10 +424,69 @@ async function earnings(env, ctx, cors, url) {
     return json({ error: r.status === 429 ? "You've reached Finnhub's request limit for now." : r.status === 401 || r.status === 403 ? "Finnhub refused this request. Your plan may not include it." : `Finnhub answered ${r.status}.` }, 502, cors);
   }
   const body = await r.text();
-  const out = new Response(body, { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=43200' } });
+  // the days around now change most (dates confirmed or moved, results coming in): 30 minutes; further out, 12 hours
+  const near = Date.parse(from + 'T00:00:00Z') >= Date.now() - 3 * 86400e3 && Date.parse(to + 'T00:00:00Z') <= Date.now() + 5 * 86400e3;
+  const out = new Response(body, { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${near ? 1800 : 43200}` } });
   if (cache) ctx?.waitUntil?.(cache.put(cacheKey, out.clone()));
   for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
   return out;
+}
+
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+/**
+ * A company's own announcement of its next results date, from its news (Finnhub's free company news, the last 60
+ * days): headlines such as "Okta to Announce Third Quarter Results" whose text names the day ("on Tuesday, December 1,
+ * 2026, after market close"). /datenews?symbol=OKTA -> { date, when, headline, source, url, at } or {} when none
+ * was found. Cached 6 hours.
+ */
+async function dateNews(env, ctx, cors, url) {
+  if (!env.FINNHUB_API_KEY) return json({ error: 'The relay has no Finnhub key for news.' }, 404, cors);
+  const symbol = (url.searchParams.get('symbol') || '').toUpperCase();
+  if (!/^[A-Z0-9.\-]{1,12}$/.test(symbol)) return json({ error: 'Give a symbol.' }, 400, cors);
+  const cache = typeof caches !== 'undefined' ? caches.default : memCache;
+  const cacheKey = new Request(`https://relay.cache/datenews1/${symbol}`);
+  const hit = await cache.match(cacheKey);
+  if (hit) { const res = new Response(hit.body, hit); for (const [k, v] of Object.entries(cors)) res.headers.set(k, v); return res; }
+  const day = (k) => new Date(Date.now() + k * 86400e3).toISOString().slice(0, 10);
+  let items;
+  try {
+    const r = await fetch(`https://finnhub.io/api/v1/company-news?symbol=${encodeURIComponent(symbol)}&from=${day(-60)}&to=${day(0)}&token=${encodeURIComponent(env.FINNHUB_API_KEY)}`);
+    if (!r.ok) return json({ error: r.status === 429 ? "You've reached Finnhub's request limit for now." : `Finnhub answered ${r.status}.` }, 502, cors);
+    items = await r.json();
+  } catch {
+    return json({ error: "The relay couldn't reach Finnhub." }, 502, cors);
+  }
+  const found = pickDateNews(Array.isArray(items) ? items : []);
+  const out = new Response(JSON.stringify(found || {}), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=21600' } });
+  ctx?.waitUntil?.(cache.put(cacheKey, out.clone()));
+  for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
+  return out;
+}
+/** The newest item that announces a results date, and the date it names (on or after the day it was published). */
+export function pickDateNews(items) {
+  const about = /\b(announce|report|release|host|present)s?\b[^.]{0,120}\b(results|earnings)\b|\b(results|earnings)\b[^.]{0,60}\b(date|conference call|call)\b/i;
+  const dateRe = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.? (\d{1,2})(?:st|nd|rd|th)?,?(?: (\d{4}))?/gi;
+  const sorted = items.filter((x) => x && x.headline).sort((a, b) => (b.datetime || 0) - (a.datetime || 0));
+  for (const x of sorted) {
+    const text = `${x.headline}. ${x.summary || ''}`;
+    if (!about.test(text)) continue;
+    const pub = new Date((x.datetime || 0) * 1000);
+    for (const m of text.matchAll(dateRe)) {
+      const mon = MONTHS.findIndex((n) => n.startsWith(m[1].toLowerCase().slice(0, 3)));
+      const d = Number(m[2]);
+      if (mon < 0 || !(d >= 1 && d <= 31)) continue;
+      let y = m[3] ? Number(m[3]) : pub.getUTCFullYear();
+      let t = Date.UTC(y, mon, d);
+      if (!m[3] && t < pub.getTime() - 86400e3) t = Date.UTC(++y, mon, d); // "January 28" from a December story
+      // a results date is after the story and within about 10 weeks of it
+      if (t < pub.getTime() - 86400e3 || t > pub.getTime() + 75 * 86400e3) continue;
+      const tail = text.slice(Math.max(0, m.index - 80), m.index + 160); // "after the market close on Tuesday, December 1"
+      const when = /before (the )?(u\.s\. )?(market|stock market)s? open|pre-market|premarket/i.test(tail) ? 'bmo'
+        : /after (the )?(u\.s\. )?(market|stock market)s? close|after the bell|post-market/i.test(tail) ? 'amc' : '';
+      return { date: new Date(t).toISOString().slice(0, 10), when, headline: String(x.headline).slice(0, 200), source: x.source || '', url: x.url || '', at: x.datetime || 0 };
+    }
+  }
+  return null;
 }
 
 /** A stock's reported quarters (EPS actual, estimate, surprise, period) from Finnhub: /eps?symbol=AAPL. Cached 12 hours. */

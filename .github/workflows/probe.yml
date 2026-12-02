@@ -27,4 +27,4 @@ jobs:
             "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain' || true)
           name=$(sed -n 's/^name = "\(.*\)"/\1/p' relay/wrangler.toml | head -1)
           if [ -n "$sub" ] && [ "$sub" != "null" ]; then echo "RELAY_URL=https://$name.$sub.workers.dev" >> "$GITHUB_ENV"; fi
-      - run: node tools/probe-earn.mjs
+      - run: node tools/probe-datenews.mjs
