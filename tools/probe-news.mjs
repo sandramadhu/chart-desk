@@ -1,16 +1,25 @@
-// Company news sources: Alpaca's news (many symbols per call) and Finnhub's company news. Headlines and counts only.
+// Alpaca news for a few stocks, through the draft relevance filter. Headlines, kinds and counts only.
+import { classify, dedupe } from '../js/news.js';
 const h = { 'APCA-API-KEY-ID': process.env.ALPACA_KEY_ID, 'APCA-API-SECRET-KEY': process.env.ALPACA_SECRET_KEY };
-const et = (s) => new Date(s).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-const r = await fetch('https://data.alpaca.markets/v1beta1/news?symbols=MRVL,OKTA,AAPL,NVDA,SNAP,AVGO&limit=50&sort=desc', { headers: h });
-console.log(`Alpaca news: HTTP ${r.status}, limit headers: ${r.headers.get('x-ratelimit-limit')} a minute`);
-if (r.ok) {
-  const j = await r.json();
-  const by = {};
-  for (const n of j.news || []) for (const s of n.symbols || []) by[s] = (by[s] || 0) + 1;
-  console.log(`  ${j.news?.length} items, by symbol ${JSON.stringify(by)}, sources ${[...new Set((j.news || []).map((n) => n.source))].join(', ')}, oldest ${et(j.news?.at(-1)?.created_at)}`);
-  for (const n of (j.news || []).slice(0, 8)) console.log(`  ${et(n.created_at)} PT [${n.symbols.slice(0, 4).join(',')}] ${n.headline.slice(0, 110)} (${n.source}${n.summary ? ', summary' : ''}${n.images?.length ? ', image' : ''})`);
+const names = { MRVL: 'Marvell', NVDA: 'NVIDIA', GOOGL: 'Alphabet', AVGO: 'Broadcom', OKTA: 'Okta', SNAP: 'Snap', AMAT: 'Applied Materials', XOM: 'Exxon', DIS: 'Disney', ANET: 'Arista' };
+const t = (s) => new Date(s).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const r = await fetch(`https://data.alpaca.markets/v1beta1/news?symbols=${Object.keys(names).join(',')}&limit=50&sort=desc&include_content=false`, { headers: h });
+const j = await r.json();
+let all = j.news || [];
+let page = j.next_page_token;
+for (let k = 0; k < 3 && page; k++) { const x = await (await fetch(`https://data.alpaca.markets/v1beta1/news?symbols=${Object.keys(names).join(',')}&limit=50&sort=desc&page_token=${page}`, { headers: h })).json(); all = all.concat(x.news || []); page = x.next_page_token; }
+console.log(`${all.length} stories, ${t(all.at(-1).created_at)} to ${t(all[0].created_at)} PT; sources: ${[...new Set(all.map((n) => n.source))].join(', ')}`);
+let kept = 0;
+const rows = [];
+for (const n of all) {
+  const s = (n.symbols || []).find((x) => names[x]);
+  const c = s ? classify(n, s, names[s]) : null;
+  rows.push({ n, s, c });
 }
-const f = await fetch(`https://finnhub.io/api/v1/company-news?symbol=MRVL&from=${new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10)}&to=${new Date().toISOString().slice(0, 10)}&token=${process.env.FINNHUB_API_KEY}`);
-const fj = f.ok ? await f.json() : [];
-console.log(`Finnhub company news (MRVL, 7 days): HTTP ${f.status}, ${fj.length} items, sources ${[...new Set(fj.map((n) => n.source))].join(', ')}`);
-for (const n of fj.slice(0, 5)) console.log(`  ${et(n.datetime * 1000)} PT ${n.headline.slice(0, 110)} (${n.source})`);
+const keep = dedupe(rows.filter((x) => x.c).map((x) => ({ ...x, headline: x.n.headline })));
+for (const x of rows) {
+  const k = keep.includes(keep.find((y) => y.n === x.n));
+  if (k) kept++;
+  console.log(`${k ? 'KEEP' : 'drop'} ${x.c ? (x.c.label || 'other').padEnd(10) : '-'.padEnd(10)} ${t(x.n.created_at)} [${(x.n.symbols || []).length} sym] ${x.s || '?'}: ${x.n.headline.slice(0, 100)}${k && x.n.summary ? `\n      » ${x.n.summary.slice(0, 160)}` : ''}`);
+}
+console.log(`kept ${kept} of ${all.length}`);
