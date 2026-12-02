@@ -24,6 +24,16 @@ const ROUTES = [/^\/api\/eod\/[^/]+$/, /^\/api\/intraday\/[^/]+$/, /^\/api\/real
   /^\/api\/calendar\/earnings$/, /^\/api\/fundamentals\/[^/]+$/];
 const PARAMS = new Set(['from', 'to', 'period', 'interval', 's', 'limit', 'type', 'order', 'exchange', 'symbols', 'filter']);
 const TTL = { eod: 300, intraday: 60, 'real-time': 15, search: 86400, calendar: 21600, fundamentals: 43200 };
+/**
+ * Daily history changes once a day, when EODHD adds the session after the close: kept until 6:30 pm New York time
+ * (when the day's row is in), at most 12 hours and at least 5 minutes. The day's own price comes from the quotes.
+ */
+function eodTtl(now = Date.now()) {
+  const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(now));
+  const mins = Number(p.find((x) => x.type === 'hour').value) * 60 + Number(p.find((x) => x.type === 'minute').value);
+  const until = mins < 1110 ? 1110 - mins : 1440 - mins + 1110; // to the next 18:30
+  return Math.max(300, Math.min(43200, until * 60));
+}
 /** What each request costs in EODHD calls (its docs: 1 a ticker for prices, 5 for intraday, 10 for fundamentals). */
 const COST = { eod: 1, intraday: 5, search: 1, calendar: 1, fundamentals: 10 };
 /** One ticker's delayed quote is kept this long and serves every device (the page asks each minute at most). */
@@ -142,7 +152,7 @@ export default {
     }
     const out = new Response(body, {
       status: 200,
-      headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${TTL[kind] || 60}` },
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${kind === 'eod' ? eodTtl() : TTL[kind] || 60}` },
     });
     if (cache) ctx?.waitUntil?.(cache.put(cacheKey, out.clone()));
     for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
@@ -890,9 +900,24 @@ async function rsScores(env, ctx, cors, url) {
   if (days.length < 260) return json({ error: 'Not enough trading days.' }, 502, cors);
   const dates = RS_LAGS.map((k) => days[days.length - 1 - k]);
   const key = new Request(`https://relay.cache/rs6/${dates[0]}`);
-  if (cache && !url.searchParams.has('fresh')) {
-    const hit = await cache.match(key);
-    if (hit) return withCors(hit);
+  // a session's closes are final once its evening is over (New York); only final ones are kept for good
+  const nyNow = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit' }).formatToParts(new Date());
+  const nyDay = `${nyNow.find((x) => x.type === 'year').value}-${nyNow.find((x) => x.type === 'month').value}-${nyNow.find((x) => x.type === 'day').value}`;
+  const final = (d) => d < nyDay || Number(nyNow.find((x) => x.type === 'hour').value) >= 20;
+  if (!url.searchParams.has('fresh')) {
+    if (cache) { const hit = await cache.match(key); if (hit) return withCors(hit); }
+    // worked out once a day for every device and data centre: the kept result for this session
+    // (before the session's closes are final: the latest working, for an hour)
+    let kept = await keepGet(env, `rs/${dates[0]}`);
+    if (!kept) {
+      const now = await keepGet(env, `rsnow/${dates[0]}`);
+      if (now && Date.now() - (JSON.parse(now).computedAt || 0) < 3600e3) kept = now;
+    }
+    if (kept) {
+      const out = new Response(kept, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=172800' } });
+      if (cache) ctx?.waitUntil?.(cache.put(key, out.clone()));
+      return withCors(out);
+    }
   }
   // the members
   const tickers = [];
@@ -909,13 +934,32 @@ async function rsScores(env, ctx, cors, url) {
   let extFields = null;
   const adjRatio = new Map(); // ticker -> adjusted/raw close on each date: a jump means a split in the year
   for (let k = 0; k < dates.length; k++) {
-    meter(ctx, 'bulk', 100 + list.length, false);
-    const r = await fetch(`https://eodhd.com/api/eod-bulk-last-day/US?date=${dates[k]}&symbols=${encodeURIComponent(list.join(','))}${k === 0 ? '&filter=extended' : ''}&fmt=json&api_token=${token}`);
-    if (!r.ok) {
-      const why = r.status === 402 || r.status === 403 ? "your EODHD plan doesn't include bulk end-of-day prices" : `EODHD answered ${r.status}`;
-      return json({ error: `RS scores can't be worked out: ${why}.` }, 502, cors);
+    // each past session's closes are kept once fetched (a day's closes come back as the 3, 6, 9 and 12-month marks
+    // in the months after): only the sessions not kept yet, and only the members missing from them, cost calls
+    let rows = [];
+    const keptDay = k > 0 ? await keepGet(env, `rsday/${dates[k]}`) : null;
+    let want = list;
+    if (keptDay) {
+      const kd = JSON.parse(keptDay);
+      for (const [code, [c, raw]] of Object.entries(kd)) rows.push({ code, adjusted_close: c, close: raw });
+      want = list.filter((t) => !(t in kd));
     }
-    for (const x of await r.json()) {
+    if (want.length > 5 || (!keptDay && want.length)) {
+      meter(ctx, 'bulk', 100 + want.length, false);
+      const r = await fetch(`https://eodhd.com/api/eod-bulk-last-day/US?date=${dates[k]}&symbols=${encodeURIComponent(want.join(','))}${k === 0 ? '&filter=extended' : ''}&fmt=json&api_token=${token}`);
+      if (!r.ok) {
+        const why = r.status === 402 || r.status === 403 ? "your EODHD plan doesn't include bulk end-of-day prices" : `EODHD answered ${r.status}`;
+        return json({ error: `RS scores can't be worked out: ${why}.` }, 502, cors);
+      }
+      const got = await r.json();
+      rows = rows.concat(got);
+      if (final(dates[k])) {
+        const kd = keptDay ? JSON.parse(keptDay) : {};
+        for (const x of got) { const c = Number(x.adjusted_close) || Number(x.close); if (x.code && c > 0) kd[x.code] = [Math.round(c * 1e4) / 1e4, Math.round((Number(x.close) || c) * 1e4) / 1e4]; }
+        ctx?.waitUntil?.(keepPut(env, `rsday/${dates[k]}`, JSON.stringify(kd)));
+      }
+    }
+    for (const x of rows) {
       if (k === 0 && x.code) {
         const n = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v) * 1e4) / 1e4 : null);
         // ... then the day's % change and the market value (for the sector heatmap)
@@ -959,6 +1003,18 @@ async function rsScores(env, ctx, cors, url) {
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=172800' },
   });
   if (cache) ctx?.waitUntil?.(cache.put(key, out.clone()));
+  if (!final(dates[0])) {
+    const text = JSON.stringify({ ...JSON.parse(await out.clone().text()), computedAt: Date.now() });
+    if (text.length < 120000) ctx?.waitUntil?.(keepPut(env, `rsnow/${dates[0]}`, text));
+  } else {
+    const text = await out.clone().text();
+    if (text.length < 120000) ctx?.waitUntil?.(keepPut(env, `rs/${dates[0]}`, text));
+    // a year and a half of kept sessions is all the 12-month mark needs
+    const before = new Date(Date.now() - 400 * 86400e3).toISOString().slice(0, 10);
+    ctx?.waitUntil?.(usageStore(env).fetch(new Request(`https://usage/keep-prune?prefix=rsday/&before=${before}`)).catch(() => {}));
+    ctx?.waitUntil?.(usageStore(env).fetch(new Request(`https://usage/keep-prune?prefix=rs/&before=${dates[0]}`)).catch(() => {}));
+    ctx?.waitUntil?.(usageStore(env).fetch(new Request(`https://usage/keep-prune?prefix=rsnow/&before=${dates[0]}`)).catch(() => {}));
+  }
   return withCors(out);
 }
 
@@ -1292,10 +1348,34 @@ const clean = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9-]/g, '').sl
 const memUsage = new Map();
 function usageStore(env) {
   if (env?.USAGE) return env.USAGE.get(env.USAGE.idFromName('usage'));
-  return { fetch: (req) => usageOn({ get: async (k) => memUsage.get(k), put: async (k, v) => { memUsage.set(k, v); }, list: async () => new Map(memUsage), delete: async (k) => memUsage.delete(k) }, req) };
+  return { fetch: (req) => usageOn({ get: async (k) => memUsage.get(k), put: async (k, v) => { memUsage.set(k, v); }, list: async (o) => new Map([...memUsage].filter(([k]) => !o?.prefix || k.startsWith(o.prefix))), delete: async (k) => memUsage.delete(k) }, req) };
+}
+/** Read and write the relay's lasting data (JSON text), kept in the usage store. */
+async function keepGet(env, k) {
+  try { const r = await usageStore(env).fetch(new Request(`https://usage/keep?k=${encodeURIComponent(k)}`)); return r.ok ? await r.text() : null; } catch { return null; }
+}
+async function keepPut(env, k, text) {
+  try { await usageStore(env).fetch(new Request(`https://usage/keep?k=${encodeURIComponent(k)}`, { method: 'POST', body: text })); } catch { /* next time */ }
 }
 async function usageOn(storage, request) {
   const url = new URL(request.url);
+  // the relay's lasting data (the day's RS result, each day's closes): one copy for every device and data centre
+  if (url.pathname === '/keep') {
+    const k = url.searchParams.get('k') || '';
+    if (!/^[a-z0-9:/._\-]{1,80}$/i.test(k)) return new Response('bad key', { status: 400 });
+    if (request.method === 'POST') { await storage.put('k:' + k, await request.text()); return new Response('ok'); }
+    const v = await storage.get('k:' + k);
+    return v == null ? new Response('', { status: 404 }) : new Response(v, { headers: { 'Content-Type': 'application/json' } });
+  }
+  if (url.pathname === '/keep-prune') {
+    // drop kept entries under a prefix older than a date (the key ends with the date)
+    const prefix = 'k:' + (url.searchParams.get('prefix') || '');
+    const before = url.searchParams.get('before') || '';
+    const all = await storage.list({ prefix });
+    let n = 0;
+    for (const k of all.keys()) if (k.slice(-10) < before) { await storage.delete(k); n++; }
+    return new Response(String(n));
+  }
   if (request.method === 'POST' && url.pathname === '/add') {
     const batch = await request.json();
     const byDay = new Map();
@@ -1311,7 +1391,7 @@ async function usageOn(storage, request) {
     }
     // keep two weeks
     const cutoff = new Date(Date.now() - 14 * 86400e3).toISOString().slice(0, 10);
-    for (const k of (await storage.list()).keys()) if (k.startsWith('d:') && k.slice(2) < cutoff) await storage.delete(k);
+    for (const k of (await storage.list({ prefix: 'd:' })).keys()) if (k.startsWith('d:') && k.slice(2) < cutoff) await storage.delete(k);
     return new Response('ok');
   }
   const days = Math.min(14, Math.max(1, Number(url.searchParams.get('days')) || 2));
