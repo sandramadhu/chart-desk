@@ -535,17 +535,24 @@ let heroLast = { code: null, price: null, timer: 0 };
 function renderHero() {
   // every timeframe: the price and its change from the previous day's close, as on the daily chart (a weekly or
   // monthly bar's own change runs from last week's or last month's close; a 15-minute bar's from 15 minutes ago)
-  const d = state.daily;
+  // One rule on every timeframe, the same as the list's: the latest price against the previous session's close.
+  // The previous close: the quote's (checked against the history when it comes in), when the quote is for the latest
+  // session; otherwise the daily history's close before that session
   const raw = state.curDaily;
   const own = state.bars[state.bars.length - 1];
-  let b = own;
-  let pv = state.bars[state.bars.length - 2] || own;
-  if (d?.length > 1 && raw?.length) {
-    // the daily rows take every quote and trade at once; the built daily bars can be a day behind them
-    const today = raw[raw.length - 1];
-    pv = d[d.length - 1].time < today.time ? d[d.length - 1] : d[d.length - 2];
-    b = TIMEFRAMES[state.tf].intraday ? today : own; // the 15-minute bars run into after hours
+  const last = raw?.[raw.length - 1];
+  const intra = TIMEFRAMES[state.tf].intraday;
+  const b = intra && last ? last : own; // the 15-minute bars run into after hours: the day's price is the session's
+  let prevClose = NaN;
+  if (raw?.length > 1) {
+    let i = raw.length - 1;
+    while (i >= 0 && raw[i].time >= last.time) i--;
+    prevClose = raw[i]?.close;
   }
+  const q = state.quotes.get(state.code);
+  if (q?.prevClose > 0 && Number.isFinite(q.time) && last && (marketKind(metaOf(state.code)) === 'us' ? etDay(q.time) : Math.floor(q.time / 86400) * 86400) === last.time) prevClose = q.prevClose;
+  if (!(prevClose > 0)) prevClose = (state.bars[state.bars.length - 2] || own).close;
+  const pv = { close: prevClose };
   const p = precisionOf(state.code, b.close);
   const chg = b.close - pv.close;
   const el = $('#lgHero');
@@ -1278,7 +1285,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 63;
+const APP_VERSION = 64;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
