@@ -1274,7 +1274,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 50;
+const APP_VERSION = 51;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2326,7 +2326,7 @@ async function loadDateNews() {
   try {
     for (const code of codes) {
       let n;
-      try { n = await prov.finnhub('/datenews', { symbol: ticker(code) }); } catch { break; } // Finnhub's limit: later
+      try { n = await prov.finnhub('/datenews', { symbol: ticker(code) }, { slow: true }); } catch { break; } // Finnhub's limit: later
       if (prov !== state.provider) return;
       dateNews.set(code, { ...(n?.date ? n : {}), checked: Date.now() });
     }
@@ -2514,11 +2514,18 @@ let resultsTimer = null;
 /** Past reports for the open stock, once it has been open half a second (stepping through a list costs nothing). */
 function loadResults(code) {
   clearTimeout(resultsTimer);
-  resultsTimer = setTimeout(() => fetchResults(code), 500);
+  resultsTimer = setTimeout(async () => {
+    await fetchResults(code);
+    // the stocks either side in the list, ahead of time, so paging shows their markers at once
+    const codes = sortedCodes();
+    const i = codes.indexOf(code);
+    if (i < 0 || code !== state.code) return;
+    for (const c of [codes[i + 1], codes[i - 1]]) if (c && code === state.code) await fetchResults(c, true);
+  }, 250);
 }
-async function fetchResults(code) {
+async function fetchResults(code, ahead = false) {
   const prov = state.provider;
-  if (prov?.kind !== 'eodhd' || !code.endsWith('.US') || state.results.has(code) || code !== state.code) return;
+  if (prov?.kind !== 'eodhd' || !code.endsWith('.US') || state.results.has(code) || (!ahead && code !== state.code)) return;
   const kept = store.get('results.' + code, null); // kept in this browser for 12 hours
   if (kept && kept.fund && kept.v === 4 && Date.now() - kept.at < 3 * 3600e3) {
     state.results.set(code, kept.reports);
@@ -2530,13 +2537,18 @@ async function fetchResults(code) {
   }
   state.results.set(code, []);
   const symbol = ticker(code);
-  const [sec, eps4] = await Promise.all([
-    prov.finnhub('/results', { symbol }).catch(() => null),
-    prov.finnhub('/eps', { symbol }).catch(() => null),
-  ]);
+  // the SEC's figures (the relay, no Finnhub limit) draw the markers as soon as they come; the estimates follow
+  const secP = prov.get('/results', { symbol }).catch(() => null);
+  const epsP = prov.finnhub('/eps', { symbol }).catch(() => null);
   // the bulk calendar already holds the last 45 days' dates, with their revenue estimates
   const today = state.earnings.get(code);
   const calendar = [...(state.earningsPast.get(code) || []), ...(today ? [today] : [])]; // with today's, once it's out
+  const sec = await secP;
+  if (sec) {
+    state.results.set(code, pastReports(sec, { eps4: [], calendar }));
+    earningsMarks.requestUpdate?.();
+  }
+  const eps4 = await epsP;
   const reports = sec ? pastReports(sec, { eps4: Array.isArray(eps4) ? eps4 : [], calendar }) : [];
   state.results.set(code, reports);
   const fund = sec ? growth(sec) : [];
