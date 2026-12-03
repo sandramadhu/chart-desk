@@ -1290,7 +1290,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 71;
+const APP_VERSION = 72;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2143,6 +2143,140 @@ function renderFillTip(param) {
   tip.style.top = `${Math.max(8, top)}px`;
 }
 /** The "In your books" block of the details panel. */
+// ---------------------------------------------------------------- a position's trend (Details, In your books)
+/**
+ * The return on the money in a position, day by day since its first fill (the average cost steps at each fill, as
+ * the book counts it), with SPY from its open that first day as a dashed line, and the fills as lettered markers:
+ * B buy, + add, T trim, S sell. Press and drag (or hover, on the desktop) to read any day.
+ */
+const posSeries = [];
+let posScrub = null; // { k, j } while reading a day
+let posRows = { code: null, src: null, rows: null };
+function posTrend(book, lot, price, spyRows, spyNow, gainP, spyP) {
+  const t = tickerOf(state.code);
+  if (!lot.since || !state.curDaily?.length || !Number.isFinite(gainP)) return '';
+  // closes with splits taken out (not dividends), as the fills are
+  if (posRows.code !== state.code || posRows.src !== state.curDaily) posRows = { code: state.code, src: state.curDaily, rows: buildBars(state.curDaily, TIMEFRAMES.D, { kind: 'us', adjusted: false }) };
+  const d0 = etDay(lot.since);
+  const today = etDay(Date.now() / 1000);
+  const rows = posRows.rows.filter((r) => r.time >= d0 && r.time < today);
+  const fills = (book.fills[t] || []).filter((f) => etDay(f.t) >= d0).sort((a, b) => a.t - b.t);
+  if (!fills.length) return '';
+  const s0 = spyRows?.find((x) => x.time >= d0);
+  let si = 0, sh = 0, cost = 0, k = 0;
+  const pts = [];
+  const step = (time, close, spyClose) => {
+    while (k < fills.length && etDay(fills[k].t) <= time) {
+      const f = fills[k++];
+      if (f.side === 'buy') { sh += f.shares; cost += f.shares * f.price; } else if (sh > 0) { cost -= cost * Math.min(1, f.shares / sh); sh -= f.shares; }
+    }
+    if (!(sh > 1e-9) || !(cost > 0)) return;
+    pts.push({ time, ret: (close / (cost / sh) - 1) * 100, spy: s0 && Number.isFinite(spyClose) ? (spyClose / s0.open - 1) * 100 : null });
+  };
+  for (const r of rows) {
+    while (spyRows && si < spyRows.length - 1 && spyRows[si + 1].time <= r.time) si++;
+    step(r.time, r.close, spyRows?.[si]?.time <= r.time ? spyRows[si].close : NaN);
+  }
+  // now: the card's own figures, so the line ends where the card says
+  pts.push({ time: today, ret: gainP, spy: Number.isFinite(spyP) ? spyP : null, now: true });
+  if (pts.length < 2) return '';
+  const W = 300, H = 64;
+  const vals = [0, ...pts.map((p) => p.ret), ...pts.filter((p) => p.spy != null).map((p) => p.spy)];
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (hi - lo < 1) { lo -= 0.5; hi += 0.5; }
+  const X = (j) => (j / (pts.length - 1)) * W;
+  const Y = (v) => 7 + (1 - (v - lo) / (hi - lo)) * (H - 14);
+  const xy = (j, v) => `${X(j).toFixed(1)},${Y(v).toFixed(1)}`;
+  const line = pts.map((p, j) => `${j ? 'L' : 'M'}${xy(j, p.ret)}`).join('');
+  let sline = '';
+  pts.forEach((p, j) => { if (p.spy != null) sline += `${j && pts[j - 1].spy != null ? 'L' : 'M'}${xy(j, p.spy)}`; });
+  const z = Y(0).toFixed(1);
+  const key = posSeries.length;
+  const id = `pg${key}`;
+  posSeries.push({ pts, label: book.label, lo, hi, H });
+  const ix = (f) => pts.findIndex((p) => p.time >= etDay(f.t));
+  const marks = fills.map((f) => {
+    const j = ix(f);
+    if (j < 0) return '';
+    const lbl = { buy: 'B', add: '+', trim: 'T', sell: 'S' }[f.act] || (f.side === 'buy' ? 'B' : 'S');
+    const what = { buy: 'Bought', add: 'Added', trim: 'Trimmed', sell: 'Sold' }[f.act] || 'Fill';
+    return `<i class="pg-m ${f.side === 'buy' ? 'b' : 's'}" style="left:${(X(j) / W * 100).toFixed(2)}%;top:${Y(pts[j].ret).toFixed(1)}px" title="${esc(`${what} ${+f.shares.toFixed(3)} at ${fmtNum(f.price, 2)}, ${fmtWhen(etDay(f.t), { withTime: false })}`)}">${lbl}</i>`;
+  }).join('');
+  const days = pts.length - 1;
+  return `<div class="pg" data-pg="${key}">
+    <div class="pg-plot"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H}px" aria-hidden="true">
+      <defs><clipPath id="${id}u"><rect x="0" y="-10" width="${W}" height="${+z + 10}"/></clipPath><clipPath id="${id}d"><rect x="0" y="${z}" width="${W}" height="${H - z + 10}"/></clipPath></defs>
+      <path d="${line}L${W},${z}L0,${z}Z" class="pg-a up" clip-path="url(#${id}u)"/><path d="${line}L${W},${z}L0,${z}Z" class="pg-a down" clip-path="url(#${id}d)"/>
+      <line x1="0" x2="${W}" y1="${z}" y2="${z}" class="pg-z"/>
+      ${sline ? `<path d="${sline}" class="pg-spy"/>` : ''}
+      <path d="${line}" class="pg-l up" clip-path="url(#${id}u)"/><path d="${line}" class="pg-l down" clip-path="url(#${id}d)"/>
+    </svg>${marks}<span class="pg-x" hidden></span><span class="pg-dot" hidden></span></div>
+    <div class="pg-ax"><span>${esc(new Date(d0 * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(new Date(d0 * 1000).getUTCFullYear() !== new Date().getUTCFullYear() ? { year: 'numeric' } : {}), timeZone: 'UTC' }))}</span><span>${days} trading day${days === 1 ? '' : 's'}</span><span>Today</span></div>
+    <div class="pg-key" data-key="${key}">${posKey(posSeries[key], pts.length - 1)}</div></div>`;
+}
+function posKey(s, j) {
+  const p = s.pts[j];
+  const pc = (v) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}%`;
+  const when = p.now ? '' : `<b>${esc(fmtWhen(p.time, { withTime: false }))}</b>`;
+  return `${when}<span><i class="${dirClass(p.ret)}"></i>${esc(s.label)} <em class="${dirClass(p.ret)}">${pc(p.ret)}</em></span>${p.spy != null ? `<span><i class="d"></i>SPY ${pc(p.spy)}</span>` : ''}`;
+}
+function posShow(el, j) {
+  const k = +el.dataset.pg;
+  const s = posSeries[k];
+  if (!s) return;
+  const n = s.pts.length;
+  j = Math.max(0, Math.min(n - 1, j));
+  const x = `${(j / (n - 1)) * 100}%`;
+  const y = 7 + (1 - (s.pts[j].ret - s.lo) / (s.hi - s.lo)) * (s.H - 14);
+  const xl = el.querySelector('.pg-x');
+  const dot = el.querySelector('.pg-dot');
+  xl.hidden = dot.hidden = false;
+  xl.style.left = dot.style.left = x;
+  dot.style.top = `${y}px`;
+  dot.className = `pg-dot ${dirClass(s.pts[j].ret)}`;
+  el.querySelector('.pg-key').innerHTML = posKey(s, j);
+  el.classList.add('reading');
+  posScrub = { k, j };
+}
+function posHide(el) {
+  const k = +el.dataset.pg;
+  el.querySelector('.pg-x').hidden = el.querySelector('.pg-dot').hidden = true;
+  el.classList.remove('reading');
+  if (posSeries[k]) el.querySelector('.pg-key').innerHTML = posKey(posSeries[k], posSeries[k].pts.length - 1);
+  posScrub = null;
+}
+function bindPosTrend() {
+  const box = $('#details');
+  const at = (el, e) => {
+    const r = el.querySelector('.pg-plot').getBoundingClientRect();
+    const s = posSeries[+el.dataset.pg];
+    return Math.round(((e.clientX - r.left) / r.width) * (s.pts.length - 1));
+  };
+  let held = null;
+  box.addEventListener('pointerdown', (e) => {
+    const el = e.target.closest('.pg');
+    if (!el || !e.target.closest('.pg-plot')) return;
+    held = el;
+    posShow(el, at(el, e));
+  });
+  box.addEventListener('pointermove', (e) => {
+    if (held && !held.isConnected) held = box.querySelector(`.pg[data-pg="${held.dataset.pg}"]`); // redrawn by a new price
+    const el = held || (e.pointerType === 'mouse' ? e.target.closest('.pg') : null);
+    if (el) posShow(el, at(el, e));
+  });
+  const up = () => {
+    if (held && !held.isConnected) held = box.querySelector(`.pg[data-pg="${held.dataset.pg}"]`);
+    if (held) posHide(held);
+    held = null;
+    posScrub = null;
+  };
+  box.addEventListener('pointerup', up);
+  box.addEventListener('pointercancel', up);
+  box.addEventListener('pointerout', (e) => { const el = e.target.closest('.pg'); if (el && !held && e.pointerType === 'mouse' && !el.contains(e.relatedTarget)) posHide(el); });
+  // dragging along the line reads it, not the page scrolling sideways
+  box.addEventListener('touchmove', (e) => { if (held) e.preventDefault(); }, { passive: false });
+}
+
 function bookHtml(price, p) {
   const holds = holdingsOf(state.book, state.code);
   if (!holds.length || !Number.isFinite(price)) return '';
@@ -2169,7 +2303,7 @@ function bookHtml(price, p) {
       : '';
     h += `<div class="bk ${pl}"><div class="bk-h"><div class="bk-id"><b>${esc(book.label)}</b><span>${esc(where)}${lot.since ? ` \u00b7 since ${esc(fmtWhen(etDay(lot.since), { withTime: false }))}` : ''}</span></div>
       ${Number.isFinite(gain) ? `<div class="bk-pl ${pl}" title="${gain >= 0 ? 'Profit' : 'Loss'} on the shares held, against their average cost"><b>${money(gain)}</b><span>${fmtPct(gainP)}</span></div>` : ''}</div>
-      ${verdict}<dl class="stats">
+      ${posTrend(book, lot, price, spyRows, spyNow, gainP, spyP)}${verdict}<dl class="stats">
       ${stat('Shares', lot.shares.toLocaleString('en-US', { maximumFractionDigits: 3 }))}
       ${stat('Average cost', lot.avg ? fmtNum(lot.avg, p) : '\u2014')}
       ${stat('Value', '$' + fmtNum(value, 2))}`;
@@ -5366,6 +5500,8 @@ function renderDetails() {
     : `Market closed${st.next ? ` · opens ${fmtWhen(st.next)}` : ''}`;
   const liveQuote = q && state.provider.live;
   const updated = liveQuote ? q.time : last ? last.time : null;
+  posSeries.length = 0;
+  const reading = posScrub;
 
   let html = `
     <div class="dt-head">${avatar(code)}<div class="dt-id"><div class="dt-sym">${esc(ticker(code))}</div><div class="dt-name">${esc(m.name)}</div></div></div>
@@ -5437,6 +5573,8 @@ function renderDetails() {
     </dl></div>`;
   }
   el.innerHTML = html;
+  // a day being read stays read through a new price
+  if (reading) { const g = el.querySelector(`.pg[data-pg="${reading.k}"]`); if (g && posSeries[reading.k]) posShow(g, reading.j); else posScrub = null; }
 }
 
 // ---------------------------------------------------------------- tools & selection
@@ -5976,6 +6114,7 @@ function bindUI() {
   bindEarnWeek();
   bindNews();
   bindQuickSearch();
+  bindPosTrend();
   setTimeout(tidyStorage, 60e3);
   snapTimer = setTimeout(snapTick, 15e3);
   // Studio: the list's filters fold behind one button that counts those on

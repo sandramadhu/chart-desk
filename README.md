@@ -103,6 +103,13 @@ repository variable) names that repository if it isn't `<you>/signal-generator`.
   and revenue come from SEC EDGAR (8-K item 2.02 and the 10-Q/10-K figures; a fourth fiscal quarter is the year less
   its first three). Estimates come from Finnhub's free plan: EPS for the last 4 quarters, revenue for the latest.
 
+### A position's trend
+
+Each card under **In your books** in Details draws the position since its first fill: the return on the money in it
+(green above zero, red below; the average cost steps at each fill, as the book counts it), SPY from its open that
+first day as a dashed line, and the fills as letters: **B** buy, **+** add, **T** trim, **S** sell. Press and drag
+along it (hover on the desktop) to read any day's return and SPY's. The line ends on the card's own figures.
+
 ## Indexes
 
 - **S&P 500 and S&P 400** (in the list menu under *Indexes*): every member, read from Wikipedia's member tables

@@ -1568,3 +1568,29 @@ a.nz-it[href]:hover { background: var(--surface-2); }
 :root[data-theme="dark"] .xp-e { color: #a58bff; }
 .xp-e.none { color: var(--faint); }
 .xp-e svg { flex: none; }
+
+/* a position's trend in its book card: the return since the first fill, SPY dashed, the fills lettered */
+.pg { margin: 2px 0 0; user-select: none; -webkit-user-select: none; }
+.pg-plot { position: relative; touch-action: pan-y; cursor: crosshair; }
+.pg-plot svg { display: block; width: 100%; overflow: visible; }
+.pg-a { stroke: none; opacity: .14; }
+.pg-a.up { fill: var(--up); } .pg-a.down { fill: var(--down); }
+.pg-l { fill: none; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.pg-l.up { stroke: var(--up); } .pg-l.down { stroke: var(--down); }
+.pg-z { stroke: var(--faint); stroke-dasharray: 2 3; vector-effect: non-scaling-stroke; opacity: .8; }
+.pg-spy { fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-dasharray: 4 3; opacity: .75; vector-effect: non-scaling-stroke; }
+.pg-m { position: absolute; width: 15px; height: 15px; margin: -7.5px 0 0 -7.5px; border-radius: 50%; display: grid; place-items: center;
+  font: 700 9px/1 var(--font-num, inherit); font-style: normal; color: #fff; box-shadow: 0 0 0 1.5px var(--surface-2); }
+.pg-m.b { background: var(--up); } .pg-m.s { background: var(--down); }
+.pg-x { position: absolute; top: -4px; bottom: -4px; width: 0; border-left: 1px solid var(--muted); opacity: .6; pointer-events: none; }
+.pg-dot { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--text); box-shadow: 0 0 0 2px var(--surface-2); pointer-events: none; }
+.pg-dot.up { background: var(--up); } .pg-dot.down { background: var(--down); }
+.pg.reading .pg-m { opacity: .35; }
+.pg-ax { display: flex; justify-content: space-between; margin-top: 4px; font: 500 10.5px var(--font-num, inherit); color: var(--faint); }
+.pg-key { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 3px; min-height: 17px; font-size: 11.5px; color: var(--muted); }
+.pg-key b { color: var(--text); font-weight: 600; }
+.pg-key em { font-style: normal; font-weight: 600; }
+.pg-key em.up { color: var(--up); } .pg-key em.down { color: var(--down); }
+.pg-key i { display: inline-block; width: 12px; border-top: 2px solid var(--muted); vertical-align: 3px; margin-right: 5px; }
+.pg-key i.up { border-color: var(--up); } .pg-key i.down { border-color: var(--down); }
+.pg-key i.d { border-top-style: dashed; }
