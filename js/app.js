@@ -1290,7 +1290,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 69;
+const APP_VERSION = 70;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -1486,8 +1486,9 @@ async function applySnap(codes) {
   const snap = await prov.snap(codes.filter((c) => !isLive(c) && state.quotes.get(c)));
   if (prov !== state.provider) return false;
   let moved = false;
+  const byTicker = new Map(codes.map((c) => [ticker(c), c]));
   for (const [t, x] of Object.entries(snap || {})) {
-    const code = codes.find((c) => ticker(c) === t);
+    const code = byTicker.get(t);
     const cur = code && state.quotes.get(code);
     if (!cur || !(x.p > 0) || !(x.t > (cur.time || 0))) continue; // not newer than what's held
     cur.price = x.p;
@@ -1507,14 +1508,43 @@ let snapTimer = null;
 async function snapTick() {
   clearTimeout(snapTimer);
   snapTimer = setTimeout(snapTick, 15e3);
-  if (away() || extSession() !== 'regular' || !state.provider?.snap || state.provider.noSnap || !state.quotes.size) return;
+  const prov = state.provider;
+  if (away() || !prov?.snap || prov.noSnap || !state.quotes.size) return;
+  const s = extSession();
+  // what's covered: the open list (all of a big one, not just the rows on screen) and your holdings, wherever they are
+  const codes = [...new Set([...activeList().codes.slice(0, 1000), state.code, ...holdingCodes()].filter(Boolean))];
   try {
-    if (await applySnap(pollCodes()) === 'moved') {
+    if (s === 'pre' || s === 'post') { await snapExt(codes, s); return; }
+    if (s !== 'regular') return;
+    if (await applySnap(codes) === 'moved') {
       renderWatchlist();
       if (studio() && !state.hovering) updateLegend(null);
       if ($('#app').classList.contains('dt-open') || document.querySelector('.app.m-details')) renderDetails();
     }
   } catch { /* the next tick */ }
+}
+
+/**
+ * Pre-market from 8:00 and after hours until 5:00 pm ET, when IEX trades: each US stock's latest real-time trade as
+ * its extended-hours price (outside those hours, EODHD's delayed quote and the live trades of streamed stocks).
+ */
+async function snapExt(codes, s) {
+  const mins = etParts(Date.now()).mins;
+  if (s === 'pre' ? mins < 480 : mins >= 1020) return;
+  const prov = state.provider;
+  const today = etParts(Date.now()).date;
+  const us = codes.filter((c) => c.endsWith('.US') && !isLive(c));
+  const snap = await prov.snap(us);
+  if (prov !== state.provider || !snap) return;
+  for (const code of us) {
+    const x = snap[ticker(code)];
+    if (!(x?.p > 0) || !x.t) continue;
+    const e = etParts(x.t * 1000);
+    if (e.date !== today || (s === 'pre' ? e.mins < 240 || e.mins >= 570 : e.mins < 960)) continue; // a trade in this window
+    const held = ext.get(tickerOf(code));
+    if (held && held.kind === s && held.date === today && held.time >= x.t * 1000) continue; // not newer
+    extTrade(code, x.p, x.t);
+  }
 }
 
 /** Fold a quote into the cached rows, then into the chart's last bar. */
@@ -4335,10 +4365,11 @@ function extTrade(code, price, t) {
   const tk = tickerOf(code);
   const s = extSession();
   if (!tk || (s !== 'pre' && s !== 'post')) return;
-  const old = ext.get(tk);
+  const e = etParts(t * 1000);
+  const held = ext.get(tk);
+  const old = held?.kind === s && held.date === e.date ? held : null; // this window's (not the morning's for after hours)
   const base = old?.base ?? state.quotes.get(code)?.price; // the last regular close, before the open and after the close
   if (!(base > 0)) return;
-  const e = etParts(t * 1000);
   ext.set(tk, { kind: s, price, pct: (price / base - 1) * 100, time: t * 1000, base, vol: (old?.vol || 0), date: e.date });
   if (!extFlush) extFlush = setTimeout(() => { extFlush = null; renderExtAll(); }, 1000);
 }
