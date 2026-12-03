@@ -594,7 +594,7 @@
   :root[data-look="studio"] .qs-sheet:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 90; }
   .qs-scrim { position: absolute; inset: 0; background: rgba(10,14,20,.3); animation: qs-fade .2s; }
   .qs-panel {
-    position: absolute; left: 0; right: 0; top: calc(env(safe-area-inset-top, 0px) + 56px); bottom: var(--kb, 0px);
+    position: absolute; left: 0; right: 0; top: calc(var(--vt, 0px) + env(safe-area-inset-top, 0px) + 56px); bottom: var(--kb, 0px);
     display: flex; flex-direction: column; border-radius: 22px 22px 0 0; background: var(--surface);
     box-shadow: 0 -10px 40px rgba(0,0,0,.22); overflow: hidden; animation: qs-up .24s cubic-bezier(.2,.8,.2,1);
   }
@@ -613,6 +613,7 @@
   .qs-row .av { width: 30px; height: 30px; font-size: 13px; }
   .qs-t { min-width: 0; }
   .qs-t b { display: block; font-size: 16px; font-weight: 650; color: var(--text); }
+  .qs-ex { display: inline-block; vertical-align: 2px; margin-left: 4px; padding: 0 5px; border-radius: 4px; background: var(--surface-2); color: var(--muted); font-size: 10.5px; font-weight: 600; letter-spacing: .02em; }
   .qs-t small { display: block; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .qs-p { text-align: right; font: 600 15px var(--font-num, inherit); color: var(--text); font-variant-numeric: tabular-nums; }
   .qs-p > b { display: block; font-weight: 600; }
@@ -627,6 +628,7 @@
   .qs-add.in { background: none; color: var(--faint); }
   .qs-more, .qs-none { font-size: 13px; color: var(--faint); padding: 10px 0 4px; margin: 0; }
   .qs-field { flex: none; display: flex; align-items: center; gap: 10px; margin: 8px 12px max(10px, env(safe-area-inset-bottom, 0px)); padding: 0 14px; height: 50px; border-radius: 25px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); color: var(--faint); }
+  .qs-sheet.kb .qs-field { margin-bottom: 8px; }
   .qs-field input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 17px; color: var(--text); -webkit-appearance: none; appearance: none; }
   .qs-field input::-webkit-search-cancel-button { -webkit-appearance: none; }
   @keyframes qs-up { from { transform: translateY(30%); opacity: .4; } }

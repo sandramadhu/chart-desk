@@ -170,7 +170,8 @@ minute's poll. The desktop doesn't show the line.
 - **Prices are fresh:** fetched when the sheet opens or the results change, and every 10 seconds while it's open.
   In the session, IEX's real-time trade; pre-market and after hours, IEX's trade (8:00-9:30 and 4:00-5:00 pm ET) or
   the relay's extended-hours quote (re-asked once a minute), shown as the split pill as in lists.
-- **Pick** a row or chip (or press Go for the top result) to open it on the Chart; **+** adds it to the open list.
+- **The best match sits just above the field** (the sheet reads upward); the exact ticker and US listings come first, other exchanges carry a small tag (F, SA, MX) and preferreds go last.
+- **Pick** a row or chip (or press Go for the best match) to open it on the Chart; **+** adds it to the open list.
   Tap above the sheet, drag it down or press Escape to close. Recent searches sync with your other settings.
 
 ## Today, breakouts and the list pager

@@ -1290,7 +1290,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 72;
+const APP_VERSION = 73;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -3323,6 +3323,17 @@ function qsLocal(text) {
   }
   return out.sort((a, b) => a.score - b.score || ticker(a.code).length - ticker(b.code).length || ticker(a.code).localeCompare(ticker(b.code))).slice(0, 12);
 }
+/** EODHD's matches, the likeliest first: the exact ticker, US listings, common stock and ETFs; then the rest. */
+function qsRank(hits, text) {
+  const q = text.trim().toUpperCase();
+  const score = (h) => {
+    const t = h.code.split('.')[0].toUpperCase();
+    const kind = /common stock|etf|fund/i.test(h.type || '') ? 0 : 1;
+    const odd = /\b(PRF|PFD|PREF|PERPETUAL|NOTES?|BOND|WARRANTS?)\b/i.test(h.name || '') ? 1 : 0;
+    return (t === q ? 0 : t.startsWith(q) ? 1 : 2) + (h.exchange === 'US' ? 0 : 4) + kind * 2 + odd * 8;
+  };
+  return hits.filter((h) => h.code && !/\.(INDX|MONEY|BOND)$/.test(h.code)).map((h, i) => ({ h, s: score(h), i })).sort((a, b) => a.s - b.s || a.i - b.i).map((x) => x.h);
+}
 function qsShown() {
   if (qs.q) return [...qs.local.map((x) => x.code), ...qs.remote.map((x) => x.code)].filter((c, i, a) => a.indexOf(c) === i).slice(0, 15);
   return [...new Set([...store.get(searchesKey(), []).slice(0, 8), ...store.get('recent.' + (state.provider?.kind || 'eodhd'), []).slice(0, 12)])];
@@ -3381,7 +3392,7 @@ function qsRow(code, name) {
     xp = e ? `<span class="qs-x" title="${esc(`${e.kind === 'pre' ? 'Pre-market' : 'After hours'} ${fmtNum(e.price, precisionOf(code, e.price))}, ${extTime(e)}`)}">${ic}${fmtPct(e.pct)}</span>` : `<span class="qs-x none">${ic}–</span>`;
   }
   const e = (s === 'pre' || s === 'post') ? extShown(code) : null;
-  return `<div class="qs-row" data-qs-code="${esc(code)}">${avatar(code)}<span class="qs-t"><b>${esc(ticker(code))}</b><small>${esc([name, metaOf(code).name].find((n) => n && n !== ticker(code) && n !== code) || '')}</small></span>
+  return `<div class="qs-row" data-qs-code="${esc(code)}">${avatar(code)}<span class="qs-t"><b>${esc(ticker(code))}${code.endsWith('.US') ? '' : ` <span class="qs-ex">${esc(code.split('.').pop())}</span>`}</b><small>${esc([name, metaOf(code).name].find((n) => n && n !== ticker(code) && n !== code) || '')}</small></span>
     <span class="qs-p">${q ? `<b${e ? ` class="qs-xp"` : ''}>${fmtNum(e ? e.price : q.price, e ? precisionOf(code, e.price) : p)}</b>` : '<span class="sk sk-num"></span>'}<span class="qs-pill"><span class="${dirClass(q?.change)}">${q ? fmtPct(q.changeP) : '–'}</span>${xp}</span></span>
     ${list.readonly ? '<span></span>' : inList ? `<span class="qs-add in" title="In ${esc(list.name)}">${icon('check', 15)}</span>` : `<button class="qs-add" data-qs-add="${esc(code)}" aria-label="Add ${esc(ticker(code))} to ${esc(list.name)}">${icon('plus', 16)}</button>`}</div>`;
 }
@@ -3391,16 +3402,23 @@ function qsRender() {
   if (!qs.q) {
     const searches = store.get(searchesKey(), []).slice(0, 8);
     const viewed = store.get('recent.' + (state.provider?.kind || 'eodhd'), []).slice(0, 12);
+    // the latest nearest the field (the sheet reads from the bottom up)
+    if (viewed.length) h += `<div class="qs-h"><span>Recently viewed</span></div>${[...viewed].reverse().map((c) => qsRow(c)).join('')}`;
     if (searches.length) h += `<div class="qs-h"><span>Recent searches</span><button data-qs-clear>Clear</button></div><div class="qs-chips">${searches.map((c) => `<button class="qs-chip" data-qs-code="${esc(c)}">${icon('clock', 13)}${esc(ticker(c))}</button>`).join('')}</div>`;
-    if (viewed.length) h += `<div class="qs-h"><span>Recently viewed</span></div>${viewed.map((c) => qsRow(c)).join('')}`;
     if (!h) h = '<p class="qs-none">Type a ticker or a company name.</p>';
   } else {
     const rows = [...qs.local, ...qs.remote.filter((r) => !qs.local.some((x) => x.code === r.code))].slice(0, 15);
-    h = rows.length ? `<div class="qs-h"><span>Results</span></div>${rows.map((r) => qsRow(r.code, r.name)).join('')}` : '';
-    if (qs.searching) h += '<p class="qs-more">Searching every listing…</p>';
+    // the best match just above the field
+    h = qs.searching ? '<p class="qs-more">Searching every listing…</p>' : '';
+    if (rows.length) h += `<div class="qs-h"><span>Results</span></div>${[...rows].reverse().map((r) => qsRow(r.code, r.name)).join('')}`;
     else if (!rows.length) h += `<p class="qs-none">Nothing matches “${esc(qs.q)}”.</p>`;
   }
+  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  const key = qs.q + '|' + qsShown().join();
   box.innerHTML = h;
+  // new results: show the bottom (the best match); a price refresh leaves where you scrolled alone
+  if (key !== qs.drawn || atEnd) box.scrollTop = box.scrollHeight;
+  qs.drawn = key;
 }
 function qsShow() {
   const sh = $('#qsSheet');
@@ -3444,7 +3462,7 @@ function qsType(text) {
       try {
         const hits = await state.provider.search(qs.q);
         if (seq !== qs.seq) return;
-        qs.remote = hits.filter((h) => h.code && !/\.(INDX|MONEY|BOND)$/.test(h.code)).slice(0, 12).map((h) => { if (!state.meta[h.code]) state.meta[h.code] = h; return { code: h.code, name: h.name }; });
+        qs.remote = qsRank(hits, qs.q).slice(0, 12).map((h) => { if (!state.meta[h.code]) state.meta[h.code] = h; return { code: h.code, name: h.name }; });
       } catch { /* what's known stays */ }
       if (seq !== qs.seq) return;
       qs.searching = false;
@@ -3460,7 +3478,7 @@ function bindQuickSearch() {
   $('#qsBtn').addEventListener('click', qsShow);
   $('#qsInput').addEventListener('input', (e) => qsType(e.target.value));
   $('#qsInput').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { const first = $('#qsList .qs-row'); if (first) qsPick(first.dataset.qsCode, true); }
+    if (e.key === 'Enter') { const best = [...document.querySelectorAll('#qsList .qs-row')].at(-1); if (best && qs.q) qsPick(best.dataset.qsCode, true); }
     else if (e.key === 'Escape') qsHide();
   });
   sh.addEventListener('click', (e) => {
@@ -3482,7 +3500,12 @@ function bindQuickSearch() {
   // the keyboard: the sheet's bottom rides on it (iOS doesn't move fixed elements up for it)
   const vv = window.visualViewport;
   if (vv) {
-    const fit = () => { sh.style.setProperty('--kb', `${Math.max(0, window.innerHeight - vv.height - vv.offsetTop)}px`); };
+    const fit = () => {
+      const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      sh.style.setProperty('--kb', `${kb}px`);
+      sh.style.setProperty('--vt', `${Math.max(0, vv.offsetTop)}px`); // iOS scrolls the page up for the keyboard
+      sh.classList.toggle('kb', kb > 80);
+    };
     vv.addEventListener('resize', fit);
     vv.addEventListener('scroll', fit);
   }
