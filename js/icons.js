@@ -21,6 +21,7 @@ const P = {
   more: '<circle cx="5.5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="18.5" cy="12" r="1.3" fill="currentColor"/>',
   chevron: '<path d="m7 10 5 5 5-5"/>',
   x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   dashed: '<path d="M3 12h4M10 12h4M17 12h4"/>',
   solid: '<path d="M3 12h18"/>',

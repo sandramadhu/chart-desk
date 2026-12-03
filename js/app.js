@@ -1259,7 +1259,7 @@ async function selectSymbol(code, { fromList = false } = {}) {
   if (!code) return;
   state.code = code;
   store.set('code.' + state.provider.kind, code);
-  store.set('recent.' + state.provider.kind, [code, ...store.get('recent.' + state.provider.kind, []).filter((c) => c !== code)].slice(0, 8));
+  store.set('recent.' + state.provider.kind, [code, ...store.get('recent.' + state.provider.kind, []).filter((c) => c !== code)].slice(0, 12));
   state.curRows = null;
   state.curDaily = null;
   drawings.setSymbol(code);
@@ -1290,7 +1290,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 70;
+const APP_VERSION = 71;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -3152,6 +3152,206 @@ function newsLine() {
   if (!feedNews || !studio()) return '';
   const n = feedNews.filter((x) => Date.now() / 1000 - x.t < 86400 && importantNews(x)).length;
   return n ? `<button class="br-news" data-news><span class="t"><b>${n}</b> important ${n === 1 ? 'story' : 'stories'} on your stocks in the last day</span><span class="go">›</span></button>` : '';
+}
+
+
+// ---------------------------------------------------------------- quick search (the phone)
+/**
+ * The round search button beside the tab bar opens a sheet: the field at the bottom (over the keyboard), your recent
+ * searches and recently viewed stocks above it before you type, matches as you type. Every price in it is fetched
+ * fresh when it opens and every 10 seconds while it's open: IEX's real-time trade in the session, the pre-market or
+ * after-hours price outside it (IEX from 8:00 to 5:00 pm ET, EODHD's quote otherwise), live trades where they stream.
+ */
+const qs = { q: '', local: [], remote: [], asked: new Map(), poll: null, remoteTimer: null, priceTimer: null, seq: 0 };
+const searchesKey = () => 'searches.' + (state.provider?.kind || 'eodhd');
+const qsOpen = () => !$('#qsSheet').hidden;
+/** The stocks the phone already knows (lists, holdings, recents, the S&P 500 and 400), with their names. */
+function qsPool() {
+  const pool = new Map();
+  const add = (code, name) => { if (code && !pool.has(code)) pool.set(code, name || metaOf(code).name || ''); };
+  for (const c of store.get('recent.' + (state.provider?.kind || 'eodhd'), [])) add(c);
+  for (const c of store.get(searchesKey(), [])) add(c);
+  for (const c of holdingCodes()) add(c);
+  for (const l of state.lists?.lists || []) for (const c of l.codes || []) add(c);
+  for (const w of ['sp500', 'sp400']) for (const [t, v] of Object.entries(store.get('index.' + w, null)?.members || {})) add(`${t}.US`, Array.isArray(v) ? v[0] : v?.name || v);
+  return pool;
+}
+/** Matches from what the phone knows: the exact ticker first, then tickers starting so, then names. */
+function qsLocal(text) {
+  const q = text.trim().toUpperCase();
+  if (!q) return [];
+  const out = [];
+  for (const [code, name] of qsPool()) {
+    const t = ticker(code).toUpperCase();
+    const n = String(name || '').toUpperCase();
+    const score = t === q ? 0 : t.startsWith(q) ? 1 : n.split(/[\s,.()&-]+/).some((w) => w.startsWith(q)) ? 2 : n.includes(q) ? 3 : 9;
+    if (score < 9) out.push({ code, name, score });
+  }
+  return out.sort((a, b) => a.score - b.score || ticker(a.code).length - ticker(b.code).length || ticker(a.code).localeCompare(ticker(b.code))).slice(0, 12);
+}
+function qsShown() {
+  if (qs.q) return [...qs.local.map((x) => x.code), ...qs.remote.map((x) => x.code)].filter((c, i, a) => a.indexOf(c) === i).slice(0, 15);
+  return [...new Set([...store.get(searchesKey(), []).slice(0, 8), ...store.get('recent.' + (state.provider?.kind || 'eodhd'), []).slice(0, 12)])];
+}
+/** Fresh prices for what the sheet shows: real time where the hour allows it. */
+async function qsPrices(codes) {
+  const prov = state.provider;
+  if (!prov || prov.kind !== 'eodhd' || !codes.length) return;
+  const s = extSession();
+  // a delayed quote first for what has none, or (not streaming, outside the session's real-time feed) an old one
+  const need = codes.filter((c) => {
+    const q = state.quotes.get(c);
+    if (!q) return true;
+    if (isLive(c)) return false;
+    const usSession = c.endsWith('.US') && s === 'regular' && !prov.noSnap;
+    return !usSession && (!q.at || Date.now() - q.at > 60e3) && needsQuote(c, q);
+  }).slice(0, 20);
+  if (need.length) {
+    try { for (const q of await prov.quotes(need, 'search')) if (!isLive(q.code)) state.quotes.set(q.code, q); } catch { /* the next refresh */ }
+  }
+  if (prov !== state.provider) return;
+  if (s === 'regular') await applySnap(codes);
+  else if (s === 'pre' || s === 'post') {
+    await snapExt(codes, s);
+    // outside IEX's hours (and for what IEX hasn't traded): the relay's extended-hours quote, if not fetched lately
+    const today = etParts(Date.now()).date;
+    const stale = codes.filter((c) => c.endsWith('.US') && !isLive(c)).map(tickerOf).filter((t) => {
+      const e = ext.get(t);
+      const fresh = e && e.kind === s && e.date === today && Date.now() - e.time < 60e3;
+      return !fresh && Date.now() - (qs.asked.get(t) || 0) > 60e3;
+    }).slice(0, 50);
+    if (stale.length) {
+      try {
+        const r = await prov.get('/ext', { s: stale.join(','), _why: 'ext' });
+        for (const t of stale) qs.asked.set(t, Date.now());
+        for (const [k, q] of Object.entries(r)) {
+          const e = extEntry(k, q);
+          const held = ext.get(k);
+          if (e && !(held && held.kind === e.kind && held.date === e.date && held.time > e.time)) ext.set(k, e); // a newer live/IEX one stays
+        }
+      } catch { /* the next refresh */ }
+    }
+  }
+  if (qsOpen()) qsRender();
+}
+function qsRow(code, name) {
+  const q = state.quotes.get(code);
+  const p = q ? precisionOf(code, q.price) : 2;
+  const list = activeList();
+  const inList = list.codes.includes(code);
+  const s = extSession();
+  let xp = '';
+  if ((s === 'pre' || s === 'post') && code.endsWith('.US')) {
+    const e = extShown(code);
+    const ic = icon(s === 'pre' ? 'sun' : 'moon', 11);
+    xp = e ? `<span class="qs-x" title="${esc(`${e.kind === 'pre' ? 'Pre-market' : 'After hours'} ${fmtNum(e.price, precisionOf(code, e.price))}, ${extTime(e)}`)}">${ic}${fmtPct(e.pct)}</span>` : `<span class="qs-x none">${ic}–</span>`;
+  }
+  const e = (s === 'pre' || s === 'post') ? extShown(code) : null;
+  return `<div class="qs-row" data-qs-code="${esc(code)}">${avatar(code)}<span class="qs-t"><b>${esc(ticker(code))}</b><small>${esc([name, metaOf(code).name].find((n) => n && n !== ticker(code) && n !== code) || '')}</small></span>
+    <span class="qs-p">${q ? `<b${e ? ` class="qs-xp"` : ''}>${fmtNum(e ? e.price : q.price, e ? precisionOf(code, e.price) : p)}</b>` : '<span class="sk sk-num"></span>'}<span class="qs-pill"><span class="${dirClass(q?.change)}">${q ? fmtPct(q.changeP) : '–'}</span>${xp}</span></span>
+    ${list.readonly ? '<span></span>' : inList ? `<span class="qs-add in" title="In ${esc(list.name)}">${icon('check', 15)}</span>` : `<button class="qs-add" data-qs-add="${esc(code)}" aria-label="Add ${esc(ticker(code))} to ${esc(list.name)}">${icon('plus', 16)}</button>`}</div>`;
+}
+function qsRender() {
+  const box = $('#qsList');
+  let h = '';
+  if (!qs.q) {
+    const searches = store.get(searchesKey(), []).slice(0, 8);
+    const viewed = store.get('recent.' + (state.provider?.kind || 'eodhd'), []).slice(0, 12);
+    if (searches.length) h += `<div class="qs-h"><span>Recent searches</span><button data-qs-clear>Clear</button></div><div class="qs-chips">${searches.map((c) => `<button class="qs-chip" data-qs-code="${esc(c)}">${icon('clock', 13)}${esc(ticker(c))}</button>`).join('')}</div>`;
+    if (viewed.length) h += `<div class="qs-h"><span>Recently viewed</span></div>${viewed.map((c) => qsRow(c)).join('')}`;
+    if (!h) h = '<p class="qs-none">Type a ticker or a company name.</p>';
+  } else {
+    const rows = [...qs.local, ...qs.remote.filter((r) => !qs.local.some((x) => x.code === r.code))].slice(0, 15);
+    h = rows.length ? `<div class="qs-h"><span>Results</span></div>${rows.map((r) => qsRow(r.code, r.name)).join('')}` : '';
+    if (qs.searching) h += '<p class="qs-more">Searching every listing…</p>';
+    else if (!rows.length) h += `<p class="qs-none">Nothing matches “${esc(qs.q)}”.</p>`;
+  }
+  box.innerHTML = h;
+}
+function qsShow() {
+  const sh = $('#qsSheet');
+  sh.hidden = false;
+  qs.q = '';
+  qs.local = [];
+  qs.remote = [];
+  $('#qsInput').value = '';
+  qsRender();
+  requestAnimationFrame(() => $('#qsInput').focus());
+  qsPrices(qsShown());
+  clearInterval(qs.poll);
+  qs.poll = setInterval(() => { if (!away() && qsOpen()) qsPrices(qsShown()); }, 10e3);
+}
+function qsHide() {
+  $('#qsSheet').hidden = true;
+  $('#qsInput').blur();
+  clearInterval(qs.poll);
+  clearTimeout(qs.remoteTimer);
+  clearTimeout(qs.priceTimer);
+}
+function qsPick(code, searched) {
+  if (searched) store.set(searchesKey(), [code, ...store.get(searchesKey(), []).filter((c) => c !== code)].slice(0, 8));
+  qsHide();
+  if (!state.meta[code] && qs.remote.find((r) => r.code === code)) { const r = qs.remote.find((x) => x.code === code); state.meta[code] = r; store.set('meta', state.meta); }
+  selectSymbol(code);
+  document.dispatchEvent(new CustomEvent('chartdesk:open'));
+}
+function qsType(text) {
+  qs.q = text.trim();
+  qs.local = qsLocal(qs.q);
+  qs.remote = [];
+  const seq = ++qs.seq;
+  clearTimeout(qs.remoteTimer);
+  clearTimeout(qs.priceTimer);
+  qs.searching = false;
+  // every listing (EODHD's search, 1 call): after a pause, when what the phone knows is thin
+  if (qs.q.length >= 2 && qs.local.length < 8 && state.provider?.kind === 'eodhd') {
+    qs.searching = true;
+    qs.remoteTimer = setTimeout(async () => {
+      try {
+        const hits = await state.provider.search(qs.q);
+        if (seq !== qs.seq) return;
+        qs.remote = hits.filter((h) => h.code && !/\.(INDX|MONEY|BOND)$/.test(h.code)).slice(0, 12).map((h) => { if (!state.meta[h.code]) state.meta[h.code] = h; return { code: h.code, name: h.name }; });
+      } catch { /* what's known stays */ }
+      if (seq !== qs.seq) return;
+      qs.searching = false;
+      qsRender();
+      qsPrices(qsShown());
+    }, 400);
+  }
+  qsRender();
+  qs.priceTimer = setTimeout(() => { if (seq === qs.seq) qsPrices(qsShown()); }, 250);
+}
+function bindQuickSearch() {
+  const sh = $('#qsSheet');
+  $('#qsBtn').addEventListener('click', qsShow);
+  $('#qsInput').addEventListener('input', (e) => qsType(e.target.value));
+  $('#qsInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { const first = $('#qsList .qs-row'); if (first) qsPick(first.dataset.qsCode, true); }
+    else if (e.key === 'Escape') qsHide();
+  });
+  sh.addEventListener('click', (e) => {
+    if (e.target.classList.contains('qs-scrim')) { qsHide(); return; }
+    const add = e.target.closest('[data-qs-add]');
+    if (add) { addToList(add.dataset.qsAdd); qsRender(); return; }
+    if (e.target.closest('[data-qs-clear]')) { store.set(searchesKey(), []); qsRender(); return; }
+    const row = e.target.closest('[data-qs-code]');
+    if (row) qsPick(row.dataset.qsCode, !!qs.q || row.classList.contains('qs-chip'));
+  });
+  // a drag down on the sheet's top closes it
+  let y0 = null;
+  const top = $('#qsSheet .qs-grab');
+  top.addEventListener('pointerdown', (e) => { y0 = e.clientY; top.setPointerCapture(e.pointerId); });
+  top.addEventListener('pointermove', (e) => { if (y0 != null) $('#qsSheet .qs-panel').style.transform = `translateY(${Math.max(0, e.clientY - y0)}px)`; });
+  const end = (e) => { if (y0 == null) return; const dy = e.clientY - y0; y0 = null; $('#qsSheet .qs-panel').style.transform = ''; if (dy > 80) qsHide(); };
+  top.addEventListener('pointerup', end);
+  top.addEventListener('pointercancel', end);
+  // the keyboard: the sheet's bottom rides on it (iOS doesn't move fixed elements up for it)
+  const vv = window.visualViewport;
+  if (vv) {
+    const fit = () => { sh.style.setProperty('--kb', `${Math.max(0, window.innerHeight - vv.height - vv.offsetTop)}px`); };
+    vv.addEventListener('resize', fit);
+    vv.addEventListener('scroll', fit);
+  }
 }
 
 // ---------------------------------------------------------------- watchlist sparklines
@@ -5775,6 +5975,7 @@ function bindUI() {
   bindPhoneSheet();
   bindEarnWeek();
   bindNews();
+  bindQuickSearch();
   setTimeout(tidyStorage, 60e3);
   snapTimer = setTimeout(snapTick, 15e3);
   // Studio: the list's filters fold behind one button that counts those on

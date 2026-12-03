@@ -5,7 +5,7 @@ import { store } from './store.js';
 
 const LOCAL_SETTINGS = ['accessKey', 'relayUrl', 'source', 'live', 'panelW', 'panel', 'splitFrac'];
 const synced = (k) => k === 'settings' || k === 'scan' || k === 'magnet' || k === 'books.seen'
-  || /^lists\.[a-z]+$/.test(k) || /^recent\.[a-z]+$/.test(k) || /^drawings\./.test(k);
+  || /^lists\.[a-z]+$/.test(k) || /^(recent|searches)\.[a-z]+$/.test(k) || /^drawings\./.test(k);
 const META = 'sync.meta';
 /**
  * A chart's lines from two devices: the newer copy, except that a line locked or unlocked later on the other device

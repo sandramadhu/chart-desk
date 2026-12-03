@@ -154,6 +154,18 @@ opened loads; until its bars come, the header shows its ticker with a grey place
 stock's figures), and a stock found by search, in none of your lists, fetches its price at once rather than at the next
 minute's poll. The desktop doesn't show the line.
 
+## Quick search (iPhone, Studio)
+
+- **The round button** beside the tab bar opens a sheet with the field at the bottom, over the keyboard. Before you
+  type: your recent searches (chips) and the last 12 stocks you viewed. As you type: tickers and names from your
+  lists, holdings, recents and the S&P 500 and 400 at once, exact ticker first; when those are few, EODHD's search
+  of every listing joins after a pause (1 call).
+- **Prices are fresh:** fetched when the sheet opens or the results change, and every 10 seconds while it's open.
+  In the session, IEX's real-time trade; pre-market and after hours, IEX's trade (8:00-9:30 and 4:00-5:00 pm ET) or
+  the relay's extended-hours quote (re-asked once a minute), shown as the split pill as in lists.
+- **Pick** a row or chip (or press Go for the top result) to open it on the Chart; **+** adds it to the open list.
+  Tap above the sheet, drag it down or press Escape to close. Recent searches sync with your other settings.
+
 ## Today, breakouts and the list pager
 
 - **Today** (the desktop's *Today* button; the phone's first tab): the market health status; each book's value,

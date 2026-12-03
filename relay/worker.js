@@ -1024,7 +1024,7 @@ async function rsScores(env, ctx, cors, url) {
  * newer than the one held (the latest change wins, item by item: one symbol's drawings, one setting group). Only the
  * page's own keys are taken; the relay address and access key never come here (the page keeps those on each device).
  */
-const PREF_KEY = /^(settings|scan|magnet|books\.seen|lists\.[a-z]+|recent\.[a-z]+|drawings\.[A-Za-z0-9._\-^=:]{1,40})$/;
+const PREF_KEY = /^(settings|scan|magnet|books\.seen|lists\.[a-z]+|recent\.[a-z]+|searches\.[a-z]+|drawings\.[A-Za-z0-9._\-^=:]{1,40})$/;
 const memPrefs = new Map(); // the local dev server, which has no Durable Object
 async function prefs(request, env, cors) {
   if (env.PREFS) {
