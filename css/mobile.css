@@ -567,3 +567,14 @@
   .nz-chips { min-width: 0; }
   .nz-txt .h { font-size: 15px; }
 }
+
+/* the phone: one pill in two parts, the session's change and the extended-hours move; the 20-day line moves up beside
+   the price to make room */
+@media (max-width: 640px) {
+  .wl-rows.xh .wl-row > .wl-spark { grid-row: 1; align-self: end; }
+  .wl-rows.xh .wl-row > .num.chgp.xp { grid-column: 2 / 4; justify-self: end; flex-direction: row; align-items: stretch; gap: 0; padding: 0; overflow: hidden; background: none; }
+  .wl-rows.xh .wl-row .xp-d { display: inline-flex; align-items: center; padding: 0 8px; border-radius: 0; }
+  .wl-rows.xh .wl-row .xp-d.up { background: var(--up); color: #fff; } .wl-rows.xh .wl-row .xp-d.down { background: var(--down); color: #fff; }
+  .wl-rows.xh .wl-row .xp-e { padding: 0 8px; font-size: 13px; background: color-mix(in srgb, #7c4dff 15%, var(--surface)); }
+  :root[data-theme="dark"] .wl-rows.xh .wl-row .xp-e { background: color-mix(in srgb, #a58bff 18%, var(--surface)); }
+}

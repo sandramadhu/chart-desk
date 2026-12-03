@@ -289,6 +289,10 @@ Each delayed quote costs an EODHD call (1 a ticker), so the page fetches only wh
 - **Daily history until it changes.** The relay keeps end-of-day history until 6:30 pm New York time, when the day's
   row is added (at most 12 hours), not 5 minutes.
 
+- **Pre-market and after hours in the lists** (Studio): the change pill shows the session's change, then, in purple
+  with a sun (pre-market) or moon (after hours), the move since the close; its price and time are in the tooltip, and
+  a dash means no trade yet. On the phone the 20-day line moves up beside the price to make room.
+
 ### What the browser keeps
 
 - **The earnings calendar** only for the S&P 500 and 400, your lists, holdings and recent stocks (about 0.2 MB of the

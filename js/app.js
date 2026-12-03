@@ -1290,7 +1290,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 68;
+const APP_VERSION = 69;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -4362,6 +4362,20 @@ function extCells(code, q, p) {
       <span class="num ex-c ${e ? dirClass(e.pct) : ''}" title="${e ? esc(`${e.kind === 'pre' ? 'Pre-market' : 'After hours'}, ${extTime(e)}${e.vol ? ` · ${fmtVol(e.vol)} shares` : ''}`) : 'No extended-hours trade yet'}"><b>${e ? fmtPct(e.pct) : ''}</b></span>
       <span class="num ex-d ${dirClass(q?.change)}">${q ? fmtPct(q.changeP) : ''}</span>`;
 }
+/**
+ * A list row's change in pre-market and after hours: one pill in two parts, the session's change and, in purple with
+ * the sun or moon, the extended-hours move from the close (the price and time in its tooltip).
+ */
+function extPill(code, q, p) {
+  const day = `<span class="xp-d ${dirClass(q?.change)}" title="${q && Number.isFinite(q.change) ? esc(`The session: ${fmtSigned(q.change, p)}`) : ''}">${q ? fmtPct(q.changeP) : '<span class="sk sk-chg"></span>'}</span>`;
+  const e = code.endsWith('.US') ? extShown(code) : null;
+  const s = extSession();
+  const ic = icon(s === 'pre' ? 'sun' : 'moon', 11);
+  const xp = e
+    ? `<span class="xp-e" title="${esc(`${e.kind === 'pre' ? 'Pre-market' : 'After hours'} ${fmtNum(e.price, precisionOf(code, e.price))} (${fmtSigned(e.price - e.base, precisionOf(code, e.price))}), ${extTime(e)}${e.vol ? ` · ${fmtVol(e.vol)} shares` : ''}`)}">${ic}${fmtPct(e.pct)}</span>`
+    : code.endsWith('.US') ? `<span class="xp-e none" title="${s === 'pre' ? 'No pre-market trade yet' : 'No after-hours trade yet'}">${ic}\u2013</span>` : '';
+  return `<span class="num chgp xp">${day}${xp}</span>`;
+}
 /** The details' pre-market or after-hours line: only outside the regular session (once the market opens, its price is the one that counts). */
 function extDetail(code) {
   if (extSession() === 'regular') return '';
@@ -4979,6 +4993,9 @@ function renderWatchlist() {
   }
   loadSparks(state.visibleCodes);
   const keepTop = rows.scrollTop;
+  // pre-market and after hours (Studio): the change pill split in two, the day's change and the extended-hours move
+  const xh = studio() && !list.ext && state.scan.view !== 'scan' && ['pre', 'post'].includes(extSession());
+  rows.classList.toggle('xh', xh);
   rows.innerHTML = (big ? `<div style="height:${from * rowH}px" aria-hidden="true"></div>` : '') + codes.slice(from, to).map((code) => {
     const q = state.quotes.get(code);
     const p = q ? precisionOf(code, q.price) : 2;
@@ -4993,7 +5010,7 @@ function renderWatchlist() {
       <span class="wl-sym">${avatar(code)}<span class="wl-tk">${esc(ticker(code))}</span>${state.book && holdingsOf(state.book, code).length ? '<i class="wl-own" title="In your books"></i>' : ''}${note?.badge ? `<span class="wl-badge${note.badgeClass ? ' ' + note.badgeClass : ''}">${esc(note.badge)}</span>` : ''}${earningsBadge(code)}${boBadge(code)}<i class="mkt-dot ${st.open ? 'open' : ''}${isLive(code) ? ' live' : ''}" title="${isLive(code) ? 'Live' : st.open ? 'Market open' : 'Market closed'}"></i></span>
       ${list.ext ? extCells(code, q, p) : state.scan.view === 'scan' ? scanCells(code) : `${sparkline(code, q)}
       <span class="num last">${q ? `<span class="tick${flash ? (flash.includes('up') ? ' up' : ' down') : ''}">${fmtNum(q.price, p)}</span>` : '<span class="sk sk-num"></span>'}${dayRange(q)}</span>
-      <span class="num chgp ${dirClass(q?.change)}" title="${q && Number.isFinite(q.change) ? esc(fmtSigned(q.change, p)) : ''}">${q ? fmtPct(q.changeP) : '<span class="sk sk-chg"></span>'}</span>`}
+      ${xh ? extPill(code, q, p) : `<span class="num chgp ${dirClass(q?.change)}" title="${q && Number.isFinite(q.change) ? esc(fmtSigned(q.change, p)) : ''}">${q ? fmtPct(q.changeP) : '<span class="sk sk-chg"></span>'}</span>`}`}
       ${rsCell(code)}
       ${list.readonly ? '' : `<button class="wl-x" data-remove="${esc(code)}" title="Remove ${esc(ticker(code))} from ${esc(list.name)}" aria-label="Remove ${esc(ticker(code))}">${icon('x', 14)}</button>`}
     </div>`;

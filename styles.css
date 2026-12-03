@@ -1560,3 +1560,11 @@ a.nz-it[href]:hover { background: var(--surface-2); }
 .br-news b { font-weight: 650; color: var(--accent); }
 .br-news .t { flex: 1; min-width: 0; }
 .br-news .go { color: var(--faint); font-size: 18px; }
+
+/* pre-market and after hours: the change shows the session's move, then the extended-hours move (desktop: under it) */
+.wl-row .num.chgp.xp { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; overflow: visible; }
+.xp-d.up { color: var(--up); } .xp-d.down { color: var(--down); }
+.xp-e { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 600; color: #7c4dff; white-space: nowrap; }
+:root[data-theme="dark"] .xp-e { color: #a58bff; }
+.xp-e.none { color: var(--faint); }
+.xp-e svg { flex: none; }
