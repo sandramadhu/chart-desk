@@ -1290,7 +1290,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 75;
+const APP_VERSION = 76;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2108,39 +2108,81 @@ function fillTipHtml(fs) {
     const gainD = lot.avg && price ? (price - lot.avg) * lot.shares : NaN;
     h += `<div class="ft-now"><b>${esc(book.label)}</b><span>${sh(lot.shares)} sh${avgText}${valueText}</span>
       <em class="ft-pl ${dirClass(gainP)}">${fmtPct(gainP)}${Number.isFinite(gainD) ? `<small>${gainD >= 0 ? '+' : '\u2212'}$${fmtNum(Math.abs(gainD), 2)}</small>` : ''}</em></div>`;
-    if (book.kind === 'weekly') {
-      const x = weeklyFor(code);
-      if (x && price) {
-        h += `<div class="ft-stop">Stop ${fmtNum(x.stop, p)} <span>${fmtPct((x.stop / price - 1) * 100)}</span> · ${x.k}×ATR40</div>`;
-      }
-    }
   }
   return h;
 }
-function renderFillTip(param) {
+/**
+ * The trade card for a B / + / T / S marker: on hover near the marker (not only the exact candle), and pinned by a
+ * click or tap on it (the phone has no hover) until you click or tap elsewhere on the chart.
+ */
+let fillPin = null; // { time, side } of the marker whose card is pinned
+function fillHit(point) {
+  if (!point || !state.fillsAt?.size || !settings.bookLines) return null;
+  const ts = chart.timeScale();
+  const tolX = Math.max(12, (ts.options().barSpacing || 7) / 2 + 4);
+  let best = null;
+  for (const [i, fs] of state.fillsAt) {
+    const bar = state.bars[i];
+    const x = ts.logicalToCoordinate(i);
+    if (!bar || x == null || Math.abs(point.x - x) > tolX) continue;
+    const yLow = candles.priceToCoordinate(bar.low);
+    const yHigh = candles.priceToCoordinate(bar.high);
+    // the arrow and its letter sit up to ~45 px from the bar
+    const buy = fs.some((f) => f.side === 'buy') && yLow != null && point.y > yLow - 8 && point.y < yLow + 56;
+    const sell = fs.some((f) => f.side !== 'buy') && yHigh != null && point.y < yHigh + 8 && point.y > yHigh - 56;
+    if (!buy && !sell) continue;
+    const d = Math.abs(point.x - x);
+    if (!best || d < best.d) best = { i, fs, d, x, y: buy ? yLow + 24 : yHigh - 24, side: buy ? 'buy' : 'sell' };
+  }
+  return best;
+}
+function placeFillTip(fs, x, y) {
   const tip = $('#fillTip');
-  const hide = () => { if (!tip.hidden) tip.hidden = true; };
-  if (!param?.point || param.logical == null || !state.fillsAt?.size || !settings.bookLines) return hide();
-  const i = Math.round(param.logical);
-  const fs = state.fillsAt.get(i);
-  const bar = state.bars[i];
-  if (!fs || !bar) return hide();
-  const y = param.point.y;
-  const yLow = candles.priceToCoordinate(bar.low);
-  const yHigh = candles.priceToCoordinate(bar.high);
-  const nearBuy = fs.some((f) => f.side === 'buy') && yLow != null && y > yLow - 6 && y < yLow + 40;
-  const nearSell = fs.some((f) => f.side !== 'buy') && yHigh != null && y < yHigh + 6 && y > yHigh - 40;
-  if (!nearBuy && !nearSell) return hide();
   tip.innerHTML = fillTipHtml(fs);
   tip.dataset.kind = 'fill';
   tip.hidden = false;
   const wrap = $('.chart-wrap');
-  let left = param.point.x + 16;
-  if (left + tip.offsetWidth > wrap.clientWidth - 72) left = param.point.x - tip.offsetWidth - 16;
+  let left = x + 16;
+  if (left + tip.offsetWidth > wrap.clientWidth - 72) left = x - tip.offsetWidth - 16;
   let top = y + 16;
   if (top + tip.offsetHeight > wrap.clientHeight - 8) top = y - tip.offsetHeight - 16;
   tip.style.left = `${Math.max(8, left)}px`;
   tip.style.top = `${Math.max(8, top)}px`;
+}
+/** The pinned card, where its marker is now (the chart may have scrolled); false if it's gone. */
+function showPinnedFill() {
+  if (fillPin && (fillPin.code !== state.code || fillPin.tf !== state.tf)) fillPin = null; // another stock or timeframe
+  if (!fillPin || !state.fillsAt?.size) return false;
+  const i = state.bars.findIndex((b) => b.time === fillPin.time);
+  const fs = state.fillsAt.get(i);
+  const bar = state.bars[i];
+  const x = i >= 0 ? chart.timeScale().logicalToCoordinate(i) : null;
+  if (!fs || !bar || x == null) { fillPin = null; return false; }
+  const y = fillPin.side === 'buy' ? candles.priceToCoordinate(bar.low) + 24 : candles.priceToCoordinate(bar.high) - 24;
+  placeFillTip(fs, x, y);
+  return true;
+}
+function renderFillTip(param) {
+  const tip = $('#fillTip');
+  const hit = param?.logical != null ? fillHit(param.point) : null;
+  if (hit) { placeFillTip(hit.fs, param.point.x, param.point.y); return; }
+  if (showPinnedFill()) return;
+  if (!tip.hidden && tip.dataset.kind === 'fill') tip.hidden = true;
+}
+function bindFillPin() {
+  chart.subscribeClick((p) => {
+    const hit = fillHit(p?.point);
+    if (hit) {
+      fillPin = { code: state.code, tf: state.tf, time: state.bars[hit.i].time, side: hit.side };
+      placeFillTip(hit.fs, hit.x, hit.y);
+    } else if (fillPin) {
+      fillPin = null;
+      const tip = $('#fillTip');
+      if (tip.dataset.kind === 'fill') tip.hidden = true;
+    }
+  });
+  // the chart scrolled or zoomed: the card follows its marker
+  chart.timeScale().subscribeVisibleLogicalRangeChange(() => { if (fillPin && !showPinnedFill()) { const tip = $('#fillTip'); if (tip.dataset.kind === 'fill') tip.hidden = true; } });
 }
 /** The "In your books" block of the details panel. */
 // ---------------------------------------------------------------- a position's trend (Details, In your books)
@@ -6262,6 +6304,7 @@ function bindUI() {
   bindQuickSearch();
   bindPosTrend();
   bindRowSwipe();
+  bindFillPin();
   setTimeout(tidyStorage, 60e3);
   snapTimer = setTimeout(snapTick, 15e3);
   // Studio: the list's filters fold behind one button that counts those on
