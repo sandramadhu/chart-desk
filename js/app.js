@@ -1290,7 +1290,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 74;
+const APP_VERSION = 75;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -5410,7 +5410,7 @@ function renderWatchlist() {
     const first = rows.querySelector('.wl-row');
     if (first?.offsetHeight) rowH = first.offsetHeight;
   }
-  if (wlOpen) wlShowOpen(); // an open Remove stays open through a redraw
+  if (wlOpen || wlAsk) wlShowOpen(); // an open Remove (or the question) stays through a redraw
 }
 function scrollRowIntoView() {
   if (isBig()) {
@@ -5453,6 +5453,7 @@ function removeFromList(code, { undo = true } = {}) {
   if (at < 0) return;
   list.codes = list.codes.filter((c) => c !== code);
   if (wlOpen === code) wlOpen = null;
+  if (wlAsk === code) wlAsk = null;
   saveLists();
   renderWatchlist();
   if (undo) {
@@ -5468,27 +5469,40 @@ function removeFromList(code, { undo = true } = {}) {
 
 // ---------------------------------------------------------------- swipe a row to remove it (the phone)
 /**
- * Swipe a row left to show Remove; swipe it all the way to remove it at once. A tap anywhere else closes it. The
- * row stays open through the list's redraws (new prices). Lists you can't edit (books, indexes) don't swipe.
+ * Swipe a row left (a clear sideways swipe) to show Remove; tap Remove and the row itself asks: "Remove MSFT? from
+ * Core", Cancel or Remove. Nothing is removed without that second tap, and Undo follows. A tap anywhere else, or a
+ * scroll, closes it; it stays put through the list's redraws (new prices). Lists you can't edit don't swipe.
  */
-const SWIPE_W = 88;
+const SWIPE_W = 96;
 let wlOpen = null; // the code whose Remove shows
+let wlAsk = null; // the code whose row asks
 function wlShowOpen() {
   for (const r of $$('#wlRows .wl-row.swiped')) if (r.dataset.code !== wlOpen) { r.classList.remove('swiped'); r.style.removeProperty('--sw'); }
-  if (!wlOpen) return;
-  const r = $(`#wlRows .wl-row[data-code="${CSS.escape(wlOpen)}"]`);
-  if (r && r.querySelector('.wl-x')) { r.classList.add('swiped'); r.style.setProperty('--sw', `${-SWIPE_W}px`); }
+  for (const r of $$('#wlRows .wl-row.asking')) if (r.dataset.code !== wlAsk) { r.classList.remove('asking'); r.querySelector('.wl-ask')?.remove(); }
+  if (wlOpen) {
+    const r = $(`#wlRows .wl-row[data-code="${CSS.escape(wlOpen)}"]`);
+    if (r && r.querySelector('.wl-x')) { r.classList.add('swiped'); r.style.setProperty('--sw', `${-SWIPE_W}px`); }
+  }
+  if (wlAsk) {
+    const r = $(`#wlRows .wl-row[data-code="${CSS.escape(wlAsk)}"]`);
+    if (r && !r.querySelector('.wl-ask')) {
+      r.classList.add('asking');
+      r.insertAdjacentHTML('beforeend', `<div class="wl-ask" role="alertdialog" aria-label="Remove ${esc(ticker(wlAsk))}?"><span>Remove <b>${esc(ticker(wlAsk))}</b>?<small>from ${esc(activeList().name)}</small></span><button type="button" class="no" data-ask="no">Cancel</button><button type="button" class="go" data-ask="rm">Remove</button></div>`);
+    }
+  }
 }
+function wlClose() { wlOpen = null; wlAsk = null; wlShowOpen(); }
 function bindRowSwipe() {
   const box = $('#wlRows');
-  let s = null; // { code, x, y, dx, horiz, base }
+  let s = null; // { code, x, y, dx, horiz, base, was }
   let swallow = 0; // the click that ends a swipe is not a tap
   const rowOf = (code) => $(`#wlRows .wl-row[data-code="${CSS.escape(code)}"]`);
   box.addEventListener('touchstart', (e) => {
+    s = null;
     if (!isPhone() || e.touches.length !== 1) return;
     const row = e.target.closest('.wl-row');
-    if (!row || !row.querySelector('.wl-x') || e.target.closest('.wl-x')) { s = null; return; }
-    if (wlOpen && wlOpen !== row.dataset.code) { wlOpen = null; wlShowOpen(); swallow = Date.now(); s = null; return; }
+    if (!row || !row.querySelector('.wl-x') || e.target.closest('.wl-x, .wl-ask')) return;
+    if ((wlOpen && wlOpen !== row.dataset.code) || wlAsk) { wlClose(); swallow = Date.now(); return; }
     const was = wlOpen === row.dataset.code;
     if (was) swallow = Date.now(); // a tap on the open row closes it (and isn't a tap on the row)
     s = { code: row.dataset.code, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, horiz: null, base: was ? -SWIPE_W : 0, was };
@@ -5497,44 +5511,56 @@ function bindRowSwipe() {
     if (!s) return;
     const dx = e.touches[0].clientX - s.x;
     const dy = e.touches[0].clientY - s.y;
-    if (s.horiz == null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) s.horiz = Math.abs(dx) > Math.abs(dy) * 1.2;
+    // only a clear sideways swipe: a scroll that drifts doesn't open it
+    if (s.horiz == null && (Math.abs(dx) > 12 || Math.abs(dy) > 10)) s.horiz = Math.abs(dx) > Math.abs(dy) * 1.6;
     if (!s.horiz) return;
     e.preventDefault();
     const row = rowOf(s.code);
     if (!row) return;
-    s.dx = Math.min(0, s.base + dx);
+    let x = Math.min(0, s.base + dx);
+    if (x < -SWIPE_W) x = -SWIPE_W + (x + SWIPE_W) * 0.25; // past Remove it only stretches a little
+    s.dx = x;
     row.classList.add('swiping', 'swiped');
-    row.style.setProperty('--sw', `${s.dx}px`);
+    row.style.setProperty('--sw', `${x}px`);
   }, { passive: false });
   const end = () => {
     if (!s) return;
     const st = s;
     s = null;
     if (!st.horiz) {
-      if (st.was) { swallow = Date.now(); wlOpen = null; wlShowOpen(); }
+      if (st.was) { swallow = Date.now(); wlClose(); }
       return;
     }
     swallow = Date.now();
     const row = rowOf(st.code);
     row?.classList.remove('swiping');
-    if (row && st.dx < -row.offsetWidth * 0.55) { removeFromList(st.code); return; } // all the way: gone
-    wlOpen = st.dx < -SWIPE_W / 2 ? st.code : null;
+    wlOpen = st.dx < -56 ? st.code : null;
     if (row && !wlOpen) { row.classList.remove('swiped'); row.style.removeProperty('--sw'); }
     wlShowOpen();
   };
   box.addEventListener('touchend', end);
   box.addEventListener('touchcancel', end);
-  // a tap on an open row (not on Remove) closes it rather than opening its chart
   box.addEventListener('click', (e) => {
-    if (e.target.closest('.wl-x')) return;
-    if (Date.now() - swallow < 600 || (wlOpen && e.target.closest('.wl-row'))) {
+    const ask = e.target.closest('.wl-ask');
+    const x = e.target.closest('.wl-x');
+    if (ask || (x && isPhone())) { e.stopImmediatePropagation(); e.preventDefault(); }
+    if (ask) {
+      const b = e.target.closest('[data-ask]');
+      if (b?.dataset.ask === 'rm') { const code = wlAsk; wlClose(); if (code) removeFromList(code); }
+      else if (b) wlClose();
+      return;
+    }
+    // Remove: the row asks first (the desktop's ✕ removes at once, with Undo)
+    if (x && isPhone()) { wlAsk = x.dataset.remove; wlOpen = null; wlShowOpen(); return; }
+    // a tap on an open row closes it rather than opening its chart
+    if (Date.now() - swallow < 600 || ((wlOpen || wlAsk) && e.target.closest('.wl-row'))) {
       e.stopImmediatePropagation();
       e.preventDefault();
-      if (Date.now() - swallow >= 600) { wlOpen = null; wlShowOpen(); }
+      if (Date.now() - swallow >= 600) wlClose();
     }
   }, true);
-  document.addEventListener('pointerdown', (e) => { if (wlOpen && !e.target.closest('#wlRows')) { wlOpen = null; wlShowOpen(); } }, true);
-  box.addEventListener('scroll', () => { if (wlOpen && !s) { wlOpen = null; wlShowOpen(); } }, { passive: true });
+  document.addEventListener('pointerdown', (e) => { if ((wlOpen || wlAsk) && !e.target.closest('#wlRows')) wlClose(); }, true);
+  box.addEventListener('scroll', () => { if ((wlOpen || wlAsk) && !s) wlClose(); }, { passive: true });
 }
 /** A toast with one action button (Undo). */
 function toastAction(text, label, fn, ms = 6000) {

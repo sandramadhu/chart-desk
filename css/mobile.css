@@ -194,8 +194,22 @@
     align-items: center; justify-content: center; border: 0; border-radius: 0; margin: 0; padding: 0; opacity: 1; transform: none; height: auto;
     background: var(--down); color: #fff; font-size: 14px; font-weight: 600;
   }
+  .wl-row.swiped .wl-x { gap: 6px; }
   .wl-row.swiped .wl-x svg { display: none; }
   .wl-row.swiped .wl-x::after { content: 'Remove'; }
+  /* tapped Remove: the row asks */
+  .wl-row.asking { overflow: hidden; }
+  .wl-ask {
+    position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px;
+    background: color-mix(in srgb, var(--down) 9%, var(--surface)); animation: wl-ask .2s ease-out; cursor: default;
+  }
+  .wl-ask span { flex: 1; min-width: 0; font-size: 15px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wl-ask b { font-weight: 650; }
+  .wl-ask small { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
+  .wl-ask button { flex: none; height: 36px; padding: 0 15px; border: 0; border-radius: 18px; font-size: 14px; font-weight: 600; }
+  .wl-ask .no { background: var(--surface-2); color: var(--text); }
+  .wl-ask .go { background: var(--down); color: #fff; }
+  @keyframes wl-ask { from { opacity: 0; transform: translateX(24px); } }
   .wl-spark svg { width: 52px; }
 
   /* ---------- the details screen ---------- */

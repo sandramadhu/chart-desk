@@ -137,8 +137,9 @@ along it (hover on the desktop) to read any day's return and SPY's. The line end
 
 ## On your iPhone
 
-- **Remove a stock from a list:** swipe its row left and tap **Remove**, or swipe all the way across to remove it at
-  once; **Undo** in the notice puts it back where it was. In quick search, tap the ✓ beside a stock to take it out of
+- **Remove a stock from a list:** swipe its row left and tap **Remove**; the row then asks ("Remove MSFT? from
+  Core") with **Cancel** and **Remove**. Nothing goes without that second tap, and **Undo** in the notice puts it back
+  where it was. In quick search, tap the ✓ beside a stock to take it out of
   the open list. (Lists that follow your books or an index can't be edited.)
 
 Chart Desk installs like an app, without the App Store: open the site in **Safari**, tap **Share**, then **Add to
