@@ -645,6 +645,8 @@ input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 
 .toasts { position: fixed; left: 50%; bottom: max(24px, env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 60; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; width: calc(100vw - 32px); }
 .toast { max-width: 460px; padding: 10px 14px; border-radius: 10px; background: var(--text); color: var(--surface); box-shadow: var(--shadow); font-size: 13px; transition: opacity .4s, transform .4s; }
 .toast.out { opacity: 0; transform: translateY(6px); }
+.toast.act { display: flex; align-items: center; gap: 14px; pointer-events: auto; }
+.toast.act button { border: 0; background: none; padding: 2px 0; color: var(--accent); font: inherit; font-weight: 700; cursor: pointer; }
 
 /* ---------- narrow screens ---------- */
 @media (max-width: 900px) {

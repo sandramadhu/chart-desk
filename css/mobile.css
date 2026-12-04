@@ -185,6 +185,17 @@
   .wl-row .num.chgp:empty { background: none; }
   .wl-rs { min-width: 28px; font-size: 12px; padding: 3px 0; }
   .wl-x { display: none !important; }
+  /* swipe a row left: Remove slides in from the right */
+  #wlRows { overflow-x: hidden; }
+  .wl-row.swiped { transform: translateX(var(--sw, 0px)); transition: transform .22s cubic-bezier(.2,.8,.2,1); }
+  .wl-row.swiping { transition: none; }
+  .wl-row.swiped .wl-x {
+    display: flex !important; position: absolute; top: 0; bottom: 0; left: 100%; width: max(88px, calc(-1 * var(--sw, 0px)));
+    align-items: center; justify-content: center; border: 0; border-radius: 0; margin: 0; padding: 0; opacity: 1; transform: none; height: auto;
+    background: var(--down); color: #fff; font-size: 14px; font-weight: 600;
+  }
+  .wl-row.swiped .wl-x svg { display: none; }
+  .wl-row.swiped .wl-x::after { content: 'Remove'; }
   .wl-spark svg { width: 52px; }
 
   /* ---------- the details screen ---------- */
