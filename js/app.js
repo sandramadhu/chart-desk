@@ -1290,7 +1290,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 76;
+const APP_VERSION = 77;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -2118,6 +2118,17 @@ function fillTipHtml(fs) {
 let fillPin = null; // { time, side } of the marker whose card is pinned
 function fillHit(point) {
   if (!point || !state.fillsAt?.size || !settings.bookLines) return null;
+  // Studio: the circles on the bottom strip (a generous touch target around each)
+  let near = null;
+  for (const sp of earningsMarks.fillSpots) {
+    const d = Math.hypot(point.x - sp.x, point.y - sp.y);
+    if (d <= 16 && (!near || d < near.d)) near = { ...sp, d };
+  }
+  if (near && state.fillsAt.get(near.i)) {
+    const all = state.fillsAt.get(near.i);
+    const fs = all.filter((f) => (near.side === 'buy') === (f.side === 'buy'));
+    return { i: near.i, fs: fs.length ? fs : all, d: near.d, x: near.x, y: near.y - 4, side: near.side, rail: true };
+  }
   const ts = chart.timeScale();
   const tolX = Math.max(12, (ts.options().barSpacing || 7) / 2 + 4);
   let best = null;
@@ -2158,8 +2169,10 @@ function showPinnedFill() {
   const bar = state.bars[i];
   const x = i >= 0 ? chart.timeScale().logicalToCoordinate(i) : null;
   if (!fs || !bar || x == null) { fillPin = null; return false; }
-  const y = fillPin.side === 'buy' ? candles.priceToCoordinate(bar.low) + 24 : candles.priceToCoordinate(bar.high) - 24;
-  placeFillTip(fs, x, y);
+  const spot = fillPin.rail ? earningsMarks.fillSpots.find((sp) => sp.i === i && sp.side === fillPin.side) : null;
+  const y = spot ? spot.y - 4 : fillPin.side === 'buy' ? candles.priceToCoordinate(bar.low) + 24 : candles.priceToCoordinate(bar.high) - 24;
+  const shown = fillPin.rail ? fs.filter((f) => (fillPin.side === 'buy') === (f.side === 'buy')) : fs;
+  placeFillTip(shown.length ? shown : fs, spot ? spot.x : x, y);
   return true;
 }
 function renderFillTip(param) {
@@ -2173,7 +2186,7 @@ function bindFillPin() {
   chart.subscribeClick((p) => {
     const hit = fillHit(p?.point);
     if (hit) {
-      fillPin = { code: state.code, tf: state.tf, time: state.bars[hit.i].time, side: hit.side };
+      fillPin = { code: state.code, tf: state.tf, time: state.bars[hit.i].time, side: hit.side, rail: !!hit.rail };
       placeFillTip(hit.fs, hit.x, hit.y);
     } else if (fillPin) {
       fillPin = null;
@@ -2753,6 +2766,7 @@ const earningsMarks = {
   },
   spots: [],
   newsSpots: [],
+  fillSpots: [], // Studio: the B / + / T / S circles on the bottom strip, for a click or hover
   /** Studio: an N above the strip on each session with news that matters (blue: results; amber: an event; gray: other). */
   drawNews(ctx, size) {
     this.newsSpots = [];
@@ -2818,6 +2832,7 @@ const earningsMarks = {
       ctx.fillText(text, x, cy + 0.5);
     };
     const xAt = (i) => { const x = ts.logicalToCoordinate(i); return x == null || x < -10 || x > size.width + 10 ? null : x; };
+    this.fillSpots = [];
     for (const bo of state.breakouts || []) { const x = xAt(bo.i); if (x != null) glyph(x, '\u25b2', TH.surface, TH.faint, TH.muted); }
     if (settings.bookLines && state.book && state.fillsAt) {
       const sym = (g) => (g.some((f) => f.act === 'buy') ? 'B' : g.some((f) => f.act === 'sell') ? 'S' : g[0].side === 'buy' ? '+' : 'T');
@@ -2827,8 +2842,8 @@ const earningsMarks = {
         const buys = fs.filter((f) => f.side === 'buy');
         const sells = fs.filter((f) => f.side !== 'buy');
         const both = buys.length && sells.length;
-        if (buys.length) glyph(both ? x - 6 : x, sym(buys), TH.own, null, TH.onOwn);
-        if (sells.length) glyph(both ? x + 6 : x, sym(sells), TH.surface, TH.own, TH.own);
+        if (buys.length) { glyph(both ? x - 6 : x, sym(buys), TH.own, null, TH.onOwn); this.fillSpots.push({ x: both ? x - 6 : x, y: cy, i, side: 'buy' }); }
+        if (sells.length) { glyph(both ? x + 6 : x, sym(sells), TH.surface, TH.own, TH.own); this.fillSpots.push({ x: both ? x + 6 : x, y: cy, i, side: 'sell' }); }
       }
     }
     ctx.restore();
@@ -2849,7 +2864,7 @@ const earningsMarks = {
     }
     const e = state.earnings.get(state.code);
     if (e && !items.some((x) => x.date === e.date)) items.push({ date: e.date, color: TH.amber, upcoming: e, dashed: true });
-    if (studio()) { this.drawRail(ctx, size); this.drawNews(ctx, size); } else this.newsSpots = [];
+    if (studio()) { this.drawRail(ctx, size); this.drawNews(ctx, size); } else { this.newsSpots = []; this.fillSpots = []; }
     ctx.save();
     for (const it of items) {
       const x = xOf(it.date);
@@ -6334,7 +6349,7 @@ function bindUI() {
       const r = $('#chart').getBoundingClientRect();
       const x = e.clientX - r.left;
       const y = e.clientY - r.top;
-      if (earningsMarks.newsSpots.some((s) => Math.abs(x - s.x) <= 11 && Math.abs(y - s.y) <= 11)) return;
+      if ([...earningsMarks.newsSpots, ...earningsMarks.fillSpots].some((s) => Math.abs(x - s.x) <= 14 && Math.abs(y - s.y) <= 14)) return;
     }
     toggleDetails(false);
   }, true);
