@@ -58,3 +58,13 @@ for (const feed of ['sip', 'iex', 'overnight']) {
     }
   } catch (e) { console.log(`Alpaca bars ${feed} failed`, e.message); }
 }
+
+// Alpaca SIP 1-minute bars, 16 to 45 minutes back (the free plan's delay): a 15-minute-late price for 5-8 pm and 4-8 am?
+try {
+  const u = `https://data.alpaca.markets/v2/stocks/bars?symbols=${syms.join(',')}&timeframe=1Min&start=${new Date(Date.now() - 45 * 60e3).toISOString()}&end=${new Date(Date.now() - 16 * 60e3).toISOString()}&feed=sip&limit=10000`;
+  const r = await fetch(u, { headers: { 'APCA-API-KEY-ID': process.env.ALPACA_KEY_ID, 'APCA-API-SECRET-KEY': process.env.ALPACA_SECRET_KEY } });
+  const txt = await r.text();
+  console.log(`Alpaca 1Min SIP bars, 16-45 min back: HTTP ${r.status}`);
+  if (!r.ok) console.log('  ' + txt.slice(0, 120));
+  else for (const s of syms) { const bars = JSON.parse(txt).bars?.[s] || []; console.log(`  ${s.padEnd(6)} ${bars.length} bars${bars.length ? `, last ${et(Date.parse(bars.at(-1).t))} c ${bars.at(-1).c}` : ''}`); }
+} catch (e) { console.log('Alpaca 1Min SIP failed', e.message); }
