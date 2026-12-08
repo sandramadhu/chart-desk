@@ -68,3 +68,15 @@ try {
   if (!r.ok) console.log('  ' + txt.slice(0, 120));
   else for (const s of syms) { const bars = JSON.parse(txt).bars?.[s] || []; console.log(`  ${s.padEnd(6)} ${bars.length} bars${bars.length ? `, last ${et(Date.parse(bars.at(-1).t))} c ${bars.at(-1).c}` : ''}`); }
 } catch (e) { console.log('Alpaca 1Min SIP failed', e.message); }
+
+// The live relay: /late (15-minute-late SIP minute) and /snap?feed=overnight, as the app asks them. Prices and times only.
+if (process.env.RELAY_URL) {
+  for (const path of [`/late?symbols=${syms.join(',')}`, `/snap?symbols=${syms.join(',')}&feed=overnight`]) {
+    try {
+      const r = await fetch(process.env.RELAY_URL + path, { headers: { 'X-Access-Key': process.env.CHARTS_ACCESS_KEY || '' } });
+      const j = await r.json().catch(() => ({}));
+      console.log(`relay ${path.split('?')[0]}${path.includes('overnight') ? ' (overnight)' : ''}: HTTP ${r.status}`);
+      for (const [s, x] of Object.entries(j || {})) if (x?.p) console.log(`  ${s.padEnd(6)} ${x.p} at ${et(x.t * 1000)}`);
+    } catch (e) { console.log('relay failed', e.message); }
+  }
+}
