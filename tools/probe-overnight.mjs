@@ -41,3 +41,20 @@ try {
   console.log('Finnhub trades in 40 s:');
   for (const s of syms) console.log(`  ${s.padEnd(6)} ${seen[s] ? `${seen[s].n} trades, last ${seen[s].p} at ${et(seen[s].t)}` : 'none'}`);
 } catch (e) { console.log('Finnhub failed', e.message); }
+
+// Alpaca 15-minute bars: do any feeds carry night bars (20:00 to 04:00 ET)? Counts and times only.
+for (const feed of ['sip', 'iex', 'overnight']) {
+  try {
+    const u = `https://data.alpaca.markets/v2/stocks/bars?symbols=SPY,NVDA&timeframe=15Min&start=${new Date(Date.now() - 4 * 86400e3).toISOString()}&feed=${feed}&limit=10000`;
+    const r = await fetch(u, { headers: { 'APCA-API-KEY-ID': process.env.ALPACA_KEY_ID, 'APCA-API-SECRET-KEY': process.env.ALPACA_SECRET_KEY } });
+    const txt = await r.text();
+    console.log(`Alpaca 15Min bars feed=${feed}: HTTP ${r.status}`);
+    if (!r.ok) { console.log('  ' + txt.slice(0, 120)); continue; }
+    for (const [s, bars] of Object.entries(JSON.parse(txt).bars || {})) {
+      const hr = (b) => Number(new Date(Date.parse(b.t)).toLocaleString('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }));
+      const night = bars.filter((b) => hr(b) >= 20 || hr(b) < 4);
+      const late = bars.filter((b) => (hr(b) >= 17 && hr(b) < 20) || (hr(b) >= 4 && hr(b) < 8));
+      console.log(`  ${s.padEnd(6)} ${bars.length} bars, last at ${et(Date.parse(bars.at(-1)?.t))} | night bars ${night.length}${night.length ? `, last ${et(Date.parse(night.at(-1).t))} c ${night.at(-1).c} v ${night.at(-1).v}` : ''} | 5-8pm/4-8am bars ${late.length}`);
+    }
+  } catch (e) { console.log(`Alpaca bars ${feed} failed`, e.message); }
+}
