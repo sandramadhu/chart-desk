@@ -205,7 +205,10 @@ minute's poll. The desktop doesn't show the line.
 - **Prices:** EODHD's US extended-hours quote (delayed), through the relay (`/ext`), every 2 minutes before the open
   and after the close for your holdings, the list on screen and the open chart; live trades from Finnhub, where it
   streams them outside the regular session, update them at once. Pre-market from 8:00 and after hours until 5:00 pm,
-  IEX's real-time trade every 15 seconds; after 5:00 pm IEX's last after-hours trade stays, with its time.
+  IEX's real-time trade every 15 seconds. IEX barely trades after 5:00 pm and not before 8:00 am, and EODHD's quote
+  has gone stale (days old in December 2026), so the whole market's last minute, 15 minutes late (Alpaca's free SIP
+  1-minute bars from the last hour, through the relay's `/late`, once a minute), stands in wherever it's newer; the
+  tooltip's time says how old it is. Before 8:00 am, the night's last trade shows until then.
 - **Overnight** (8 pm to 4 am ET): every 15 seconds, each stock's latest overnight trade from Alpaca's overnight feed
   (free with the Alpaca keys; one call for every stock, shared by every device through the relay), measured from the
   last regular close. Before the night's first trade, this evening's after-hours price stays; from 4:00 to 8:00 am,

@@ -269,6 +269,19 @@ export class EodhdProvider {
     }
   }
   /**
+   * The whole market's latest minute for US stocks, 15 minutes late (Alpaca's free SIP bars from the last hour, through
+   * the relay): { TICKER: { p, t, v } }, or null. For the extended hours IEX barely trades.
+   */
+  async late(codes) {
+    const us = [...new Set(codes.filter((c) => /\.US$/.test(c)).map((c) => ticker(c)))];
+    if (!us.length || this.noSnap) return null;
+    try {
+      const out = {};
+      for (let i = 0; i < us.length; i += 200) Object.assign(out, await this.get('/late', { symbols: us.slice(i, i + 200).join(','), _why: 'snap' }));
+      return out;
+    } catch { return null; }
+  }
+  /**
    * In the regular session, a US quote from before today's open (the delayed feed hasn't caught up: the first 15-20
    * minutes, or a stock it's slow on) takes the latest real-time trade from Alpaca's free IEX feed instead, with
    * yesterday's close for the change. Many stocks in one call; nothing when the relay has no Alpaca keys.

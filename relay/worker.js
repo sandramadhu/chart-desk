@@ -100,6 +100,7 @@ export default {
     if (url.pathname === '/bars') return alpacaBars(env, ctx, cors, url);
     if (url.pathname === '/news') return alpacaNews(env, ctx, cors, url);
     if (url.pathname === '/snap') return alpacaSnap(env, ctx, cors, url);
+    if (url.pathname === '/late') return alpacaLate(env, ctx, cors, url);
     if (url.pathname === '/book') return book(env, ctx, cors, url.searchParams.has('fresh'));
     if (url.pathname === '/next') return next(env, ctx, cors, url.searchParams.has('fresh'));
     if (url.pathname === '/earnings') return earnings(env, ctx, cors, url);
@@ -1234,6 +1235,55 @@ async function alpacaSnap(env, ctx, cors, url) {
     out[sym.replace(/\./g, '-')] = { p: x.latestTrade.p, t: Math.floor(Date.parse(x.latestTrade.t) / 1000), o: x.dailyBar?.o, h: x.dailyBar?.h, l: x.dailyBar?.l, v: x.dailyBar?.v, d: x.dailyBar?.t ? Math.floor(Date.parse(x.dailyBar.t) / 1000) : null, pc: x.prevDailyBar?.c };
   }
   const body = new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=15' } });
+  ctx.waitUntil(cache.put(key, body.clone()));
+  for (const [k, v] of Object.entries(cors)) body.headers.set(k, v);
+  return body;
+}
+
+/**
+ * The whole market's (SIP) 1-minute bars from the last hour, which Alpaca's free plan gives 15 minutes late: each
+ * stock's latest minute, for the extended hours IEX barely trades (after 5 pm, before 8 am; EODHD's extended quote
+ * has gone stale). /late?symbols=SPY,NVDA -> { SPY: { p, t, v } } (that minute's close, its start in unix seconds,
+ * the hour's volume). Cached a minute.
+ */
+async function alpacaLate(env, ctx, cors, url) {
+  if (!env.ALPACA_KEY_ID || !env.ALPACA_SECRET_KEY) return json({ error: 'Needs the Alpaca keys on the relay.' }, 501, cors);
+  const syms = [...new Set(String(url.searchParams.get('symbols') || '').toUpperCase().split(',').map((x) => x.trim().replace(/-/g, '.')).filter((x) => /^[A-Z][A-Z0-9.]{0,9}$/.test(x)))].sort();
+  if (!syms.length || syms.length > 200) return json({ error: 'Give 1 to 200 symbols.' }, 400, cors);
+  const cache = typeof caches !== 'undefined' ? caches.default : memCache;
+  const key = new Request(`https://relay.cache/late1/${encodeURIComponent(syms.join(','))}`);
+  const hit = await cache.match(key);
+  if (hit) { const r = new Response(hit.body, hit); for (const [k, v] of Object.entries(cors)) r.headers.set(k, v); return r; }
+  const u = new URL('https://data.alpaca.markets/v2/stocks/bars');
+  u.searchParams.set('symbols', syms.join(','));
+  u.searchParams.set('timeframe', '1Min');
+  u.searchParams.set('start', new Date(Date.now() - 61 * 60e3).toISOString());
+  u.searchParams.set('end', new Date(Date.now() - 16 * 60e3).toISOString());
+  u.searchParams.set('feed', 'sip');
+  u.searchParams.set('limit', '10000');
+  const out = {};
+  let token = null;
+  for (let page = 0; page < 3; page++) {
+    if (token) u.searchParams.set('page_token', token);
+    let j;
+    try {
+      const r = await fetch(u.toString(), { headers: { 'APCA-API-KEY-ID': env.ALPACA_KEY_ID, 'APCA-API-SECRET-KEY': env.ALPACA_SECRET_KEY, Accept: 'application/json' } });
+      if (!r.ok) return json({ error: r.status === 429 ? 'Alpaca asked to slow down; try again in a minute.' : `Alpaca answered ${r.status}.` }, 502, cors);
+      j = await r.json();
+    } catch { return json({ error: "The relay couldn't reach Alpaca." }, 502, cors); }
+    for (const [sym, bars] of Object.entries(j.bars || {})) {
+      if (!bars?.length) continue;
+      const k = sym.replace(/\./g, '-');
+      const last = bars[bars.length - 1];
+      const o = out[k] || (out[k] = { p: 0, t: 0, v: 0 });
+      const t = Math.floor(Date.parse(last.t) / 1000);
+      if (t >= o.t) { o.p = last.c; o.t = t; }
+      for (const b of bars) o.v += b.v || 0;
+    }
+    token = j.next_page_token;
+    if (!token) break;
+  }
+  const body = new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=60' } });
   ctx.waitUntil(cache.put(key, body.clone()));
   for (const [k, v] of Object.entries(cors)) body.headers.set(k, v);
   return body;

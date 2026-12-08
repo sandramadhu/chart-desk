@@ -1290,7 +1290,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 78;
+const APP_VERSION = 79;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -1551,6 +1551,33 @@ async function snapExt(codes, s) {
     if (held && held.time > x.t * 1000) continue; // a newer price from elsewhere (pre-market's first trades)
     extTrade(code, x.p, x.t, kind);
   }
+  if (s === 'pre' || s === 'post') await lateExt(us, prov);
+}
+/**
+ * Pre-market and after hours: IEX barely trades after 5 pm and not before 8 am (and EODHD's extended quote has gone
+ * stale), so the whole market's last minute, 15 minutes late, stands in wherever it's newer. Once a minute a stock.
+ */
+const lateAsked = new Map(); // code -> when it was last asked
+async function lateExt(us, prov) {
+  const now = Date.now();
+  const want = us.filter((c) => now - (lateAsked.get(c) || 0) > 60e3);
+  if (!want.length || !prov.late) return;
+  for (const c of want) lateAsked.set(c, now);
+  const r = await prov.late(want);
+  if (prov !== state.provider || !r) return;
+  const today = etParts(now).date;
+  let moved = false;
+  for (const code of want) {
+    const x = r[ticker(code)];
+    if (!(x?.p > 0) || !x.t) continue;
+    const kind = extSession(x.t * 1000);
+    if ((kind !== 'pre' && kind !== 'post') || etParts(x.t * 1000).date !== today) continue; // this morning's or this evening's
+    const held = ext.get(tickerOf(code));
+    if (held && held.time >= x.t * 1000) continue; // a newer trade (IEX, live) stays
+    extTrade(code, x.p, x.t, kind);
+    moved = true;
+  }
+  if (moved && qsOpen()) qsRender();
 }
 
 /** Fold a quote into the cached rows, then into the chart's last bar. */
