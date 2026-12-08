@@ -1,0 +1,43 @@
+// Which of the app's sources carry the overnight session (9 pm to 4 am ET)? Prices and times only, never keys.
+const syms = ['SPY', 'NVDA', 'AAPL', 'TSLA'];
+const et = (ms) => (ms ? new Date(ms).toLocaleString('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: 'numeric', minute: '2-digit', second: '2-digit' }) : '—');
+console.log(`now ${et(Date.now())} ET`);
+
+// EODHD: the extended-hours quote the relay's /ext uses
+try {
+  const r = await fetch(`https://eodhd.com/api/us-quote-delayed?s=${syms.map((s) => s + '.US').join(',')}&fmt=json&api_token=${process.env.EODHD_API_KEY}`);
+  const d = (await r.json())?.data || {};
+  console.log(`EODHD us-quote-delayed: HTTP ${r.status}`);
+  for (const [c, q] of Object.entries(d)) {
+    console.log(`  ${c.padEnd(8)} last ${q.lastTradePrice} at ${et(q.lastTradeTime * 1000)} | eth ${q.ethPrice} at ${et(q.ethTime * 1000)} vol ${q.ethVolume} | prevClose ${q.previousClosePrice}`);
+  }
+} catch (e) { console.log('EODHD failed', e.message); }
+
+// Alpaca: IEX (the app's feed), and the overnight (BOATS) feed if the plan has it
+for (const feed of ['iex', 'overnight', 'sip']) {
+  try {
+    const r = await fetch(`https://data.alpaca.markets/v2/stocks/snapshots?symbols=${syms.join(',')}&feed=${feed}`, {
+      headers: { 'APCA-API-KEY-ID': process.env.ALPACA_KEY_ID, 'APCA-API-SECRET-KEY': process.env.ALPACA_SECRET_KEY },
+    });
+    const txt = await r.text();
+    console.log(`Alpaca snapshots feed=${feed}: HTTP ${r.status}`);
+    if (!r.ok) { console.log('  ' + txt.slice(0, 120)); continue; }
+    for (const [s, x] of Object.entries(JSON.parse(txt))) console.log(`  ${s.padEnd(6)} trade ${x?.latestTrade?.p} at ${et(Date.parse(x?.latestTrade?.t))} | quote ${x?.latestQuote?.bp}/${x?.latestQuote?.ap} at ${et(Date.parse(x?.latestQuote?.t))}`);
+  } catch (e) { console.log(`Alpaca ${feed} failed`, e.message); }
+}
+
+// Finnhub: the live trades the app streams; 40 seconds of them
+try {
+  const seen = {};
+  const ws = new WebSocket(`wss://ws.finnhub.io?token=${process.env.FINNHUB_API_KEY}`);
+  ws.onopen = () => { for (const s of syms) ws.send(JSON.stringify({ type: 'subscribe', symbol: s })); };
+  ws.onmessage = (m) => {
+    const j = JSON.parse(m.data);
+    if (j.type !== 'trade') return;
+    for (const t of j.data) { const o = (seen[t.s] ||= { n: 0 }); o.n++; o.p = t.p; o.t = t.t; }
+  };
+  await new Promise((ok) => setTimeout(ok, 40000));
+  ws.close();
+  console.log('Finnhub trades in 40 s:');
+  for (const s of syms) console.log(`  ${s.padEnd(6)} ${seen[s] ? `${seen[s].n} trades, last ${seen[s].p} at ${et(seen[s].t)}` : 'none'}`);
+} catch (e) { console.log('Finnhub failed', e.message); }
