@@ -1210,19 +1210,21 @@ async function alpacaBars(env, ctx, cors, url) {
 /**
  * Real-time prices from Alpaca's free IEX feed, many stocks in one call: for the minutes after the open, before the
  * delayed quotes catch up. /snap?symbols=SNAP,META -> { SNAP: { p, t, o, h, l, v, pc } } (price and time of the latest
- * trade, the day's bar so far, the previous close). Cached 15 seconds.
+ * trade, the day's bar so far, the previous close). &feed=overnight asks Alpaca's overnight feed instead (the 8 pm to 4 am
+ ET session on Nasdaq and NYSE Arca, Sunday to Thursday nights). Cached 15 seconds.
  */
 async function alpacaSnap(env, ctx, cors, url) {
   if (!env.ALPACA_KEY_ID || !env.ALPACA_SECRET_KEY) return json({ error: 'Needs the Alpaca keys on the relay.' }, 501, cors);
   const syms = [...new Set(String(url.searchParams.get('symbols') || '').toUpperCase().split(',').map((x) => x.trim().replace(/-/g, '.')).filter((x) => /^[A-Z][A-Z0-9.]{0,9}$/.test(x)))].sort();
   if (!syms.length || syms.length > 200) return json({ error: 'Give 1 to 200 symbols.' }, 400, cors);
   const cache = typeof caches !== 'undefined' ? caches.default : memCache;
-  const key = new Request(`https://relay.cache/snap1/${encodeURIComponent(syms.join(','))}`);
+  const feed = url.searchParams.get('feed') === 'overnight' ? 'overnight' : 'iex';
+  const key = new Request(`https://relay.cache/snap1/${feed}/${encodeURIComponent(syms.join(','))}`);
   const hit = await cache.match(key);
   if (hit) { const r = new Response(hit.body, hit); for (const [k, v] of Object.entries(cors)) r.headers.set(k, v); return r; }
   let j;
   try {
-    const r = await fetch(`https://data.alpaca.markets/v2/stocks/snapshots?symbols=${encodeURIComponent(syms.join(','))}&feed=iex`, { headers: { 'APCA-API-KEY-ID': env.ALPACA_KEY_ID, 'APCA-API-SECRET-KEY': env.ALPACA_SECRET_KEY, Accept: 'application/json' } });
+    const r = await fetch(`https://data.alpaca.markets/v2/stocks/snapshots?symbols=${encodeURIComponent(syms.join(','))}&feed=${feed}`, { headers: { 'APCA-API-KEY-ID': env.ALPACA_KEY_ID, 'APCA-API-SECRET-KEY': env.ALPACA_SECRET_KEY, Accept: 'application/json' } });
     if (!r.ok) return json({ error: `Alpaca answered ${r.status}.` }, 502, cors);
     j = await r.json();
   } catch { return json({ error: "The relay couldn't reach Alpaca." }, 502, cors); }

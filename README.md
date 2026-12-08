@@ -174,7 +174,8 @@ minute's poll. The desktop doesn't show the line.
   of every listing joins after a pause (1 call).
 - **Prices are fresh:** fetched when the sheet opens or the results change, and every 10 seconds while it's open.
   In the session, IEX's real-time trade; pre-market and after hours, IEX's trade (8:00-9:30 and 4:00-5:00 pm ET) or
-  the relay's extended-hours quote (re-asked once a minute), shown as the split pill as in lists.
+  the relay's extended-hours quote (re-asked once a minute); overnight, Alpaca's overnight feed; shown as the split
+  pill as in lists.
 - **The best match sits just above the field** (the sheet reads upward); the exact ticker and US listings come first, other exchanges carry a small tag (F, SA, MX) and preferreds go last.
 - **Pick** a row or chip (or press Go for the best match) to open it on the Chart; **+** adds it to the open list.
   Tap above the sheet, drag it down or press Escape to close. Recent searches sync with your other settings.
@@ -195,22 +196,29 @@ minute's poll. The desktop doesn't show the line.
 - **List pager on the phone's chart**: `‹ 3 of 42 ›`, following the list and its filters; swipe the chart's top strip
   sideways, or tap the arrows.
 
-## Pre-market and after hours
+## Pre-market, after hours and overnight
 
-- **Sessions (ET):** pre-market 4:00-9:30, after hours 16:00-20:00; nights and weekends keep the last session's
-  after-hours price. During the regular session the pill, line and Details block are hidden (the live price is what
+- **Sessions (ET):** pre-market 4:00-9:30, after hours 16:00-20:00, overnight 20:00-4:00 (Nasdaq and NYSE Arca's
+  session, Sunday to Thursday nights, none the night before a holiday; its trades count toward the next trading day).
+  Friday night, weekends and holidays keep the last session's after-hours price. During the regular session the pill, line and Details block are hidden (the live price is what
   counts); only the Pre-market movers list keeps this morning's moves, frozen, for comparing the gaps.
 - **Prices:** EODHD's US extended-hours quote (delayed), through the relay (`/ext`), every 2 minutes before the open
   and after the close for your holdings, the list on screen and the open chart; live trades from Finnhub, where it
-  streams them outside the regular session, update them at once.
+  streams them outside the regular session, update them at once. Pre-market from 8:00 and after hours until 5:00 pm,
+  IEX's real-time trade every 15 seconds; after 5:00 pm IEX's last after-hours trade stays, with its time.
+- **Overnight** (8 pm to 4 am ET): every 15 seconds, each stock's latest overnight trade from Alpaca's overnight feed
+  (free with the Alpaca keys; one call for every stock, shared by every device through the relay), measured from the
+  last regular close. Before the night's first trade, this evening's after-hours price stays; from 4:00 to 8:00 am,
+  until pre-market trades show up, the night's last trade stays, with its time. Labelled **Overnight**, with a moon
+  and star.
 - **Shown as:** a purple pill in the chart legend, a dashed purple
   line on the chart at that price, and a block under the price in Details with the move from the regular close and
   the time.
 - **Pre-market movers / After-hours movers** (the list menu, under your books): everything your books hold, sorted
   by the extended-hours move, biggest gain first, with Ext price, Ext %, Day % and RS. The name follows the session.
 - **The 15-minute chart (Studio only):** the `15m` button before D, W and M. Its bars are Alpaca's (free market data,
-  the whole market's trades, 60 days, split-adjusted), pre-market and after hours included, shaded as on TradingView:
-  amber before the open, blue after the close. **EXT** (where ADJ is on the daily chart) hides them for the regular
+  the whole market's trades, 60 days, split-adjusted), pre-market, after hours and overnight included, shaded as on
+  TradingView: amber before the open, blue after the close, violet overnight. **EXT** (where ADJ is on the daily chart) hides them for the regular
   session alone. No averages on it; the big price and change are the day's. Alpaca's free data stops 15 minutes short
   of now; live trades from Finnhub build the newest candles, in pre-market and after hours too, and Alpaca's bars
   replace them as they come (every few minutes, kept 2 minutes by the relay for every device). US stocks and ETFs only.
@@ -301,7 +309,8 @@ Each delayed quote costs an EODHD call (1 a ticker), so the page fetches only wh
   next session, even when crypto or currencies on screen keep trading.
 - **Live trades first.** A stock whose price streams from Finnhub has its day's open and volume fetched every 5 minutes,
   not every minute; its price still moves with every trade.
-- **Pre-market and after hours** are fetched every 2 minutes while that window is open.
+- **Pre-market and after hours** are fetched every 2 minutes while that window is open; overnight prices come from
+  Alpaca, not EODHD, so the night costs no EODHD calls beyond one an hour.
 - **One cache for every device.** The relay keeps each ticker's quote for 45 seconds (pre-market and after hours a minute),
   so what the phone fetched also answers the desktop.
 - **Real-time prices in the session from IEX.** In the US regular session the list, chart and details take the latest
@@ -315,7 +324,7 @@ Each delayed quote costs an EODHD call (1 a ticker), so the page fetches only wh
   row is added (at most 12 hours), not 5 minutes.
 
 - **Pre-market and after hours in the lists** (Studio): the change pill shows the session's change, then, in purple
-  with a sun (pre-market) or moon (after hours), the move since the close; its price and time are in the tooltip, and
+  with a sun (pre-market), moon (after hours) or moon and star (overnight), the move since the close; its price and time are in the tooltip, and
   a dash means no trade yet. On the phone the 20-day line moves up beside the price to make room.
 
 ### What the browser keeps

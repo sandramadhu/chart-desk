@@ -124,7 +124,7 @@ function readTheme() {
     up: v('--up'), down: v('--down'), amber: v('--amber'), onAccent: v('--on-accent'), ma1: v('--ma1'),
     ma2: v('--ma2'), volma: v('--volma'), bench: v('--bench'), fontNum: v('--font-num') || 'monospace',
     own: v('--own') || v('--amber'), onOwn: v('--on-own') || v('--on-accent'),
-    shadePre: v('--shade-pre') || 'rgba(236, 160, 50, .09)', shadePost: v('--shade-post') || 'rgba(70, 120, 230, .07)',
+    shadePre: v('--shade-pre') || 'rgba(236, 160, 50, .09)', shadePost: v('--shade-post') || 'rgba(70, 120, 230, .07)', shadeNight: v('--shade-night') || 'rgba(95, 80, 210, .11)',
   };
   TH.muted2 = TH.muted;
   return TH;
@@ -1290,7 +1290,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 77;
+const APP_VERSION = 78;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -1514,7 +1514,7 @@ async function snapTick() {
   // what's covered: the open list (all of a big one, not just the rows on screen) and your holdings, wherever they are
   const codes = [...new Set([...activeList().codes.slice(0, 1000), state.code, ...holdingCodes()].filter(Boolean))];
   try {
-    if (s === 'pre' || s === 'post') { await snapExt(codes, s); return; }
+    if (EXT_SESSIONS.includes(s)) { await snapExt(codes, s); return; }
     if (s !== 'regular') return;
     if (await applySnap(codes) === 'moved') {
       renderWatchlist();
@@ -1525,25 +1525,31 @@ async function snapTick() {
 }
 
 /**
- * Pre-market from 8:00 and after hours until 5:00 pm ET, when IEX trades: each US stock's latest real-time trade as
- * its extended-hours price (outside those hours, EODHD's delayed quote and the live trades of streamed stocks).
+ * Pre-market from 8:00 and after hours until 5:00 pm ET, when IEX trades, and the overnight session (8 pm to 4 am ET,
+ * Alpaca's overnight feed): each US stock's latest real-time trade as its extended-hours price (outside those hours,
+ * EODHD's delayed quote and the live trades of streamed stocks).
  */
 async function snapExt(codes, s) {
   const mins = etParts(Date.now()).mins;
-  if (s === 'pre' ? mins < 480 : mins >= 1020) return;
   const prov = state.provider;
-  const today = etParts(Date.now()).date;
+  // before 8 am, when IEX hasn't opened: the night's last trade (8 pm to 4 am), with its time. After hours past 5 pm,
+  // when IEX has closed, its last after-hours trade stays, with its time.
+  const kind = s === 'pre' && mins < 480 ? 'night' : s;
+  const night = kind === 'night' ? nightOf(s === 'night' ? Date.now() : Date.now() - (mins - 230) * 60e3) : null;
+  const today = night || etParts(Date.now()).date;
   const us = codes.filter((c) => c.endsWith('.US') && !isLive(c));
-  const snap = await prov.snap(us);
+  if (kind === 'night' && !night) return;
+  const snap = await prov.snap(us, night ? 'overnight' : null);
   if (prov !== state.provider || !snap) return;
   for (const code of us) {
     const x = snap[ticker(code)];
     if (!(x?.p > 0) || !x.t) continue;
     const e = etParts(x.t * 1000);
-    if (e.date !== today || (s === 'pre' ? e.mins < 240 || e.mins >= 570 : e.mins < 960)) continue; // a trade in this window
+    if (night ? nightOf(x.t * 1000) !== night : e.date !== today || (s === 'pre' ? e.mins < 240 || e.mins >= 570 : e.mins < 960)) continue; // a trade in this window
     const held = ext.get(tickerOf(code));
-    if (held && held.kind === s && held.date === today && held.time >= x.t * 1000) continue; // not newer
-    extTrade(code, x.p, x.t);
+    if (held && held.kind === kind && held.date === today && held.time >= x.t * 1000) continue; // not newer
+    if (held && held.time > x.t * 1000) continue; // a newer price from elsewhere (pre-market's first trades)
+    extTrade(code, x.p, x.t, kind);
   }
 }
 
@@ -2702,7 +2708,8 @@ function earningsLine(code) {
 }
 /**
  * The 15-minute chart's sessions: pre-market and after hours as soft bands behind the candles and the volume, as on
- * TradingView. runs: [[first bar, last bar, 'pre' | 'post'], ...] by bar index.
+ * TradingView, and the overnight session's bars (8 pm to 4 am ET) in a deeper band. runs: [[first bar, last bar,
+ * 'pre' | 'post' | 'night'], ...] by bar index.
  */
 const sessionShade = {
   runs: [],
@@ -2725,7 +2732,7 @@ const sessionShade = {
               const l = Math.round((xa - half) * hr);
               const r = Math.round((xb + half) * hr);
               if (r < 0 || l > bitmapSize.width) continue;
-              c.fillStyle = kind === 'pre' ? TH.shadePre : TH.shadePost;
+              c.fillStyle = kind === 'pre' ? TH.shadePre : kind === 'night' ? TH.shadeNight : TH.shadePost;
               c.fillRect(l, 0, r - l, bitmapSize.height);
             }
           });
@@ -2747,7 +2754,7 @@ function shadeRuns(bars) {
   bars.forEach((b, i) => {
     const e = etParts(b.time * 1000);
     const close = isEarlyClose(e.date) ? 780 : 960;
-    const kind = e.mins < 570 ? 'pre' : e.mins >= close ? 'post' : null;
+    const kind = (e.mins >= 1200 || e.mins < 240) ? 'night' : e.mins < 570 ? 'pre' : e.mins >= close ? 'post' : null;
     const last = runs[runs.length - 1];
     if (!kind) return;
     if (last && last[2] === kind && last[1] === i - 1) last[1] = i; else runs.push([i, i, kind]);
@@ -3135,7 +3142,7 @@ function storyMoveInfo(code, t) {
   const { day, after } = storySession(t);
   const last = rows[rows.length - 1].time;
   // the story came after the latest session's close, or before today's open: the extended-hours move is its reaction
-  if ((after && day >= last) || (!after && day > last)) return { pct: e.pct, tag: e.kind === 'pre' ? 'pre' : 'after hours' };
+  if ((after && day >= last) || (!after && day > last)) return { pct: e.pct, tag: e.kind === 'pre' ? 'pre' : e.kind === 'night' ? 'overnight' : 'after hours' };
   return { pct: NaN, tag: '' };
 }
 /** Important: an event that changes the story, or any story on a day the stock moved 4% or more. */
@@ -3413,10 +3420,10 @@ async function qsPrices(codes) {
   }
   if (prov !== state.provider) return;
   if (s === 'regular') await applySnap(codes);
-  else if (s === 'pre' || s === 'post') {
+  else if (EXT_SESSIONS.includes(s)) {
     await snapExt(codes, s);
     // outside IEX's hours (and for what IEX hasn't traded): the relay's extended-hours quote, if not fetched lately
-    const today = etParts(Date.now()).date;
+    const today = s === 'night' ? nightOf() : etParts(Date.now()).date;
     const stale = codes.filter((c) => c.endsWith('.US') && !isLive(c)).map(tickerOf).filter((t) => {
       const e = ext.get(t);
       const fresh = e && e.kind === s && e.date === today && Date.now() - e.time < 60e3;
@@ -3426,11 +3433,7 @@ async function qsPrices(codes) {
       try {
         const r = await prov.get('/ext', { s: stale.join(','), _why: 'ext' });
         for (const t of stale) qs.asked.set(t, Date.now());
-        for (const [k, q] of Object.entries(r)) {
-          const e = extEntry(k, q);
-          const held = ext.get(k);
-          if (e && !(held && held.kind === e.kind && held.date === e.date && held.time > e.time)) ext.set(k, e); // a newer live/IEX one stays
-        }
+        for (const [k, q] of Object.entries(r)) extKeep(k, extEntry(k, q)); // a newer live/Alpaca one stays
       } catch { /* the next refresh */ }
     }
   }
@@ -3443,12 +3446,11 @@ function qsRow(code, name) {
   const inList = list.codes.includes(code);
   const s = extSession();
   let xp = '';
-  if ((s === 'pre' || s === 'post') && code.endsWith('.US')) {
+  if (EXT_SESSIONS.includes(s) && code.endsWith('.US')) {
     const e = extShown(code);
-    const ic = icon(s === 'pre' ? 'sun' : 'moon', 11);
-    xp = e ? `<span class="qs-x" title="${esc(`${e.kind === 'pre' ? 'Pre-market' : 'After hours'} ${fmtNum(e.price, precisionOf(code, e.price))}, ${extTime(e)}`)}">${ic}${fmtPct(e.pct)}</span>` : `<span class="qs-x none">${ic}–</span>`;
+    xp = e ? `<span class="qs-x" title="${esc(`${EXT_NAME[e.kind]} ${fmtNum(e.price, precisionOf(code, e.price))}, ${extTime(e)}`)}">${extIcon(e.kind)}${fmtPct(e.pct)}</span>` : `<span class="qs-x none">${extIcon(s)}–</span>`;
   }
-  const e = (s === 'pre' || s === 'post') ? extShown(code) : null;
+  const e = EXT_SESSIONS.includes(s) ? extShown(code) : null;
   return `<div class="qs-row" data-qs-code="${esc(code)}">${avatar(code)}<span class="qs-t"><b>${esc(ticker(code))}${code.endsWith('.US') ? '' : ` <span class="qs-ex">${esc(code.split('.').pop())}</span>`}</b><small>${esc([name, metaOf(code).name].find((n) => n && n !== ticker(code) && n !== code) || '')}</small></span>
     <span class="qs-p">${q ? `<b${e ? ` class="qs-xp"` : ''}>${fmtNum(e ? e.price : q.price, e ? precisionOf(code, e.price) : p)}</b>` : '<span class="sk sk-num"></span>'}<span class="qs-pill"><span class="${dirClass(q?.change)}">${q ? fmtPct(q.changeP) : '–'}</span>${xp}</span></span>
     ${list.readonly ? '<span></span>' : inList ? `<button class="qs-add in" data-qs-rm="${esc(code)}" title="In ${esc(list.name)}: tap to remove" aria-label="Remove ${esc(ticker(code))} from ${esc(list.name)}">${icon('check', 15)}</button>` : `<button class="qs-add" data-qs-add="${esc(code)}" aria-label="Add ${esc(ticker(code))} to ${esc(list.name)}">${icon('plus', 16)}</button>`}</div>`;
@@ -4696,8 +4698,24 @@ function etParts(ms) {
   for (const x of nyFmt.formatToParts(new Date(ms))) p[x.type] = x.value;
   return { day: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday), mins: +p.hour * 60 + +p.minute, date: `${p.year}-${p.month}-${p.day}` };
 }
-/** 'pre' 4:00-9:30 ET, 'regular' 9:30-16:00, 'post' 16:00-20:00, otherwise 'closed' (nights and weekends). */
+/**
+ * The overnight session (Nasdaq and NYSE Arca, 8 pm to 4 am ET, Sunday to Thursday nights, none before a holiday): the
+ * trading day it belongs to ('YYYY-MM-DD'), or null outside it.
+ */
+function nightOf(ms = Date.now()) {
+  const e = etParts(ms);
+  if (e.mins >= 1200) {
+    const next = new Date(Date.parse(`${e.date}T12:00:00Z`) + 86400e3).toISOString().slice(0, 10);
+    return isUsTradingDay(next) ? next : null;
+  }
+  return e.mins < 240 && isUsTradingDay(e.date) ? e.date : null;
+}
+/**
+ * 'pre' 4:00-9:30 ET, 'regular' 9:30-16:00, 'post' 16:00-20:00, 'night' 20:00-4:00 before a trading day, otherwise
+ * 'closed' (Friday night, weekends and holidays).
+ */
 function extSession(ms = Date.now()) {
+  if (nightOf(ms)) return 'night';
   const e = etParts(ms);
   if (e.day === 0 || e.day === 6 || !isUsTradingDay(e.date)) return 'closed';
   const close = isEarlyClose(e.date) ? 780 : 960; // 1 pm on early-close days
@@ -4706,25 +4724,35 @@ function extSession(ms = Date.now()) {
   if (e.mins >= close && e.mins < 1200) return 'post';
   return 'closed';
 }
-const extListName = () => (['pre', 'regular'].includes(extSession()) ? 'Pre-market movers' : 'After-hours movers');
-const ext = new Map(); // ticker -> { kind: 'pre' | 'post', price, pct, time (ms), base, vol }
+const extListName = () => { const s = extSession(); return s === 'night' ? 'Overnight movers' : ['pre', 'regular'].includes(s) ? 'Pre-market movers' : 'After-hours movers'; };
+const EXT_SESSIONS = ['pre', 'post', 'night'];
+const EXT_NAME = { pre: 'Pre-market', post: 'After hours', night: 'Overnight' };
+const extIcon = (kind, size = 11) => icon(kind === 'pre' ? 'sun' : kind === 'night' ? 'night' : 'moon', size);
+const ext = new Map(); // ticker -> { kind: 'pre' | 'post' | 'night', price, pct, time (ms), base, vol, date (the trading day) }
 let extPre = store.get('extPre', null); // { date, items }: this morning's pre-market, kept through the regular session
 let extTimer = null;
 function extEntry(t, q) {
   if (!q?.p || !q?.base) return null;
   const at = q.t || Date.now();
   const e = etParts(at);
-  const kind = e.mins < 570 ? 'pre' : e.mins >= (isEarlyClose(e.date) ? 780 : 960) ? 'post' : null;
+  const night = nightOf(at);
+  const kind = night ? 'night' : e.mins < 570 ? 'pre' : e.mins >= (isEarlyClose(e.date) ? 780 : 960) ? 'post' : null;
   if (!kind) return null;
+  const date = night || e.date;
   // the regular close it moved from: that session's close (after hours) or the last close before it (pre-market),
   // from the regular quote when it's from the right day; otherwise EODHD's previous close
   let base = q.base;
   const rq = state.quotes.get(codeOf(t));
   if (rq && Number.isFinite(rq.price) && rq.time) {
     const qd = etParts(rq.time * 1000).date;
-    if ((kind === 'post' && qd === e.date) || (kind === 'pre' && qd < e.date)) base = rq.price;
+    if ((kind === 'post' && qd === date) || (kind !== 'post' && qd < date)) base = rq.price;
   }
-  return { kind, price: q.p, pct: (q.p / base - 1) * 100, time: at, base, vol: q.v || 0, date: e.date };
+  return { kind, price: q.p, pct: (q.p / base - 1) * 100, time: at, base, vol: q.v || 0, date };
+}
+/** Keep an extended-hours price unless it's older than the one held (a live or Alpaca trade beats a delayed quote). */
+function extKeep(t, e) {
+  const held = ext.get(t);
+  if (e && !(held && held.time > e.time)) ext.set(t, e);
 }
 /** What to show now: pre-market moves before the open and (frozen) during the session; after-hours after the close. */
 function extShown(code) {
@@ -4735,9 +4763,14 @@ function extShown(code) {
   if (s === 'pre' || s === 'regular') {
     const e = ext.get(t);
     if (e?.kind === 'pre' && e.date === today) return e;
+    if (s === 'pre' && e?.kind === 'night' && e.date === today) return e; // the night's last trade, until pre-market trades
     return extPre?.date === today ? extPre.items[t] || null : null;
   }
   const e = ext.get(t);
+  if (s === 'night') {
+    if (e?.kind === 'night' && e.date === nightOf()) return e;
+    return e?.kind === 'post' && Date.now() - e.time < 12 * 3600e3 ? e : null; // before the night's first trade: this evening's after hours
+  }
   if (e?.kind !== 'post') return null;
   return s === 'post' && e.date !== today ? null : e; // this evening's after hours, not yesterday's
 }
@@ -4759,7 +4792,7 @@ async function loadExt() {
       try {
         const r = await prov.get('/ext', { s: want.slice(i, i + 50).join(','), _why: 'ext' });
         if (prov !== state.provider) { job.end(); return; }
-        for (const [t, q] of Object.entries(r)) { const e = extEntry(t, q); if (e) ext.set(t, e); }
+        for (const [t, q] of Object.entries(r)) extKeep(t, extEntry(t, q));
       } catch (err) { jobErr = activeList().ext ? err : null; break; }
     }
     job.end(jobErr);
@@ -4777,16 +4810,16 @@ async function loadExt() {
 }
 /** A live trade outside the regular session (Finnhub, for streamed symbols): the extended-hours price, at once. */
 let extFlush = null;
-function extTrade(code, price, t) {
+function extTrade(code, price, t, s = extSession()) {
   const tk = tickerOf(code);
-  const s = extSession();
-  if (!tk || (s !== 'pre' && s !== 'post')) return;
-  const e = etParts(t * 1000);
+  if (!tk || !EXT_SESSIONS.includes(s)) return;
+  const date = s === 'night' ? nightOf(t * 1000) : etParts(t * 1000).date;
+  if (!date) return;
   const held = ext.get(tk);
-  const old = held?.kind === s && held.date === e.date ? held : null; // this window's (not the morning's for after hours)
+  const old = held?.kind === s && held.date === date ? held : null; // this window's (not the morning's for after hours)
   const base = old?.base ?? state.quotes.get(code)?.price; // the last regular close, before the open and after the close
   if (!(base > 0)) return;
-  ext.set(tk, { kind: s, price, pct: (price / base - 1) * 100, time: t * 1000, base, vol: (old?.vol || 0), date: e.date });
+  ext.set(tk, { kind: s, price, pct: (price / base - 1) * 100, time: t * 1000, base, vol: (old?.vol || 0), date });
   if (!extFlush) extFlush = setTimeout(() => { extFlush = null; renderExtAll(); }, 1000);
 }
 function renderExtAll() {
@@ -4795,18 +4828,18 @@ function renderExtAll() {
   renderExtLine();
   if (state.code) renderDetails();
 }
-const extLabel = (e) => (e.kind === 'pre' ? 'Pre' : 'AH');
+const extLabel = (e) => (e.kind === 'pre' ? 'Pre' : e.kind === 'night' ? 'Night' : 'AH');
 const extTime = (e) => fmtWhen(e.time / 1000).split(', ')[1];
 function extBadge(code) {
   if (extSession() === 'regular') return '';
   const e = extShown(code);
   if (!e) return '';
-  return `<span class="wl-ext ${e.pct >= 0 ? 'up' : 'down'}" title="${e.kind === 'pre' ? 'Pre-market' : 'After hours'} ${fmtNum(e.price, precisionOf(code, e.price))} (${fmtPct(e.pct)} from the regular close), ${esc(extTime(e))}">${extLabel(e)} ${fmtPct(e.pct)}</span>`;
+  return `<span class="wl-ext ${e.pct >= 0 ? 'up' : 'down'}" title="${EXT_NAME[e.kind]} ${fmtNum(e.price, precisionOf(code, e.price))} (${fmtPct(e.pct)} from the regular close), ${esc(extTime(e))}">${extLabel(e)} ${fmtPct(e.pct)}</span>`;
 }
 function extCells(code, q, p) {
   const e = extShown(code);
   return `<span class="num ex-p">${e ? fmtNum(e.price, precisionOf(code, e.price)) : '—'}</span>
-      <span class="num ex-c ${e ? dirClass(e.pct) : ''}" title="${e ? esc(`${e.kind === 'pre' ? 'Pre-market' : 'After hours'}, ${extTime(e)}${e.vol ? ` · ${fmtVol(e.vol)} shares` : ''}`) : 'No extended-hours trade yet'}"><b>${e ? fmtPct(e.pct) : ''}</b></span>
+      <span class="num ex-c ${e ? dirClass(e.pct) : ''}" title="${e ? esc(`${EXT_NAME[e.kind]}, ${extTime(e)}${e.vol ? ` · ${fmtVol(e.vol)} shares` : ''}`) : 'No extended-hours trade yet'}"><b>${e ? fmtPct(e.pct) : ''}</b></span>
       <span class="num ex-d ${dirClass(q?.change)}">${q ? fmtPct(q.changeP) : ''}</span>`;
 }
 /**
@@ -4817,10 +4850,9 @@ function extPill(code, q, p) {
   const day = `<span class="xp-d ${dirClass(q?.change)}" title="${q && Number.isFinite(q.change) ? esc(`The session: ${fmtSigned(q.change, p)}`) : ''}">${q ? fmtPct(q.changeP) : '<span class="sk sk-chg"></span>'}</span>`;
   const e = code.endsWith('.US') ? extShown(code) : null;
   const s = extSession();
-  const ic = icon(s === 'pre' ? 'sun' : 'moon', 11);
   const xp = e
-    ? `<span class="xp-e" title="${esc(`${e.kind === 'pre' ? 'Pre-market' : 'After hours'} ${fmtNum(e.price, precisionOf(code, e.price))} (${fmtSigned(e.price - e.base, precisionOf(code, e.price))}), ${extTime(e)}${e.vol ? ` · ${fmtVol(e.vol)} shares` : ''}`)}">${ic}${fmtPct(e.pct)}</span>`
-    : code.endsWith('.US') ? `<span class="xp-e none" title="${s === 'pre' ? 'No pre-market trade yet' : 'No after-hours trade yet'}">${ic}\u2013</span>` : '';
+    ? `<span class="xp-e" title="${esc(`${EXT_NAME[e.kind]} ${fmtNum(e.price, precisionOf(code, e.price))} (${fmtSigned(e.price - e.base, precisionOf(code, e.price))}), ${extTime(e)}${e.vol ? ` · ${fmtVol(e.vol)} shares` : ''}`)}">${extIcon(e.kind)}${fmtPct(e.pct)}</span>`
+    : code.endsWith('.US') ? `<span class="xp-e none" title="${s === 'pre' ? 'No pre-market trade yet' : s === 'night' ? 'No overnight trade yet' : 'No after-hours trade yet'}">${extIcon(s)}\u2013</span>` : '';
   return `<span class="num chgp xp">${day}${xp}</span>`;
 }
 /** The details' pre-market or after-hours line: only outside the regular session (once the market opens, its price is the one that counts). */
@@ -4828,7 +4860,7 @@ function extDetail(code) {
   if (extSession() === 'regular') return '';
   const e = extShown(code);
   if (!e) return '';
-  return `<div class="dt-ext"><span>${e.kind === 'pre' ? 'Pre-market' : 'After hours'}</span><b>${fmtNum(e.price, precisionOf(code, e.price))}</b><span class="${dirClass(e.pct)}">${fmtSigned(e.price - e.base, precisionOf(code, e.price))} ${fmtPct(e.pct)}</span><small>${esc(extTime(e))}${e.vol ? ` · ${esc(fmtVol(e.vol))} sh` : ''}</small></div>`;
+  return `<div class="dt-ext"><span>${EXT_NAME[e.kind]}</span><b>${fmtNum(e.price, precisionOf(code, e.price))}</b><span class="${dirClass(e.pct)}">${fmtSigned(e.price - e.base, precisionOf(code, e.price))} ${fmtPct(e.pct)}</span><small>${esc(extTime(e))}${e.vol ? ` · ${esc(fmtVol(e.vol))} sh` : ''}</small></div>`;
 }
 function renderExtLegend() {
   const el = $('#lgExt');
@@ -4838,10 +4870,12 @@ function renderExtLegend() {
   el.hidden = !e;
   line.hidden = !e;
   if (!e) return;
-  line.innerHTML = `<span class="k">${e.kind === 'pre' ? 'Pre-market' : 'After hours'}</span> <span class="v">${fmtNum(e.price, precisionOf(state.code, e.price))}</span> <span class="v ${dirClass(e.pct)}">${fmtPct(e.pct)}</span>`;
+  line.innerHTML = `<span class="k">${EXT_NAME[e.kind]}</span> <span class="v">${fmtNum(e.price, precisionOf(state.code, e.price))}</span> <span class="v ${dirClass(e.pct)}">${fmtPct(e.pct)}</span>`;
   el.className = `pill pill-ext ${e.pct >= 0 ? 'up' : 'down'}`;
-  el.textContent = `${e.kind === 'pre' ? 'Pre' : 'After hours'} ${fmtNum(e.price, precisionOf(state.code, e.price))} ${fmtPct(e.pct)}`;
-  el.title = `${e.kind === 'pre' ? 'Pre-market' : 'After-hours'} price, ${extTime(e)} (EODHD's delayed quote, or a live trade where Finnhub streams it)`;
+  el.textContent = `${e.kind === 'pre' ? 'Pre' : EXT_NAME[e.kind]} ${fmtNum(e.price, precisionOf(state.code, e.price))} ${fmtPct(e.pct)}`;
+  el.title = e.kind === 'night'
+    ? `Overnight price, ${extTime(e)} (the 8 pm to 4 am ET session, from Alpaca's overnight feed)`
+    : `${e.kind === 'pre' ? 'Pre-market' : 'After-hours'} price, ${extTime(e)} (EODHD's delayed quote, or a live trade where Finnhub streams it)`;
 }
 let extPriceLine = null;
 function renderExtLine() {
@@ -4858,7 +4892,7 @@ async function loadExtOne(code) {
   if (!t || state.provider?.kind !== 'eodhd') return;
   try {
     const r = await state.provider.get('/ext', { s: t, _why: 'ext' });
-    for (const [k, q] of Object.entries(r)) { const e = extEntry(k, q); if (e) ext.set(k, e); }
+    for (const [k, q] of Object.entries(r)) extKeep(k, extEntry(k, q));
     if (code === state.code) { renderExtLegend(); renderExtLine(); renderDetails(); }
   } catch { /* none */ }
 }
@@ -5441,7 +5475,7 @@ function renderWatchlist() {
   loadSparks(state.visibleCodes);
   const keepTop = rows.scrollTop;
   // pre-market and after hours (Studio): the change pill split in two, the day's change and the extended-hours move
-  const xh = studio() && !list.ext && state.scan.view !== 'scan' && ['pre', 'post'].includes(extSession());
+  const xh = studio() && !list.ext && state.scan.view !== 'scan' && EXT_SESSIONS.includes(extSession());
   rows.classList.toggle('xh', xh);
   rows.innerHTML = (big ? `<div style="height:${from * rowH}px" aria-hidden="true"></div>` : '') + codes.slice(from, to).map((code) => {
     const q = state.quotes.get(code);
@@ -6150,7 +6184,7 @@ $('#searchDlg').addEventListener('click', (e) => { if (e.target === e.currentTar
 const WHY = {
   poll: 'Prices, each minute', refresh: 'Pull to refresh, list picked', sweep: 'S&P list prices', opened: 'A stock opened from search',
   sparks: '20-day lines', history: 'Chart history', intraday: 'Intraday charts', health: 'Market health', today: 'Today brief',
-  ext: 'Pre-market and after hours', rs: 'RS ratings (once a day)', search: 'Symbol search', portfolio: 'Portfolio', '-': 'Other',
+  ext: 'Pre-market, after hours and overnight', rs: 'RS ratings (once a day)', search: 'Symbol search', portfolio: 'Portfolio', '-': 'Other',
 };
 const ptHour = (iso) => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric' }).format(new Date(iso)).replace(' ', '').toLowerCase();
 async function loadUsage() {

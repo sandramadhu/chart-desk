@@ -252,13 +252,16 @@ export class EodhdProvider {
     for (const q of out) await this.fixPrev(q);
     return out;
   }
-  /** Real-time IEX prices for US stocks (Alpaca's free feed, through the relay): { TICKER: { p, t, o, h, l, v, d, pc } }, or null. */
-  async snap(codes) {
+  /**
+   * Real-time IEX prices for US stocks (Alpaca's free feed, through the relay): { TICKER: { p, t, o, h, l, v, d, pc } },
+   * or null. feed 'overnight': the overnight session's (8 pm to 4 am ET) instead.
+   */
+  async snap(codes, feed = null) {
     const us = [...new Set(codes.filter((c) => /\.US$/.test(c)).map((c) => ticker(c)))];
     if (!us.length || this.noSnap) return null;
     try {
       const out = {};
-      for (let i = 0; i < us.length; i += 200) Object.assign(out, await this.get('/snap', { symbols: us.slice(i, i + 200).join(','), _why: 'snap' }));
+      for (let i = 0; i < us.length; i += 200) Object.assign(out, await this.get('/snap', { symbols: us.slice(i, i + 200).join(','), feed, _why: 'snap' }));
       return out;
     } catch (err) {
       if (/Alpaca keys/.test(err.message)) this.noSnap = true; // no Alpaca keys on the relay: don't ask again
