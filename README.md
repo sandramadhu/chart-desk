@@ -227,6 +227,17 @@ minute's poll. The desktop doesn't show the line.
   replace them as they come (every few minutes, kept 2 minutes by the relay for every device). US stocks and ETFs only.
   Needs the repository secrets `ALPACA_KEY_ID` and `ALPACA_SECRET_KEY`. The other intraday timeframes stay hidden.
 
+## Treasury yields
+
+- **US05Y, US10Y, US30Y** (codes `US05Y.GBOND`, `US10Y.GBOND`, `US30Y.GBOND`; quick search finds them): the 5, 10 and
+  30-year US Treasury yields, in percent to 3 decimals, with the change in points and percent, the daily, weekly and
+  monthly charts, and the 20-day line in lists. EODHD's plan has only their previous close, so the relay serves them
+  in EODHD's own shapes: the live yield from CNBC's quote service (Tradeweb, real time), else Yahoo's Cboe yield
+  indices (^FVX, ^TNX, ^TYX, about 15 minutes late); daily history from Yahoo, else the Federal Reserve's FRED (closes
+  only). Free and keyless; kept 30 seconds (history an hour) for every device.
+- **Hours:** open 8 am to 5 pm ET on US trading days, the bond market's core session (they move overnight too, more
+  slowly). No volume, earnings, news or RS for them.
+
 ## Portfolio, fundamentals and industry groups
 
 - **Portfolio** (top bar, Today, the palette, or More on the phone): every book replayed day by day from the ledger

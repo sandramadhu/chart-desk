@@ -46,7 +46,13 @@ const KNOWN = {
   'GLD.US': ['SPDR Gold Shares', 'ETF'], 'TLT.US': ['iShares 20+ Year Treasury Bond ETF', 'ETF'],
   'USO.US': ['United States Oil Fund', 'ETF'], 'EURUSD.FOREX': ['Euro / US Dollar', 'Currency'],
   'USDJPY.FOREX': ['US Dollar / Japanese Yen', 'Currency'], 'BTC-USD.CC': ['Bitcoin / US Dollar', 'Crypto'],
+  // Treasury yields: the relay serves them (CNBC, Yahoo, FRED), as EODHD's plan has only their previous close
+  'US05Y.GBOND': ['US 5-Year Treasury Yield', 'Bond yield'], 'US10Y.GBOND': ['US 10-Year Treasury Yield', 'Bond yield'],
+  'US30Y.GBOND': ['US 30-Year Treasury Yield', 'Bond yield'],
 };
+const BOND_CODES = ['US05Y.GBOND', 'US10Y.GBOND', 'US30Y.GBOND'];
+/** Days run on New York time for US stocks and Treasury yields; on UTC for currencies and crypto. */
+const etKind = (kind) => kind === 'us' || kind === 'bond';
 
 const state = {
   provider: null, code: null, tf: 'W', bars: [], daily: null, maHidden: [false, false],
@@ -60,12 +66,14 @@ const state = {
 const tzName = () => (settings.tz === 'local' ? localTz() : settings.tz);
 function metaOf(code) {
   const m = state.meta[code] || state.indexMeta[code] || state.providerMeta?.[code];
-  if (m) return m;
+  if (m && !(KNOWN[code] && code.endsWith('.GBOND'))) return m;
   const k = KNOWN[code];
   return { code, name: k ? k[0] : ticker(code), exchange: code.split('.').pop(), type: k ? k[1] : '', currency: code.startsWith('USDJPY') ? 'JPY' : 'USD' };
 }
 function precisionOf(code, price) {
-  if (marketKind(metaOf(code)) === 'fx') return price >= 20 ? 3 : 5;
+  const kind = marketKind(metaOf(code));
+  if (kind === 'fx') return price >= 20 ? 3 : 5;
+  if (kind === 'bond') return 3; // a yield, in percent
   if (Math.abs(price) < 1) return 4;
   return 2;
 }
@@ -111,7 +119,7 @@ function hue(code) {
   for (const c of ticker(code)) h = (h * 31 + c.charCodeAt(0)) % 360;
   return h;
 }
-const avatar = (code) => `<span class="av" style="--h:${hue(code)}">${esc(ticker(code).replace(/[^A-Z0-9]/gi, '').slice(0, 1))}</span>`;
+const avatar = (code) => code.endsWith('.GBOND') ? '<span class="av av-flag" aria-hidden="true">\u{1F1FA}\u{1F1F8}</span>' : `<span class="av" style="--h:${hue(code)}">${esc(ticker(code).replace(/[^A-Z0-9]/gi, '').slice(0, 1))}</span>`;
 
 // ---------------------------------------------------------------- theme
 let TH = {};
@@ -550,7 +558,7 @@ function renderHero() {
     prevClose = raw[i]?.close;
   }
   const q = state.quotes.get(state.code);
-  if (q?.prevClose > 0 && Number.isFinite(q.time) && last && (marketKind(metaOf(state.code)) === 'us' ? etDay(q.time) : Math.floor(q.time / 86400) * 86400) === last.time) prevClose = q.prevClose;
+  if (q?.prevClose > 0 && Number.isFinite(q.time) && last && (etKind(marketKind(metaOf(state.code))) ? etDay(q.time) : Math.floor(q.time / 86400) * 86400) === last.time) prevClose = q.prevClose;
   if (!(prevClose > 0)) prevClose = (state.bars[state.bars.length - 2] || own).close;
   const pv = { close: prevClose };
   const p = precisionOf(state.code, b.close);
@@ -1057,10 +1065,11 @@ function volumeColor(b, v) {
 let volSpacing = 0;
 /** The daily or weekly bar is still trading: today's session (or this week's) hasn't closed yet. */
 function barOpen(b) {
-  const us = marketKind(metaOf(state.code)) === 'us';
+  const kind = marketKind(metaOf(state.code));
+  const us = kind === 'us';
   let start = b.time;
   if (state.tf === 'W') { const day = Math.floor(b.time / 86400); start = (day - ((new Date(b.time * 1000).getUTCDay() + 6) % 7) + 4) * 86400; } // its Friday
-  return Date.now() / 1000 < start + (us ? 21 * 3600 : 86400); // 4 pm ET is 9 pm UTC at the latest
+  return Date.now() / 1000 < start + (us ? 21 * 3600 : kind === 'bond' ? 22 * 3600 : 86400); // 4 pm ET is 9 pm UTC at the latest (5 pm, 10 pm, for yields)
 }
 function drawVolumeMarks(times, vma) {
   if (!volMarks) return;
@@ -1290,7 +1299,7 @@ async function ensureMeta(code) {
 }
 
 /** This copy's version, shown in Settings (keep in step with the cache name in sw.js). */
-const APP_VERSION = 79;
+const APP_VERSION = 80;
 { const v = document.getElementById('appVersion'); if (v) v.textContent = `Version ${APP_VERSION}.`; }
 
 // ---------------------------------------------------------------- fetching, shown on the phone
@@ -1586,7 +1595,7 @@ async function applyLive(q) {
   const code = q.code;
   const kind = marketKind(metaOf(code));
   if (!Number.isFinite(q.time)) return;
-  const dayT = kind === 'us'
+  const dayT = etKind(kind)
     ? (() => { const w = q.time + tzOffset(q.time, 'America/New_York'); return Math.floor(w / 86400) * 86400; })()
     : Math.floor(q.time / 86400) * 86400;
   try {
@@ -1693,7 +1702,7 @@ function foldRows(rows, daily, kind, price, t) {
   if (!rows?.length) return;
   const last = rows[rows.length - 1];
   if (daily) {
-    const dayT = kind === 'us' ? etDay(t) : Math.floor(t / 86400) * 86400;
+    const dayT = etKind(kind) ? etDay(t) : Math.floor(t / 86400) * 86400;
     if (last.time === dayT) {
       last.high = Math.max(last.high, price); last.low = Math.min(last.low, price); last.close = price; last.adj = price;
     } else if (dayT > last.time) {
@@ -1727,7 +1736,7 @@ function foldLatest(code, rows, src) {
     if (marketStatus(kind).open) foldRows(rows, false, kind, q.price, q.time);
     return;
   }
-  const dayT = kind === 'us' ? etDay(q.time) : Math.floor(q.time / 86400) * 86400;
+  const dayT = etKind(kind) ? etDay(q.time) : Math.floor(q.time / 86400) * 86400;
   const hi = Math.max(q.price, Number.isFinite(q.high) ? q.high : q.price);
   const lo = Math.min(q.price, Number.isFinite(q.low) ? q.low : q.price);
   if (last.time === dayT) {
@@ -1770,7 +1779,7 @@ function foldTrade(code, price, t) {
   const kind = marketKind(metaOf(code));
   const d = state.curDaily;
   if (d?.length) {
-    const dayT = kind === 'us'
+    const dayT = etKind(kind)
       ? Math.floor((t + tzOffset(t, 'America/New_York')) / 86400) * 86400
       : Math.floor(t / 86400) * 86400;
     const last = d[d.length - 1];
@@ -3397,6 +3406,7 @@ function qsPool() {
   for (const c of store.get('recent.' + (state.provider?.kind || 'eodhd'), [])) add(c);
   for (const c of store.get(searchesKey(), [])) add(c);
   for (const c of holdingCodes()) add(c);
+  for (const c of BOND_CODES) add(c);
   for (const l of state.lists?.lists || []) for (const c of l.codes || []) add(c);
   for (const w of ['sp500', 'sp400']) for (const [t, v] of Object.entries(store.get('index.' + w, null)?.members || {})) add(`${t}.US`, Array.isArray(v) ? v[0] : v?.name || v);
   return pool;

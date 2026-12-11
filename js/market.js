@@ -30,6 +30,7 @@ export function marketKind(meta) {
   const ex = String(meta?.exchange || '').toUpperCase();
   if (ex === 'FOREX') return 'fx';
   if (ex === 'CC') return 'crypto';
+  if (ex === 'GBOND') return 'bond';
   return 'us';
 }
 
@@ -68,6 +69,17 @@ function marketStatusAt(kind, now) {
     const k = e.dow === 5 ? 2 : e.dow === 6 ? 1 : 0;
     const s = addDays(e.y, e.m, e.d, k);
     return { open: false, label: 'Market closed', next: zonedToUtc(s.y, s.m, s.d, 17, 0, ET) };
+  }
+  if (kind === 'bond') {
+    // Treasury yields: the US bond market's core hours, 8 am to 5 pm ET on US trading days (they move overnight too,
+    // more slowly; the last quote stays until 8 am)
+    if (isUsTradingDay(e.ymd) && e.mins >= 480 && e.mins < 1020) return { open: true, label: 'Market open', closes: zonedToUtc(e.y, e.m, e.d, 17, 0, ET) };
+    for (let k = 0; k < 14; k++) {
+      const s = addDays(e.y, e.m, e.d, k);
+      if (!isUsTradingDay(s.ymd) || (k === 0 && e.mins >= 480)) continue;
+      return { open: false, label: 'Market closed', next: zonedToUtc(s.y, s.m, s.d, 8, 0, ET) };
+    }
+    return { open: false, label: 'Market closed' };
   }
   const closeMins = EARLY_CLOSE.has(e.ymd) ? 780 : 960;
   if (isUsTradingDay(e.ymd) && e.mins >= 570 && e.mins < closeMins) {

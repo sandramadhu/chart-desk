@@ -115,6 +115,10 @@ export default {
     if (!ROUTES.some((r) => r.test(url.pathname))) return json({ error: 'Unknown route.' }, 404, cors);
     const kind = url.pathname.split('/')[2];
     if (kind === 'real-time') return realTime(env, ctx, cors, url);
+    if (bondOf(decodeURIComponent(url.pathname.split('/')[3] || ''))) {
+      if (kind === 'eod') return bondEod(ctx, cors, url, decodeURIComponent(url.pathname.split('/')[3]));
+      return json({ error: 'Treasury yields have prices and daily history only.' }, 404, cors);
+    }
 
     const upstream = new URL('https://eodhd.com' + url.pathname);
     for (const [k, v] of url.searchParams) if (PARAMS.has(k)) upstream.searchParams.set(k, v);
@@ -1107,7 +1111,10 @@ async function realTime(env, ctx, cors, url) {
   const first = decodeURIComponent(url.pathname.split('/')[3] || '');
   const want = [...new Set([first, ...String(url.searchParams.get('s') || '').split(',')].map((x) => x.trim()).filter((x) => /^[A-Za-z0-9.\-_^]{1,24}$/.test(x)))];
   if (!want.length) return json([], 200, cors);
-  const { got, missing } = await cachedEach('rt', want);
+  // Treasury yields from their own sources; everything else from EODHD
+  const bonds = want.filter(bondOf).length ? await bondQuotes(ctx, want.filter(bondOf)) : new Map();
+  const { got, missing } = await cachedEach('rt', want.filter((x) => !bondOf(x)));
+  for (const [k, v] of bonds) got.set(k, v);
   if (got.size) meter(ctx, 'real-time', got.size, true);
   for (let i = 0; i < missing.length; i += 15) {
     const chunk = missing.slice(i, i + 15);
@@ -1133,6 +1140,95 @@ async function realTime(env, ctx, cors, url) {
   const out = [];
   for (const t of want) { const q = got.get(t) || [...got.values()].find((x) => x?.code?.toUpperCase() === t.toUpperCase()); if (q) out.push(q); }
   return json(out, 200, cors);
+}
+// ---------------------------------------------------------------- US Treasury yields (not in the EODHD plan)
+/**
+ * The 5, 10 and 30-year US Treasury yields, answered in EODHD's own shapes under the codes US05Y.GBOND, US10Y.GBOND
+ * and US30Y.GBOND, so the page treats them like any symbol. EODHD's plan carries only their previous close, so: the
+ * live yield from CNBC's quote service (Tradeweb, real time), else Yahoo's Cboe yield indices (^FVX, ^TNX, ^TYX);
+ * daily history from Yahoo, else the Federal Reserve's FRED (closes only). Free, no keys; public market data only.
+ */
+const BONDS = {
+  US05Y: { cnbc: 'US5Y', yahoo: '^FVX', fred: 'DGS5', name: 'US 5-Year Treasury Yield' },
+  US10Y: { cnbc: 'US10Y', yahoo: '^TNX', fred: 'DGS10', name: 'US 10-Year Treasury Yield' },
+  US30Y: { cnbc: 'US30Y', yahoo: '^TYX', fred: 'DGS30', name: 'US 30-Year Treasury Yield' },
+};
+const BOND_UA = { 'User-Agent': 'Mozilla/5.0 (compatible; chart-desk relay)', Accept: 'application/json,text/csv,*/*' };
+/** 'US10Y.GBOND' (or US5Y.GBOND) -> 'US10Y', or null for anything else. */
+function bondOf(code) {
+  const m = String(code || '').toUpperCase().match(/^US0?(\d{1,2})Y\.GBOND$/);
+  const k = m ? `US${m[1].padStart(2, '0')}Y` : null;
+  return k && BONDS[k] ? k : null;
+}
+const pctNum = (s) => { const v = Number(String(s ?? '').replace(/[%+,]/g, '')); return Number.isFinite(v) ? v : null; };
+/** Each yield's latest quote, EODHD's real-time shape, by its code as asked. Kept 30 seconds for every device. */
+async function bondQuotes(ctx, codes) {
+  const { got, missing } = await cachedEach('bq', codes);
+  if (!missing.length) return got;
+  const fresh = new Map();
+  const quote = (code, close, prev, t, o, h, l) => {
+    if (!(close > 0)) return;
+    const pc = prev > 0 ? prev : null;
+    fresh.set(code, { code, timestamp: Math.floor(t), gmtoffset: 0, open: o ?? close, high: h ?? close, low: l ?? close, close, volume: 0,
+      previousClose: pc ?? 'NA', change: pc ? +(close - pc).toFixed(4) : 'NA', change_p: pc ? +((close / pc - 1) * 100).toFixed(4) : 'NA' });
+  };
+  try {
+    const syms = missing.map((c) => BONDS[bondOf(c)].cnbc).join('|');
+    const r = await fetch(`https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=${encodeURIComponent(syms)}&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json`, { headers: BOND_UA });
+    const list = r.ok ? (await r.json())?.FormattedQuoteResult?.FormattedQuote || [] : [];
+    for (const code of missing) {
+      const q = list.find((x) => x?.symbol === BONDS[bondOf(code)].cnbc);
+      const t = Date.parse(q?.last_time || '');
+      if (q && Number.isFinite(t)) quote(code, pctNum(q.last), pctNum(q.previous_day_closing), t / 1000, pctNum(q.open), pctNum(q.high), pctNum(q.low));
+    }
+  } catch { /* Yahoo next */ }
+  for (const code of missing.filter((c) => !fresh.has(c))) {
+    try {
+      const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(BONDS[bondOf(code)].yahoo)}?interval=1d&range=1d`, { headers: BOND_UA });
+      const m = r.ok ? (await r.json())?.chart?.result?.[0]?.meta : null;
+      if (m) quote(code, m.regularMarketPrice, m.chartPreviousClose ?? m.previousClose, m.regularMarketTime, null, m.regularMarketDayHigh, m.regularMarketDayLow);
+    } catch { /* none */ }
+  }
+  putEach(ctx, 'bq', fresh, 30);
+  for (const [k, v] of fresh) got.set(k, v);
+  return got;
+}
+/** /api/eod/US10Y.GBOND: daily yields from `from` on, EODHD's shape (no volume). Kept an hour. */
+async function bondEod(ctx, cors, url, code) {
+  const b = BONDS[bondOf(code)];
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('from') || '') ? url.searchParams.get('from') : '1990-01-01';
+  const cache = typeof caches !== 'undefined' ? caches.default : memCache;
+  const key = new Request(`https://relay.cache/bondeod1/${bondOf(code)}/${from}`);
+  const hit = await cache.match(key);
+  if (hit) { const r = new Response(hit.body, hit); for (const [k, v] of Object.entries(cors)) r.headers.set(k, v); return r; }
+  let rows = [];
+  try {
+    const p1 = Math.floor(Date.parse(`${from}T00:00:00Z`) / 1000);
+    const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(b.yahoo)}?interval=1d&period1=${p1}&period2=${Math.floor(Date.now() / 1000)}`, { headers: BOND_UA });
+    const res = r.ok ? (await r.json())?.chart?.result?.[0] : null;
+    const q = res?.indicators?.quote?.[0];
+    const off = res?.meta?.gmtoffset || 0;
+    (res?.timestamp || []).forEach((t, i) => {
+      const c = q?.close?.[i];
+      if (!(c > 0)) return;
+      const date = new Date((t + off) * 1000).toISOString().slice(0, 10);
+      const row = { date, open: q.open?.[i] ?? c, high: q.high?.[i] ?? c, low: q.low?.[i] ?? c, close: c, adjusted_close: c, volume: 0 };
+      if (rows.length && rows[rows.length - 1].date === date) rows[rows.length - 1] = row; else rows.push(row);
+    });
+  } catch { rows = []; }
+  if (rows.length < 5) {
+    try {
+      const r = await fetch(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${b.fred}&cosd=${from}`, { headers: BOND_UA });
+      const csv = r.ok ? await r.text() : '';
+      rows = csv.trim().split('\n').slice(1).map((l) => l.split(',')).filter(([d, v]) => d >= from && Number(v) > 0)
+        .map(([date, v]) => ({ date, open: +v, high: +v, low: +v, close: +v, adjusted_close: +v, volume: 0 }));
+    } catch { rows = []; }
+  }
+  if (!rows.length) return json({ error: "The relay couldn't reach a source for Treasury yields." }, 502, cors);
+  const body = new Response(JSON.stringify(rows), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3600' } });
+  ctx.waitUntil(cache.put(key, body.clone()));
+  for (const [k, v] of Object.entries(cors)) body.headers.set(k, v);
+  return body;
 }
 const eachKey = (kind, t) => new Request(`https://relay.cache/${kind}1/${encodeURIComponent(t)}`);
 async function cachedEach(kind, tickers) {

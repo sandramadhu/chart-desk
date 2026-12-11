@@ -436,6 +436,7 @@ button { cursor: pointer; }
 .wl-empty { padding: 24px 16px; text-align: center; color: var(--muted); }
 .link { border: 0; background: none; color: var(--accent); padding: 0; font-weight: 500; }
 
+.av.av-flag { background: none; color: inherit; font-size: 1.25em; line-height: 1; }
 .av {
   width: 22px;
   height: 22px;
